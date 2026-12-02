@@ -1,0 +1,141 @@
+{
+  "CreatedUtc": "2026-11-07T08:09:51.0165010Z",
+  "Engine": "Unreal Engine 5.8.3",
+  "ProjectRoot": "D:\\UE5Projects\\UE5_RogueliteDemo",
+  "Results": [
+    {
+      "Suite": "Verification-Delivery",
+      "Total": 100,
+      "Passed": 100,
+      "Failed": 0
+    },
+    {
+      "Suite": "Routes-Delivery",
+      "Total": 20,
+      "Passed": 20,
+      "Failed": 0
+    },
+    {
+      "Suite": "Full-Delivery",
+      "Total": 2,
+      "Passed": 2,
+      "Failed": 0
+    },
+    {
+      "Suite": "Fallback-Delivery",
+      "Total": 1,
+      "Passed": 1,
+      "Failed": 0
+    },
+    {
+      "Suite": "Surge-Delivery",
+      "Total": 1,
+      "Passed": 1,
+      "Failed": 0
+    },
+    {
+      "Suite": "FinalPackage-Input",
+      "Total": 2,
+      "Passed": 2,
+      "Failed": 0
+    },
+    {
+      "Suite": "FinalPackage-Combat",
+      "Total": 1,
+      "Passed": 1,
+      "Failed": 0
+    }
+  ],
+  "Files": [
+    {
+      "Path": "UE5_RogueliteDemo.uproject",
+      "Bytes": 841,
+      "SHA256": "0C2C9F425301EF25F19AE5DF3A18A4BA665F923329A52BB651E8C386D8AC5186",
+      "LastWriteUtc": "2026-10-26T15:19:21.0745229Z"
+    },
+    {
+      "Path": "Binaries\\Win64\\UnrealEditor-TP_ThirdPerson.dll",
+      "Bytes": 1085952,
+      "SHA256": "E627B864A7EF04B38B9AAADA37209F4BEB40215D8E3B2DD97DEDEA50F62ABFFE",
+      "LastWriteUtc": "2026-11-07T08:03:33.5059442Z"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Binaries\\Win64\\UE5_RogueliteDemo.exe",
+      "Bytes": 332524032,
+      "SHA256": "3E08B87C35CA7F5105B4A1157660F00B0A31C1D28E4D23146D8707D40B641525",
+      "LastWriteUtc": "2026-11-07T08:04:44.8972127Z"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.ucas",
+      "Bytes": 201422560,
+      "SHA256": "EFED369583975B3EB49177D4BA92ED1AA13E078D2070696DD3F6EFBAFAB0EBCC",
+      "LastWriteUtc": "2026-11-07T08:05:54.2895036Z"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.pak",
+      "Bytes": 11238814,
+      "SHA256": "BB586D886F40E3C590930BB006B0D0A90684A55E4BC072479E976F511679E065",
+      "LastWriteUtc": "2026-11-07T08:05:51.7042712Z"
+    },
+    {
+      "Path": "Media\\Swordfighter-Complete-Run.mp4",
+      "Bytes": 10953329,
+      "SHA256": "BC60F7AC3D9FFAE030DE406823163B68C8347D8C0BF075916504984973E85F46",
+      "LastWriteUtc": "2026-11-07T08:03:58.6976102Z"
+    },
+    {
+      "Path": "Media\\Gunner-Complete-Run.mp4",
+      "Bytes": 7083600,
+      "SHA256": "9D1C1E1816F1700F6124EEF6AE4EB984132F16DAAB13FACFEE532B9B4359F6E5",
+      "LastWriteUtc": "2026-11-07T08:04:04.3522722Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteCombatVerification.cpp",
+      "Bytes": 10902,
+      "SHA256": "CD86F2F1EAD710C39A08551B763CE1C4AD3FF9A4896D13FDA92B1D856421A76B",
+      "LastWriteUtc": "2026-11-07T08:02:28.7895509Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteCombatVerification.h",
+      "Bytes": 856,
+      "SHA256": "BD6DE38B25FCD2189EBCDB267B6BEE9EE0D7D8F7B6A3F28925D4448A76C6186B",
+      "LastWriteUtc": "2026-11-07T07:46:52.2143730Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteMVP.cpp",
+      "Bytes": 62568,
+      "SHA256": "2BEB02838725957054EDFC5899188521B24044BD14E898C9D3CD704F3B14BB2A",
+      "LastWriteUtc": "2026-11-07T07:59:22.9450913Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteMVP.h",
+      "Bytes": 10730,
+      "SHA256": "FE662E7620CD11F7526EC6EE0634D466E445B30401CD5DECFC18DA5AB8594281",
+      "LastWriteUtc": "2026-11-07T07:30:15.4960048Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RoguelitePlaythrough.cpp",
+      "Bytes": 12524,
+      "SHA256": "289925BFE9DE6E59B0CD78C35C641D258EBC93E9938E972D81D5E3AC8D470D7D",
+      "LastWriteUtc": "2026-11-07T07:54:26.2993397Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RoguelitePlaythrough.h",
+      "Bytes": 1383,
+      "SHA256": "BAB6AB038BD05233890562DE514BD4E6464D6469071F52B09A61E5DCF6C263FD",
+      "LastWriteUtc": "2026-11-07T07:54:26.2988361Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteVerification.cpp",
+      "Bytes": 7356,
+      "SHA256": "9A2C104C0BA0C6F92AA2D7B20D315DB14B8FAFA1AF386F3C91D8FDA48E7E4CF8",
+      "LastWriteUtc": "2026-11-07T07:59:22.9450913Z"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteVerification.h",
+      "Bytes": 630,
+      "SHA256": "D592074948B64847F5C016D708EFCC70D3058B9BF2DEB923AFB9891502445F6B",
+      "LastWriteUtc": "2026-11-07T07:59:22.9450913Z"
+    }
+  ]
+}

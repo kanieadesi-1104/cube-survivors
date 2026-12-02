@@ -1,0 +1,66 @@
+{
+  "Recorded": "2026-11-10T12:48:29.4711757+08:00",
+  "Scope": "Package used for 32 manual, 68 boundary, 20 structural seeds and sword 1001/1019 full runs; gunner 1011 initial verifier failed. Production source hashes retained for comparison.",
+  "Files": [
+    {
+      "File": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Binaries\\Win64\\UE5_RogueliteDemo.exe",
+      "SHA256": "BD41C75CC66BA028BC2555A667861EB851F74C99ABE080991A8DECCA6AE59B5A",
+      "Bytes": 332871680
+    },
+    {
+      "File": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.pak",
+      "SHA256": "DC58E3766F8D052D662BF2E4D6103C1654CC3D99A9AE9C5362184397F90256F8",
+      "Bytes": 11240956
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteMVP.cpp",
+      "SHA256": "E109DE0729F5CE91757B87D2C4AE3A5789C50A5F9E189D4EEE42EF18DAB02845",
+      "Bytes": 59409
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteMVP.h",
+      "SHA256": "4EE4BFE9E2DA17D1DDB970F0AC36F53E4B47400E4EBDAFEC2AE914F521A2EF58",
+      "Bytes": 18422
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteManualCombat.cpp",
+      "SHA256": "2FA9F618A94382B3035FAE0F15166F69CF4682DA37FDF138D3528B14B5AFA5F4",
+      "Bytes": 6627
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteDungeon.cpp",
+      "SHA256": "4C07328F48182C27E4DC585F6BC363168B301345F004AF0615F218F3E833D031",
+      "Bytes": 30369
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteDungeon.h",
+      "SHA256": "1B3F6D229090CD52788B4EFA00394850B5093DBA0F1599F2ECEEE4B28A3F9C6E",
+      "Bytes": 4761
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteEnemies.cpp",
+      "SHA256": "A140976358CE40BA0539CC239A012A3C6874CD85FA2E3C4EE7244FE60C1FB85B",
+      "Bytes": 23106
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteFighterVisual.cpp",
+      "SHA256": "C88EA408C4E7ADB5BAEC8999906C4B1695F4DD8FED92ECF0DA788E34BAEADFD4",
+      "Bytes": 7445
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteCombatHUD.cpp",
+      "SHA256": "B7FC38CA42640BF4D4511B58531A8B3F7D2BDB933F235674A107BBDACE8A0C06",
+      "Bytes": 34963
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteMenus.cpp",
+      "SHA256": "8EDDA06E91FFE565F3CD50F5B29771E80D981AE73F497FD6D5F8AE89AB87D0C0",
+      "Bytes": 15752
+    },
+    {
+      "File": "Source\\TP_ThirdPerson\\RogueliteCombatTrial.cpp",
+      "SHA256": "7983152564C2862FBB369CAF6F169EF63222CBAC9902BE2E83323AEB1103DCCB",
+      "Bytes": 5166
+    }
+  ]
+}

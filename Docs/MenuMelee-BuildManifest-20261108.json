@@ -1,0 +1,658 @@
+{
+  "Date": "2026-11-08T18:20:59.6358398+08:00",
+  "Project": "D:\\UE5Projects\\UE5_RogueliteDemo",
+  "Engine": "5.8.3",
+  "Configuration": "Win64 Development",
+  "BuildLog": "Saved/Logs/Package-MenuMelee-Final-UAT.log",
+  "SourceConfigMatchesBuild": true,
+  "EditorDllMatchesBuild": true,
+  "PackagedExeMatchesArchive": true,
+  "RifleShotUnchanged": true,
+  "Tests": [
+    {
+      "Log": "Saved\\MenuMelee-Final-Experience\\Seed-1.log",
+      "Passes": 52,
+      "Failures": 0
+    },
+    {
+      "Log": "Saved\\MenuMelee-Final-Combat\\Seed-1.log",
+      "Passes": 22,
+      "Failures": 0
+    },
+    {
+      "Log": "Saved\\Logs\\MenuMelee-Final-Capture.log",
+      "Passes": 52,
+      "Failures": 0
+    }
+  ],
+  "InputSeedsPassed": 2,
+  "ManualUiLog": "Saved/Logs/MenuMelee-Final-Manual.log",
+  "VideoFullDecodePassed": true,
+  "Files": [
+    {
+      "Path": "Source\\UE5_RogueliteDemo.Target.cs",
+      "Bytes": 364,
+      "SHA256": "8C0FE2F758B0453971252259B6D7C44265064E1693ED9A8FECE146BCF589C75E"
+    },
+    {
+      "Path": "Source\\UE5_RogueliteDemoEditor.Target.cs",
+      "Bytes": 378,
+      "SHA256": "B21EDF27171E370F4AF24A0D7F739B7A50181FE098FE01145ED0E89CB3B3EA11"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteCombatVerification.cpp",
+      "Bytes": 10902,
+      "SHA256": "CD86F2F1EAD710C39A08551B763CE1C4AD3FF9A4896D13FDA92B1D856421A76B"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteCombatVerification.h",
+      "Bytes": 856,
+      "SHA256": "BD6DE38B25FCD2189EBCDB267B6BEE9EE0D7D8F7B6A3F28925D4448A76C6186B"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteExperienceVerification.cpp",
+      "Bytes": 21407,
+      "SHA256": "31D5BF7272FB63BF11FBD3CAD4FDB68FB8CB1BF2CCBC5446102BA04843477696"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteExperienceVerification.h",
+      "Bytes": 2366,
+      "SHA256": "479B5F19FCC9103161DBD59FE4CB57F73FC422DE2EA6743B3877CAD2E5B921C2"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteMenus.cpp",
+      "Bytes": 14797,
+      "SHA256": "13802B1840196602A474CAADA0DCE03C363CEC2525FBD8F32ED0182CA4DD57E9"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteMVP.cpp",
+      "Bytes": 67412,
+      "SHA256": "BE710B09596D083AEB031BDB3FA65B9D66DA68D59AEDF4B7D1856FC077B6B252"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteMVP.h",
+      "Bytes": 13102,
+      "SHA256": "8311DCBDBD7F46345B8F3A5A0845950E6E1B77F7950DB157A2E2AADD07307FDE"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RoguelitePlaythrough.cpp",
+      "Bytes": 12524,
+      "SHA256": "289925BFE9DE6E59B0CD78C35C641D258EBC93E9938E972D81D5E3AC8D470D7D"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RoguelitePlaythrough.h",
+      "Bytes": 1383,
+      "SHA256": "BAB6AB038BD05233890562DE514BD4E6464D6469071F52B09A61E5DCF6C263FD"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteVerification.cpp",
+      "Bytes": 7356,
+      "SHA256": "9A2C104C0BA0C6F92AA2D7B20D315DB14B8FAFA1AF386F3C91D8FDA48E7E4CF8"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\RogueliteVerification.h",
+      "Bytes": 630,
+      "SHA256": "D592074948B64847F5C016D708EFCC70D3058B9BF2DEB923AFB9891502445F6B"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPerson.Build.cs",
+      "Bytes": 1643,
+      "SHA256": "371970DEE0EC598B2C7CF1FD3831714D34CD0A7AEE20F0E9AD8205B1AB64ADC4"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPerson.cpp",
+      "Bytes": 253,
+      "SHA256": "01D3923EC3CBE428A99BE2A844A0255AAECB9A4A0B37753E4686168BD5E46213"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPerson.h",
+      "Bytes": 205,
+      "SHA256": "AB8B810418A0490ED4B9A875617A09FE9F191D07A8EA886A8D027ECC12890FF2"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPersonCharacter.cpp",
+      "Bytes": 4859,
+      "SHA256": "094308B31BC5242186B014CD4E9F6FF3684BA280D3C2B949CAA80B7266D07BF1"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPersonCharacter.h",
+      "Bytes": 2723,
+      "SHA256": "BD8073F96F2F1B170CCE2B9F823D88E4D41401C7065F6F1AF637A0A7CCAA9C6C"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPersonGameMode.cpp",
+      "Bytes": 161,
+      "SHA256": "5753BF0B02902807FAC7B69158F52A46ED3A9990FA532FC6098F731C89360431"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPersonGameMode.h",
+      "Bytes": 409,
+      "SHA256": "914D028592A787F4CA1F4DA9AD523EF339D87929811F362F93471432022505DF"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPersonPlayerController.cpp",
+      "Bytes": 1881,
+      "SHA256": "10B4C5B175E7E1810FB2238F8AB9A42C397BEE5071DF08710C459B17B228C817"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\TP_ThirdPersonPlayerController.h",
+      "Bytes": 1514,
+      "SHA256": "596C5A15E02FF0FD4B9C809D07530E4B58B01A328252111630884806E40B7B0E"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\CombatCharacter.cpp",
+      "Bytes": 16095,
+      "SHA256": "6BDD232C5AC4B1B3FB8814BA6D08565F8DB7DC955F733A497841948C330713BA"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\CombatCharacter.h",
+      "Bytes": 11884,
+      "SHA256": "8C5E9D20F8930AC3A334ADE19D3213C230C92A6F8696B564497145F9F68387E8"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\CombatGameMode.cpp",
+      "Bytes": 1484,
+      "SHA256": "868F294CE822F060B44261A1B73A71C52E6BC2B745EB2DB572A1A1DE8BCC4EF8"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\CombatGameMode.h",
+      "Bytes": 936,
+      "SHA256": "0D22D9E00AAE9544F29D81F73588870E77C7339DE6F2277482CA002D12F208D6"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\CombatPlayerController.cpp",
+      "Bytes": 2706,
+      "SHA256": "B73B3A1F93859BF00B516BB1D3F11B80E985C3368ADD944CE21820B8E039A50D"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\CombatPlayerController.h",
+      "Bytes": 2233,
+      "SHA256": "A0438CECBD065FC53897FCDCFC41881E2DD7A778479A126A3147B3DC3A37EB20"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatAIController.cpp",
+      "Bytes": 754,
+      "SHA256": "284D569AA4E0DA606FA57CDE8972F2AE5386F2563A7096FA1C9BBEF018B90C1D"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatAIController.h",
+      "Bytes": 693,
+      "SHA256": "DFE3912B8F2A8395DCA2B00FACC8255817D68F7DBBCFA50373A32752D538D8D1"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatEnemy.cpp",
+      "Bytes": 9805,
+      "SHA256": "03937D099E01DA430A2AD5E85E9B23536F686B3239B695CE6772F8ADCE4AB6DB"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatEnemy.h",
+      "Bytes": 8063,
+      "SHA256": "F0A48761EFFE77535D7BBC5F8E38D440535E6FDA1561B1DE4CF6E25430DEA092"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatEnemySpawner.cpp",
+      "Bytes": 3555,
+      "SHA256": "12A10515ADE0BC00B4C42A9AAEC24E67353F6107A4022F359F19D0F9D939173F"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatEnemySpawner.h",
+      "Bytes": 3672,
+      "SHA256": "7340C0EDF7D88A69187117FDB602D4DDA686D29E5C0472F89BF91C530D1696FE"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatStateTreeUtility.cpp",
+      "Bytes": 11900,
+      "SHA256": "9CB87C332C423D41831A770B00C76382A7FD08A9B0F847D31C0E85D2A5345FEF"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\CombatStateTreeUtility.h",
+      "Bytes": 15061,
+      "SHA256": "4F318C7613254956132DE5304D1AA59B6495A8F8417ACFE4F417F71D694C27FE"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\EnvQueryContext_Danger.cpp",
+      "Bytes": 662,
+      "SHA256": "55FF89EC36863BF9D4FF0BB69F0608D8071FFD3A8AF325E1350160954BA76C0E"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\EnvQueryContext_Danger.h",
+      "Bytes": 604,
+      "SHA256": "DA2AF0D9387AE3AB864DF0A52AABA565A5F38AD2FEBA858AF56CF904930831BF"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\EnvQueryContext_Player.cpp",
+      "Bytes": 667,
+      "SHA256": "29709E7FCC2F5B016E089B1FF36031BB4309C282D1FBE1991BCAA77967A9CF92"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\AI\\EnvQueryContext_Player.h",
+      "Bytes": 585,
+      "SHA256": "A01581486AF43F53DA11549769CC900A3F98D1F792FC0B837EEEC44347587B47"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Animation\\AnimNotify_CheckChargedAttack.cpp",
+      "Bytes": 712,
+      "SHA256": "A7BA5BE23D5972270C787A42534591214B607FAE13DFB41DDCC9724F12FC9817"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Animation\\AnimNotify_CheckChargedAttack.h",
+      "Bytes": 649,
+      "SHA256": "7217E969011C57388DBC568484211517F883E015F2014E20A62A5B306C8117F6"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Animation\\AnimNotify_CheckCombo.cpp",
+      "Bytes": 669,
+      "SHA256": "6F208A41AE7FA918E14A155513A524698D638CBD09592FCAED2254AF6458B766"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Animation\\AnimNotify_CheckCombo.h",
+      "Bytes": 626,
+      "SHA256": "7FBA79FD88E486ED1C938081158049BB734D8E82CE4284FBEF46E2D023A68033"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Animation\\AnimNotify_DoAttackTrace.cpp",
+      "Bytes": 643,
+      "SHA256": "330DA20E757DCE4A66307456E45CB504B95BB2B7390F57A766119887BBC09192"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Animation\\AnimNotify_DoAttackTrace.h",
+      "Bytes": 808,
+      "SHA256": "DB0A34ED8243E7E75C4B49CFBA76623045A7D756B05EB8B4254EA89B974C3564"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatActivationVolume.cpp",
+      "Bytes": 1498,
+      "SHA256": "93AA5C83DE6C151F1A3E61BABC3A784540863943CAD6DD739358A9BAFB5C067D"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatActivationVolume.h",
+      "Bytes": 1040,
+      "SHA256": "C6934E8F0AE70A3812D855283CFB46DF8005E3A93935126545FD64E302B189C5"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatCheckpointVolume.cpp",
+      "Bytes": 1250,
+      "SHA256": "49DC1064892D878FEBCD45A8D1EF098F9785702F6AFA3556F8F5490CA8B01033"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatCheckpointVolume.h",
+      "Bytes": 795,
+      "SHA256": "14DCECA3D22159F950430C77CB0B29FB18BF2134D53F5FC4156A0DB18963BC00"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatDamageableBox.cpp",
+      "Bytes": 2175,
+      "SHA256": "11A1C8650864AFDEDBD423CF6014FFA8898C89F5A508A4E155FFF980983EB68B"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatDamageableBox.h",
+      "Bytes": 2195,
+      "SHA256": "798B7962553E0A5B9C2488358D5B0BF6DB0766133B952347B20A4DAE80640B81"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatDummy.cpp",
+      "Bytes": 1593,
+      "SHA256": "0C6B76BF72E5C7415A2577521669A195A17E588174E25504263F13EE521FD3C6"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatDummy.h",
+      "Bytes": 2054,
+      "SHA256": "69240EE78D0432269E092F3A056B51466C3289022C18AB465D5E310FFD7D6D38"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatLavaFloor.cpp",
+      "Bytes": 889,
+      "SHA256": "8F0324387AA077014C2FE82FEEE09B6A305F27839090D1881AACA29EE6C4B594"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Gameplay\\CombatLavaFloor.h",
+      "Bytes": 981,
+      "SHA256": "35480E9854364122FE89ED8A99FDCC5594541F8E9183062D8C3AD99B3F5F32ED"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Interfaces\\CombatActivatable.cpp",
+      "Bytes": 86,
+      "SHA256": "E2F80A8A5FAFF0F3B7851080DA2A603AB0F7B5F5631A18846BE77F858DFD7174"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Interfaces\\CombatActivatable.h",
+      "Bytes": 980,
+      "SHA256": "667420904131AB6DD15425DFCDC86F8CBC76E7C8192F448B714EE455E1ABC68A"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Interfaces\\CombatAttacker.cpp",
+      "Bytes": 85,
+      "SHA256": "2A0E7797FEFA8F31A41260377879AA8E7278C146B3E04719EECA10052F3B4B21"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Interfaces\\CombatAttacker.h",
+      "Bytes": 1061,
+      "SHA256": "02D3519E3DD56562B5C0ED97A42CB63EBA04927565F2EB5058C835B181EC1578"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Interfaces\\CombatDamageable.cpp",
+      "Bytes": 187,
+      "SHA256": "8B466A64C3C1AD64CA25E7342C161173B1C3BC7F975751695AF6703D9F43748A"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\Interfaces\\CombatDamageable.h",
+      "Bytes": 1286,
+      "SHA256": "4A93E03FD3026D02BF5209A667576EE2A6B26D98EB1F6D8BE4571AB7682A42ED"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\UI\\CombatLifeBar.cpp",
+      "Bytes": 86,
+      "SHA256": "66072F80A18FD2B36FF7ED9D2360129DFE3665F810209D8CDA47E097D51A501E"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Combat\\UI\\CombatLifeBar.h",
+      "Bytes": 620,
+      "SHA256": "B334B1E05929D5614FF04935A3DC5DD97BEFE4BBB486F0436C6D5AB3073B9208"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\PlatformingCharacter.cpp",
+      "Bytes": 10697,
+      "SHA256": "176A26C72F343397C316744B9B049C180AB3ED09A65FAA4553B1A960F778732E"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\PlatformingCharacter.h",
+      "Bytes": 6127,
+      "SHA256": "5E862072AF0919D7C4C04C740E823A0568BFFAC00577D1A73BB934D15C63DA1F"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\PlatformingGameMode.cpp",
+      "Bytes": 1514,
+      "SHA256": "F717126AB93860AD9C102BFA067B2D14DFD1F4A755FA952D7C6B907D4D47B1E7"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\PlatformingGameMode.h",
+      "Bytes": 948,
+      "SHA256": "FCA351D4DC24ABCD810453E9DCAD37B10404D5B2E2E5FD6613B301C868FF4094"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\PlatformingPlayerController.cpp",
+      "Bytes": 2858,
+      "SHA256": "0C000E6AFDBA26BAEE2CBBEB4B6C9518460C67BD41A8EE5B9089D4CE145C9536"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\PlatformingPlayerController.h",
+      "Bytes": 2010,
+      "SHA256": "45DB8B4FA47A7C6D90A049783B07E9D2EAD05FB622DDF77DC03F01B07C447E35"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\Animation\\AnimNotify_EndDash.cpp",
+      "Bytes": 661,
+      "SHA256": "BAB4B0AA7C6912A40145A4EE0C1FE96DF765FADF610F370FFB1EAD2DC338859A"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_Platforming\\Animation\\AnimNotify_EndDash.h",
+      "Bytes": 643,
+      "SHA256": "3FA1ACFF7BC00157507F670DE00B40A14F35A6A131C95A1A7646CACB364C080A"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingCameraManager.cpp",
+      "Bytes": 3129,
+      "SHA256": "7B271DB57B2FDB2131DD2F17A6D2DF947528BDF1B74F80654A01FBEE6AC83DAD"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingCameraManager.h",
+      "Bytes": 1569,
+      "SHA256": "BE383DB6F6CC92CDC22D68D00CD1ECBD0C7A5EFF7150F8AE1049C11AC0362C20"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingCharacter.cpp",
+      "Bytes": 10425,
+      "SHA256": "6B3AB05A43AD858B183475D5CDA14DDD97A3D52A3B504C5617842AEEDF282296"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingCharacter.h",
+      "Bytes": 5885,
+      "SHA256": "A8F855B846D8E44F5A8318398AE7589ABFE18FD7A0EBF321DD33D9FFD51E3640"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingGameMode.cpp",
+      "Bytes": 2153,
+      "SHA256": "346E5F8B66B2401326F76DAE03C3D4ECAC2B69E3BFB14CEADDECAF2A5C235E66"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingGameMode.h",
+      "Bytes": 1529,
+      "SHA256": "756DBF932D68B05C3CE3C6E3B12DAB05CFCF09A07407A49BE9FAF422C2007D67"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingPlayerController.cpp",
+      "Bytes": 2858,
+      "SHA256": "1CDC0AF9818CC66267046A3144FC08B216C9D3700DDE33B3BAD5D8F13A174B54"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\SideScrollingPlayerController.h",
+      "Bytes": 2042,
+      "SHA256": "CE8A2757C326C732A7D2099513FA8087BB83F6FC0AA029674BC3EA5A73940DD3"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\AI\\SideScrollingAIController.cpp",
+      "Bytes": 616,
+      "SHA256": "D88C97C73AE881DD4E01E66CD716BC08CE72C62D55685D5A77B44D85D4400FFB"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\AI\\SideScrollingAIController.h",
+      "Bytes": 613,
+      "SHA256": "A03041F0AA841A98CCBC374270ED4B430944821BED0BE42D00ED464CBC6DDA56"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\AI\\SideScrollingNPC.cpp",
+      "Bytes": 1383,
+      "SHA256": "2EE346C7399B8E567883C87DC584CCEB9AEA66782541B0AA85ABA803663DD192"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\AI\\SideScrollingNPC.h",
+      "Bytes": 1813,
+      "SHA256": "DBBF579FCCC41103B9A42241C2091CCAA7B179CFB93A45A1C72D78B3D7871AB0"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\AI\\SideScrollingStateTreeUtility.cpp",
+      "Bytes": 2191,
+      "SHA256": "CBBC76A40E15807BC8CDCB36A2C221A78E436DB049DE9B91271076184C439F32"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\AI\\SideScrollingStateTreeUtility.h",
+      "Bytes": 2132,
+      "SHA256": "D2180D29F86B969E8BF3CFC38DC478DD9F84D72DBBC511B1214E133FC7ED2E1F"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingJumpPad.cpp",
+      "Bytes": 1546,
+      "SHA256": "EC45C344D86420C8BF298F96D24A9CE566002F63927D1451A6C34411B7AF0791"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingJumpPad.h",
+      "Bytes": 907,
+      "SHA256": "9A1887131B94913C0CD1A5BFDBEF33228BA19572ADAB159CA8B40F145566DE8F"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingMovingPlatform.cpp",
+      "Bytes": 820,
+      "SHA256": "B4546CCBF1135CD0F5FF6FA6BF7D2E22F3BCC5968EE01F40EFAD67235A9183E9"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingMovingPlatform.h",
+      "Bytes": 1874,
+      "SHA256": "2CB2BB3D5E8D5CAD9CCC951F0A5BD20FF986492B9D09EF1E26B1195349855D4D"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingPickup.cpp",
+      "Bytes": 1713,
+      "SHA256": "2010ED63CDD56CC71D14C88E2D6AB1C7BEFA7EDBCB8026921D4D89A663DEC37D"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingPickup.h",
+      "Bytes": 928,
+      "SHA256": "4E3ACBC5D236D25B99F882597BE2327973C2AABD3A0586D9BAD5222E2089F393"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingSoftPlatform.cpp",
+      "Bytes": 2206,
+      "SHA256": "4067A7458E1070343B0FBA40A07EF5FF147F6AD4667D7113CEA6493D54FC79AF"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Gameplay\\SideScrollingSoftPlatform.h",
+      "Bytes": 1530,
+      "SHA256": "29B8B0D8679783A777028C6C086F57D2105084C7F66AC99717D60BF2D3F92F40"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Interfaces\\SideScrollingInteractable.cpp",
+      "Bytes": 192,
+      "SHA256": "F145765DA2993E59752419CCD968DB75DBC7359F98008B3758480F4DD2FA2E52"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\Interfaces\\SideScrollingInteractable.h",
+      "Bytes": 677,
+      "SHA256": "7DB9C88A12CC339CF767DA9D9C6172F28F196A6D12D0BB8E4AFB575CB7EB9F00"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\UI\\SideScrollingUI.cpp",
+      "Bytes": 88,
+      "SHA256": "80429AD41EF9DDBDBEC1E9100CEE1196FA2497DD6E552F630DD18C7761D8F5B1"
+    },
+    {
+      "Path": "Source\\TP_ThirdPerson\\Variant_SideScrolling\\UI\\SideScrollingUI.h",
+      "Bytes": 500,
+      "SHA256": "D5C7899C6D98EDC402E5AA4BF677CAAA0D03609E59427C77EC647F35DF126E07"
+    },
+    {
+      "Path": "Config\\DefaultEditor.ini",
+      "Bytes": 255,
+      "SHA256": "D2E3AEB56FE082CF8D7215B479DE4A8389EC723E9DF713266FCEC68DE2CC2C89"
+    },
+    {
+      "Path": "Config\\DefaultEditorPerProjectUserSettings.ini",
+      "Bytes": 71,
+      "SHA256": "721E2D60FF67464D39E5987FCD923BE4929A917EE2C97CE2A1CA8AABC58E9CE6"
+    },
+    {
+      "Path": "Config\\DefaultEngine.ini",
+      "Bytes": 2401,
+      "SHA256": "2840F21DAEF094EF0BFDCAE54A724ACD0A27F15F23A453A15F509F6B8E8E4137"
+    },
+    {
+      "Path": "Config\\DefaultGame.ini",
+      "Bytes": 264,
+      "SHA256": "7D48BE267D7AC861BCAFB68D2672AE218D67370B1C3C06BC4EAFDD7ABC2EF42B"
+    },
+    {
+      "Path": "Config\\DefaultGameUserSettings.ini",
+      "Bytes": 233,
+      "SHA256": "D097484CC42754D5401785F72E554D008C99FA1DE1B60C03BA94D7E246CFE01E"
+    },
+    {
+      "Path": "Config\\DefaultInput.ini",
+      "Bytes": 10050,
+      "SHA256": "AC62D75880E2ADE27B78DD5BF3910D49D080875A7741C8937833EC4B2C4CF2B1"
+    },
+    {
+      "Path": "Config\\TemplateDefs.ini",
+      "Bytes": 4336,
+      "SHA256": "0A8788261119B2D169D2F807D8EF7C7DCE54ABBB0CA268BB8B35AAB718E65A55"
+    },
+    {
+      "Path": "UE5_RogueliteDemo.uproject",
+      "Bytes": 841,
+      "SHA256": "0C2C9F425301EF25F19AE5DF3A18A4BA665F923329A52BB651E8C386D8AC5186"
+    },
+    {
+      "Path": "LaunchDemo.cmd",
+      "Bytes": 83,
+      "SHA256": "74B4CCAA06B1721FD9CB1BEA7F575909EC96BE49A86D564725B2B477E3ED420A"
+    },
+    {
+      "Path": "Binaries\\Win64\\UnrealEditor-TP_ThirdPerson.dll",
+      "Bytes": 1266176,
+      "SHA256": "F05750CE6B2D71EB0E276A205F0736E65148DBE096AF9C0E8FDC3855C9B92A4D"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Binaries\\Win64\\UE5_RogueliteDemo.exe",
+      "Bytes": 332598272,
+      "SHA256": "95A7CEFDDFEFB62A2598F950DA37459777FCED3A7601008F0440A2840C12E74F"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo.exe",
+      "Bytes": 171520,
+      "SHA256": "3ED1926196686ED97CFBF82C01AD583304E7FC4B569C529CB42821DE7905C404"
+    },
+    {
+      "Path": "Scripts\\BuildEditor.ps1",
+      "Bytes": 2512,
+      "SHA256": "F05DB58A19A7BF846B7C6E85E805DC9495B5162E74B4B03C300A72A82BCC502A"
+    },
+    {
+      "Path": "Scripts\\PackageDemo.ps1",
+      "Bytes": 3429,
+      "SHA256": "AB6A2EEFF80C98F7EACF3CA6406F333B5F0CF63D81DA47198FBFC60053A0443E"
+    },
+    {
+      "Path": "Scripts\\VerifyDemo.ps1",
+      "Bytes": 2879,
+      "SHA256": "9CDEFA8A3CFB990C9E4B4CFE34BB6448C31F510FF36589D173470BF23408484C"
+    },
+    {
+      "Path": "Scripts\\MakeDemoVideo.py",
+      "Bytes": 2241,
+      "SHA256": "0D6DC3F656D4E86394E31844A79859B4EFE05EA2A92E40A5CB7D2CA7B13952E9"
+    },
+    {
+      "Path": "Media\\Menu-Melee-Update-20261108.mp4",
+      "Bytes": 1460240,
+      "SHA256": "D8F9898643952289E66D8D608936DE41C987E142A16D535675027F62224606BE"
+    },
+    {
+      "Path": "Media\\Menu-Main-20261108.png",
+      "Bytes": 69422,
+      "SHA256": "C5BA3C2C3ECF7F4B517C1BE61F8F4677F9006AA8F1E7776C6948BA563F76D95E"
+    },
+    {
+      "Path": "Media\\Menu-Settings-20261108.png",
+      "Bytes": 66262,
+      "SHA256": "252AF7BAD57E3D37209E64E0FF4B90B02C6222738951F2AC18272FD8A8B16CBC"
+    },
+    {
+      "Path": "Media\\Menu-Pause-20261108.png",
+      "Bytes": 88167,
+      "SHA256": "780B5E5DEA9386A57D98BEB2E8B3616FA760209F10CFCFFB77800B8C99254DC4"
+    },
+    {
+      "Path": "Docs\\Menu_Melee_Report_2026-11-08.md",
+      "Bytes": 5914,
+      "SHA256": "1D5EC5AC55B9203B0F525EBB1FCAB920FF3D9BAACCEE26DF6983CF59DEFAE0D4"
+    },
+    {
+      "Path": "操作指南.md",
+      "Bytes": 2369,
+      "SHA256": "B269A104EE2DE5AF8FBBDD7B84A22A238A899F3D46CFE72F6BBF1C3D5D7E3935"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\global.ucas",
+      "Bytes": 3224912,
+      "SHA256": "B250521113537546948608BEA00106E872BF4D84D122477E454538AEA17139C7"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\global.utoc",
+      "Bytes": 794,
+      "SHA256": "8C4464EEA73D1536E22AEBD10CF5D0B4C9528700111EDBB745A2BE2443B5FC5F"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.pak",
+      "Bytes": 11238908,
+      "SHA256": "7B32B600ACD5CCC505700D960EDBFAD39138B3D8A1DCF0882BA0F753B45B5043"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.ucas",
+      "Bytes": 201422560,
+      "SHA256": "EFED369583975B3EB49177D4BA92ED1AA13E078D2070696DD3F6EFBAFAB0EBCC"
+    },
+    {
+      "Path": "Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.utoc",
+      "Bytes": 191237,
+      "SHA256": "23621AB5B246F6F4565CA7B58544F7A452DD891DB386384F61267D63FD117266"
+    }
+  ]
+}

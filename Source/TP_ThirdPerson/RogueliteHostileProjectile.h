@@ -1,0 +1,28 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "RogueliteHostileProjectile.generated.h"
+
+class UStaticMeshComponent;
+
+UCLASS()
+class TP_THIRDPERSON_API ARogueliteHostileProjectile : public AActor
+{
+    GENERATED_BODY()
+public:
+    ARogueliteHostileProjectile();
+    void Launch(AActor* Shooter, const FVector& Direction, float Speed, float Damage, TSharedPtr<bool> SharedVolleyDamage = nullptr);
+    virtual void Tick(float DeltaSeconds) override;
+    bool Dispel();
+    FVector GetFlightVelocity() const { return FlightVelocity; }
+    static constexpr float Radius = 12.0f;
+private:
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> Visual;
+    FVector FlightVelocity = FVector::ZeroVector;
+    float HitDamage = 1.0f;
+    bool bSpent = false;
+    TSharedPtr<bool> VolleyDamageApplied;
+    int32 FiringRoom = INDEX_NONE;
+    int32 FiringFloor = INDEX_NONE;
+};

@@ -1,0 +1,20 @@
+{
+  "Recorded": "2026-11-10T13:01:07.8407349+08:00",
+  "Prefix": "DungeonV2-Release",
+  "Runs": 26,
+  "FailedRuns": 0,
+  "ManualChecks": 32,
+  "RoomBoundaryChecks": 72,
+  "StructuralSeeds": 20,
+  "DistinctLayoutSignatures": 20,
+  "RandomFallbacks": 0,
+  "NormalPlaySeeds": 3,
+  "Roles": [
+    "swordfighter",
+    "gunner"
+  ],
+  "CompletedPlaythroughs": 5.0,
+  "ContinuousTwoRuns": true,
+  "ForcedFallbackPassed": true,
+  "AllAcceptanceSuitesPassed": true
+}

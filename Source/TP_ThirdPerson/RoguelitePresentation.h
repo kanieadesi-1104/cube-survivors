@@ -1,0 +1,56 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "RoguelitePresentation.generated.h"
+
+class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
+class UAudioComponent;
+
+// Lightweight, collision-free runtime effects. No debug drawing dependency.
+UCLASS()
+class TP_THIRDPERSON_API ARoguelitePresentation : public AActor
+{
+    GENERATED_BODY()
+public:
+    ARoguelitePresentation();
+    virtual void Tick(float DeltaSeconds) override;
+    static ARoguelitePresentation* Telegraph(UWorld* World, const FVector& Ground, const FVector& Direction, float Radius, float HalfAngle, float Duration);
+    static ARoguelitePresentation* AirStrikeMark(UWorld* World, const FVector& Ground, const FVector& Incoming, float Radius, float Duration, bool bShot);
+    static ARoguelitePresentation* ChargeLane(UWorld* World, const FVector& Ground, const FVector& Direction, float Travel, float ContactRadius, float ForwardLimit, float Duration);
+    static void SweepTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Radius, float FromAngle, float ToAngle, bool Empowered = false);
+    static void ThrustTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Range);
+    static void Impact(UWorld* World, const FVector& Location, const FVector& Direction, bool Lethal = false);
+    static void Pulse(UWorld* World, const FVector& Location, float Radius, const FLinearColor& Color, float Duration = .36f);
+    static void SpawnWarning(UWorld* World, const FVector& Ground, float Duration);
+    static void Sound(UWorld* World, FName Cue, const FVector& Location, float Volume = 1.0f);
+    // Observes the last component actually allocated by the audio device, not a requested-play counter.
+    static UAudioComponent* GetLastDispatchedSound();
+    float GetProgress() const;
+    bool IsTelegraph() const { return bTelegraph; }
+    int32 GetVisiblePieceCount() const;
+private:
+    struct FVisualPiece
+    {
+        int32 Group = INDEX_NONE;
+        int32 Instance = INDEX_NONE;
+        FTransform Initial;
+        FVector Velocity = FVector::ZeroVector;
+        FVector Spin = FVector::ZeroVector;
+    };
+    UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Pieces;
+    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> Materials;
+    TArray<FLinearColor> Palette;
+    TArray<FVisualPiece> Visuals;
+    float Age = 0;
+    float Lifetime = 0.3f;
+    bool bTelegraph = false;
+    bool bBurst = false;
+    bool bPulse = false;
+    FLinearColor EffectColor = FLinearColor::White;
+    void AddPiece(const FVector& Location, const FVector& Scale, const FRotator& Rotation, const FLinearColor& Color, const FVector& Velocity = FVector::ZeroVector, const FVector& Spin = FVector::ZeroVector);
+    void AddArc(float Radius, float FromAngle, float ToAngle, float Width, const FLinearColor& Color, float Height = 0);
+    void AddLine(const FVector& Start, const FVector& End, float Width, const FLinearColor& Color, float Thickness = 1.0f);
+};

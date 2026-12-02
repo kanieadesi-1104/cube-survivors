@@ -1,0 +1,235 @@
+{
+  "Date": "2026-11-10",
+  "Files": [
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteCombatHUD.cpp",
+      "Bytes": 34963,
+      "SHA256": "B7FC38CA42640BF4D4511B58531A8B3F7D2BDB933F235674A107BBDACE8A0C06"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteCombatTrial.cpp",
+      "Bytes": 5232,
+      "SHA256": "7A019090569F2F6F92E877CB4BBD7A9F93AEBC2D40A47C4E76B63DBA84A4DBEA"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteCombatVerification.cpp",
+      "Bytes": 10981,
+      "SHA256": "AD4865BF90E3762D470A834385D686CEE6CDD111C3C7A285D430D711521BF1F1"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteCombatVerification.h",
+      "Bytes": 856,
+      "SHA256": "BD6DE38B25FCD2189EBCDB267B6BEE9EE0D7D8F7B6A3F28925D4448A76C6186B"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteDash.cpp",
+      "Bytes": 4989,
+      "SHA256": "B8C15B89B55A7006BC20EEC9CB3B7A0CEC4182F624262407B809545C89DDC1EF"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteDashMovement.h",
+      "Bytes": 402,
+      "SHA256": "5CC69A243EE0CC4E9B1AB20151EB1CF76FC80ED2080EB7EB3D2FDD521705E490"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteDungeon.cpp",
+      "Bytes": 30574,
+      "SHA256": "9EA28EC0F1421CECD86DDFDB53DC2B4E717A6CF2799D82DABCFA38F81C32A260"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteDungeon.h",
+      "Bytes": 4761,
+      "SHA256": "1B3F6D229090CD52788B4EFA00394850B5093DBA0F1599F2ECEEE4B28A3F9C6E"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteDungeonVerification.cpp",
+      "Bytes": 42083,
+      "SHA256": "8C5FEF60AB55928E6B517AE0F3B792047F79A05B33B6DBF91893855524638AE3"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteDungeonVerification.h",
+      "Bytes": 2262,
+      "SHA256": "CDE3525C146C437FEA18A16F0AFEF3369F3BE311CB31B73F6B11E7A538B5A487"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteEnemies.cpp",
+      "Bytes": 23321,
+      "SHA256": "2942E05AEB2415338618BF64E32EDE97F855B5B5B66B8813BFEE5FA88175C22D"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteExperienceVerification.cpp",
+      "Bytes": 21407,
+      "SHA256": "31D5BF7272FB63BF11FBD3CAD4FDB68FB8CB1BF2CCBC5446102BA04843477696"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteExperienceVerification.h",
+      "Bytes": 2366,
+      "SHA256": "479B5F19FCC9103161DBD59FE4CB57F73FC422DE2EA6743B3877CAD2E5B921C2"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteFeelVerification.cpp",
+      "Bytes": 25389,
+      "SHA256": "CF5FA72357F2F01ADBAB9C7123F45CD4EBCF55F1BF356D196320861ED010CB8D"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteFeelVerification.h",
+      "Bytes": 2583,
+      "SHA256": "4349EE4DE68C481C13E50934D41B5F5667EED19EECAB59E40EEDC27501E714DB"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteFighterVisual.cpp",
+      "Bytes": 7312,
+      "SHA256": "25BAECA774631D757E0ACF0DBA7623CCB9BEE73DF2BC0EBFDC60FB50453F011F"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteManualCombat.cpp",
+      "Bytes": 6645,
+      "SHA256": "FE9F8CD015234BDCCBE953721F9EFD61D2A1C9B3D45F5A56F18EB7E49042955E"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteManualVerification.cpp",
+      "Bytes": 18459,
+      "SHA256": "7B18ACFCB194086F237D549C3D2F86C494A38CD2C60F6FCF003740A97FDB2A02"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteManualVerification.h",
+      "Bytes": 1348,
+      "SHA256": "3F6C4C3A986BAA66E7D67CCB5B861B60049C6EFC727FC8F6EE632C67130F5FAD"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteMenus.cpp",
+      "Bytes": 15752,
+      "SHA256": "8EDDA06E91FFE565F3CD50F5B29771E80D981AE73F497FD6D5F8AE89AB87D0C0"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteMVP.cpp",
+      "Bytes": 59423,
+      "SHA256": "187E3B54D5CA1B204A4F4006872DF20326BEFE598CD27C72E3051346281C460E"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteMVP.h",
+      "Bytes": 19395,
+      "SHA256": "795F0F05B5DA9EB62675D486B22B0769D2E4BE75100B15B37D8FFB72BD29273D"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RoguelitePlaythrough.cpp",
+      "Bytes": 12842,
+      "SHA256": "FC9B504FAF44D2B8A5352AB4CD467066F75B1D72518EEB01F72CC72B95F584AD"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RoguelitePlaythrough.h",
+      "Bytes": 1383,
+      "SHA256": "BAB6AB038BD05233890562DE514BD4E6464D6469071F52B09A61E5DCF6C263FD"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RoguelitePresentation.cpp",
+      "Bytes": 13271,
+      "SHA256": "472B3B5DBE2AF90668B7765152B435BE0DAB62E51DDAD390B5C53894B164E397"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RoguelitePresentation.h",
+      "Bytes": 2498,
+      "SHA256": "8E7B4E2801D686756D86D0B9065A7391E56AF9FB914AC0BFCAE5D4243E9C6E57"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteSwordDashVerification.cpp",
+      "Bytes": 20758,
+      "SHA256": "83DBCDD030CCC9E72504C4FE4D7643E5F3C0F103EC01323D961DE6D6828E3CEF"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteSwordDashVerification.h",
+      "Bytes": 2324,
+      "SHA256": "0387CE993D74FE6F334A2FEA66B6AD4780A3A34F73952FE5B91EAE5C08A6022F"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteVerification.cpp",
+      "Bytes": 7356,
+      "SHA256": "9A2C104C0BA0C6F92AA2D7B20D315DB14B8FAFA1AF386F3C91D8FDA48E7E4CF8"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Source\\TP_ThirdPerson\\RogueliteVerification.h",
+      "Bytes": 630,
+      "SHA256": "D592074948B64847F5C016D708EFCC70D3058B9BF2DEB923AFB9891502445F6B"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Scripts\\VerifySwordDash.ps1",
+      "Bytes": 4389,
+      "SHA256": "0696B33671986B77335ABBEA4C65F88492AE257C0A536C093208B98E69784C65"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Scripts\\PackageDemo.ps1",
+      "Bytes": 5745,
+      "SHA256": "6C10625F271DCA6C4FCBD13DEA1C2A3DA374F5BDE294945BD9D3B3013FE4FA91"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Docs\\Sword_Dash_Fix_2026-11-10.md",
+      "Bytes": 4038,
+      "SHA256": "C8BBD0F5F32A332287FCB0CC5CA50E000A9E690DDB38DC2C66CF0201EED8E0E9"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Docs\\SwordDash-TestSummary-20261110.json",
+      "Bytes": 1653,
+      "SHA256": "5A1D1A0675FA6E4C1B7C158031CC469F035F067EC333A0B990EF236813CCF19F"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Build\\WindowsDemo\\UE5_RogueliteDemo\\Binaries\\Win64\\UE5_RogueliteDemo.exe",
+      "Bytes": 332919808,
+      "SHA256": "CA21B4BB531C81B0945BBDA4E3B9666AB0BC9A8E9DE8E3941C8923E9E0E310D4"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\global.ucas",
+      "Bytes": 3227280,
+      "SHA256": "0C7EE4F55261BC8E92AE7C70C6BC27DB6A3B566EBC75C4E99CF5E0BE7DA4A051"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\global.utoc",
+      "Bytes": 794,
+      "SHA256": "D9F0F3D6FCCE14C772BAADB0C3E9820054240DD6F39632CEDC2EFE05D79BBAB7"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.pak",
+      "Bytes": 11240956,
+      "SHA256": "DC58E3766F8D052D662BF2E4D6103C1654CC3D99A9AE9C5362184397F90256F8"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.ucas",
+      "Bytes": 201471920,
+      "SHA256": "34C3DA8002E2A88F3ACE47AF9AE3845B14B99E6A60AB3CC7BF0795A45659A694"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Build\\WindowsDemo\\UE5_RogueliteDemo\\Content\\Paks\\UE5_RogueliteDemo-Windows.utoc",
+      "Bytes": 192660,
+      "SHA256": "91D9FC52446D41497113318BB18A45B42671390F5D2129704F5603E540032760"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\README.md",
+      "Bytes": 7668,
+      "SHA256": "58719CEF9EE3A9EA8DE1ED70A9868FAE2FD7CF7F75093EE09F51344DED7A8C27"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\操作指南.md",
+      "Bytes": 6843,
+      "SHA256": "57A1368C94218F69F372F6542CA1986E8C5C4D631DBB5D6CE7F9C95FD893734C"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\CHANGELOG.md",
+      "Bytes": 3182,
+      "SHA256": "544ECFD6A289BE3AC67936CBAC4719286783CB1DFD8F55E6C99C52AFD88B483A"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Docs\\Acceptance_Status.md",
+      "Bytes": 8513,
+      "SHA256": "3139C040B24DAFF8F0466EC610A37B0D3590D1BED0B5B12FFC7C7EC68E3218E3"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Docs\\Implementation_Log.md",
+      "Bytes": 8048,
+      "SHA256": "2006D4BE64DA0EDF568B538276FF42F7F5B33BAC2021675A2FDC7531E6A2B004"
+    },
+    {
+      "Path": "D:\\UE5Projects\\UE5_RogueliteDemo\\Docs\\手动房间玩法操作说明.md",
+      "Bytes": 6429,
+      "SHA256": "96EAFA8770DC1C05BBB3C6B6D7728908CBCA6BFD452509D1B3C04A8F333F8EC0"
+    }
+  ]
+}

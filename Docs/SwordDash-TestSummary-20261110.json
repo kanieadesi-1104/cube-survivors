@@ -1,0 +1,53 @@
+{
+  "Date": "2026-11-10",
+  "Engine": "5.8.3",
+  "Runs": 7,
+  "Failures": 0,
+  "PassAssertions": 564.0,
+  "DashDistanceCM": 300,
+  "DashDurationSeconds": 0.2,
+  "Results": [
+    {
+      "Name": "Editor-30",
+      "Log": "D:\\UE5Projects\\UE5_RogueliteDemo\\Saved\\SwordDash-Editor-R2-20261110\\SwordDash-30.log",
+      "Passed": true,
+      "PassAssertions": 92
+    },
+    {
+      "Name": "Editor-60",
+      "Log": "D:\\UE5Projects\\UE5_RogueliteDemo\\Saved\\SwordDash-Editor-R2-20261110\\SwordDash-60.log",
+      "Passed": true,
+      "PassAssertions": 92
+    },
+    {
+      "Name": "Editor-120",
+      "Log": "D:\\UE5Projects\\UE5_RogueliteDemo\\Saved\\SwordDash-Editor-R2-20261110\\SwordDash-120.log",
+      "Passed": true,
+      "PassAssertions": 92
+    },
+    {
+      "Name": "Packaged-Headless-60",
+      "Log": "D:\\UE5Projects\\UE5_RogueliteDemo\\Saved\\SwordDash-Packaged-Headless-20261110\\SwordDash-60.log",
+      "Passed": true,
+      "PassAssertions": 92
+    },
+    {
+      "Name": "Packaged-Final-Rendered-60",
+      "Log": "D:\\UE5Projects\\UE5_RogueliteDemo\\Saved\\SwordDash-Packaged-Final-20261110\\SwordDash-60.log",
+      "Passed": true,
+      "PassAssertions": 92
+    },
+    {
+      "Name": "Manual-Regression",
+      "Log": "D:\\UE5Projects\\UE5_RogueliteDemo\\Saved\\SwordDash-Manual-20261110\\Manual-Inputs.log",
+      "Passed": true,
+      "PassAssertions": 32
+    },
+    {
+      "Name": "Fault-Regression",
+      "Log": "D:\\UE5Projects\\UE5_RogueliteDemo\\Saved\\SwordDash-Faults-20261110\\Room-Boundaries.log",
+      "Passed": true,
+      "PassAssertions": 72
+    }
+  ]
+}

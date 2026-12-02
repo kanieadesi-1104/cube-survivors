@@ -1,0 +1,86 @@
+{
+  "origin": "Original deterministic mathematical synthesis; no external recordings or samples.",
+  "generator": "Scripts/GenerateCombatAudio.py",
+  "format": "PCM 16-bit mono 48000 Hz",
+  "preview_order": [
+    "Swing",
+    "Hit",
+    "Kill",
+    "Hurt",
+    "Dash",
+    "Telegraph",
+    "Upgrade"
+  ],
+  "assets": [
+    {
+      "file": "SFX_Swing.wav",
+      "duration_seconds": 0.24,
+      "sample_rate": 48000,
+      "channels": 1,
+      "peak": 0.47998,
+      "rms": 0.13577,
+      "rms_dbfs": -17.34,
+      "sha256": "fd140df27a10cc62a3bedbc76d2821aeec82f35246712cf3c02c1a4516dd7477"
+    },
+    {
+      "file": "SFX_Hit.wav",
+      "duration_seconds": 0.18,
+      "sample_rate": 48000,
+      "channels": 1,
+      "peak": 0.47998,
+      "rms": 0.08661,
+      "rms_dbfs": -21.25,
+      "sha256": "07999084b69591414aaa744911803c4348bc022572d4a4b3c8bfae1f4964d8b6"
+    },
+    {
+      "file": "SFX_Kill.wav",
+      "duration_seconds": 0.36,
+      "sample_rate": 48000,
+      "channels": 1,
+      "peak": 0.47998,
+      "rms": 0.09532,
+      "rms_dbfs": -20.42,
+      "sha256": "5249abc33328e0d336ab22639078d8554b633ca12e66e3e9a8b6d53ad6d5bbc0"
+    },
+    {
+      "file": "SFX_Hurt.wav",
+      "duration_seconds": 0.25,
+      "sample_rate": 48000,
+      "channels": 1,
+      "peak": 0.47998,
+      "rms": 0.0798,
+      "rms_dbfs": -21.96,
+      "sha256": "72a50edf5219227880fcaa5d5fb62bd7d5875ca3c7fc9483c53a39341f849155"
+    },
+    {
+      "file": "SFX_Dash.wav",
+      "duration_seconds": 0.29,
+      "sample_rate": 48000,
+      "channels": 1,
+      "peak": 0.47998,
+      "rms": 0.12337,
+      "rms_dbfs": -18.18,
+      "sha256": "76aad9ea3ccd6f29164638d81cb8f52953a3b9873007f4013917bacc5b61e3bb"
+    },
+    {
+      "file": "SFX_Telegraph.wav",
+      "duration_seconds": 0.38,
+      "sample_rate": 48000,
+      "channels": 1,
+      "peak": 0.42999,
+      "rms": 0.08893,
+      "rms_dbfs": -21.02,
+      "sha256": "f445f12e8183d63115dd1d8c10e26583f73d0f538512c9046c971012e4eda472"
+    },
+    {
+      "file": "SFX_Upgrade.wav",
+      "duration_seconds": 0.64,
+      "sample_rate": 48000,
+      "channels": 1,
+      "peak": 0.42999,
+      "rms": 0.08358,
+      "rms_dbfs": -21.56,
+      "sha256": "14baedeba9c0039ee93347d6104bc750d069e9db4d541de5eebc594bfc86602d"
+    }
+  ]
+}

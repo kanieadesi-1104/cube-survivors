@@ -1,0 +1,139 @@
+#include "RogueliteDashMovement.h"
+#include "RogueliteMVP.h"
+#include "RoguelitePresentation.h"
+#include "Engine/World.h"
+#include "GameFramework/RootMotionSource.h"
+
+float URogueliteDashMovement::GetMaxSpeed() const
+{
+	const auto* Player = Cast<ARoguelitePlayerCharacter>(CharacterOwner);
+	const float Base = Super::GetMaxSpeed();
+	return Player && IsMovingOnGround() ? Base * (1.f + Player->GetGroundSpeedBonus()) : Base;
+}
+
+void URogueliteDashMovement::PerformMovement(float DeltaSeconds)
+{
+	ARoguelitePlayerCharacter* Player = Cast<ARoguelitePlayerCharacter>(CharacterOwner);
+	if (Player && DeltaSeconds > UE_SMALL_NUMBER)
+	{
+		Player->PrepareDashMovement(DeltaSeconds);
+	}
+	Super::PerformMovement(DeltaSeconds);
+	if (IsValid(Player) && DeltaSeconds > UE_SMALL_NUMBER)
+	{
+		Player->FinishDashMovement(DeltaSeconds);
+	}
+}
+
+bool ARoguelitePlayerCharacter::IsDashing() const
+{
+	return DashRootMotionId != static_cast<uint16>(ERootMotionSourceID::Invalid);
+}
+
+void ARoguelitePlayerCharacter::Dash()
+{
+	if (!CanAcceptGameplayInput() || !GetWorld() || IsDashing()) return;
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const float Now = GetWorld()->GetTimeSeconds();
+	const bool bOnGround = Movement->IsMovingOnGround();
+	const float Cost = GetRouteDashCost();
+	if (!bRunActive || Stamina + KINDA_SMALL_NUMBER < Cost ||
+		(!bOnGround && !Movement->IsFalling())) return;
+
+	DashDirection = GetLastMovementInputVector().GetSafeNormal2D();
+	if (DashDirection.IsNearlyZero()) DashDirection = GetActorForwardVector().GetSafeNormal2D();
+
+	TSharedPtr<FRootMotionSource_ConstantForce> Source = MakeShared<FRootMotionSource_ConstantForce>();
+	Source->InstanceName = TEXT("RogueliteFixedDistanceDash");
+	Source->Priority = 500;
+	Source->AccumulateMode = ERootMotionAccumulateMode::Override;
+	Source->Force = DashDirection * (DashDistanceCm / DashDurationSeconds);
+	// Our movement hooks end this source after exactly the dash's simulation budget.
+	// Native falling uses midpoint integration, so its first and last frame velocities
+	// must also be initialized in PrepareDashMovement, not just the root motion force.
+	Source->Duration = -1.0f;
+	Source->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
+	Source->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::MaintainLastRootMotionVelocity;
+	DashRootMotionId = Movement->ApplyRootMotionSource(Source);
+	if (!IsDashing()) return;
+
+	DashElapsed = 0.0f;
+	DashStartLocation = GetActorLocation();
+	DashStartTime = Now;
+	bDiscountDash = Cost < DashCost;
+	if (bDiscountDash) ReadyUntil = -1;
+	StaminaSpent += Cost;
+	Stamina = FMath::Max(0.0f, Stamina - Cost);
+	UE_LOG(LogTemp, Display, TEXT("ROUTE_DASH cost=%.0f air=%d"), Cost, !bOnGround);
+	InvulnerableUntil = Now + 0.18f;
+	ARoguelitePresentation::Sound(GetWorld(), TEXT("Dash"), GetActorLocation(), .45f);
+	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0, 0, 85), 65, FLinearColor(.2f, .8f, 1));
+}
+
+void ARoguelitePlayerCharacter::PrepareDashMovement(float DeltaSeconds)
+{
+	if (!IsDashing()) return;
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (bDead || !bRunActive || Movement->MovementMode == MOVE_None)
+	{
+		CancelDash();
+		return;
+	}
+	const TSharedPtr<FRootMotionSource> Source = Movement->GetRootMotionSourceByID(DashRootMotionId);
+	if (!Source.IsValid() || Source->Status.HasFlag(ERootMotionSourceStatusFlags::MarkedForRemoval))
+	{
+		CancelDash();
+		return;
+	}
+	const float StepTime = FMath::Min(DeltaSeconds, FMath::Max(0.0f, DashDurationSeconds - DashElapsed));
+	const FVector StepVelocity = DashDirection * (DashDistanceCm / DashDurationSeconds) * (StepTime / DeltaSeconds);
+	StaticCastSharedPtr<FRootMotionSource_ConstantForce>(Source)->Force = StepVelocity;
+	// Prime both endpoints of PhysFalling's midpoint integration. Z stays entirely
+	// under CharacterMovement's gravity, jump and landing rules.
+	Movement->Velocity.X = StepVelocity.X;
+	Movement->Velocity.Y = StepVelocity.Y;
+}
+
+void ARoguelitePlayerCharacter::FinishDashMovement(float DeltaSeconds)
+{
+	if (!IsDashing()) return;
+	DashElapsed = FMath::Min(DashDurationSeconds, DashElapsed + DeltaSeconds);
+	if (DashElapsed + UE_SMALL_NUMBER < DashDurationSeconds) return;
+
+	LastDashEndLocation = GetActorLocation();
+	++CompletedDashCount;
+	if (bDiscountDash)
+		if (const auto* Row = ActiveRoute(); Row && Row->Reach > 0) FollowUntil = GetWorld()->GetTimeSeconds() + Row->FollowTime;
+	CancelDash();
+
+	// Do not leave the high dash velocity coasting through the rest of a jump.
+	// Held movement returns to normal walking speed; releasing movement stops XY.
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const FVector Input = GetLastMovementInputVector().GetClampedToMaxSize2D(1.0f);
+	const FVector ResumeVelocity = Input * Movement->GetMaxSpeed();
+	Movement->Velocity.X = ResumeVelocity.X;
+	Movement->Velocity.Y = ResumeVelocity.Y;
+	Movement->UpdateComponentVelocity();
+}
+
+void ARoguelitePlayerCharacter::CancelDash(bool bResetCooldown)
+{
+	bDiscountDash = false;
+	if (IsDashing())
+	{
+		UCharacterMovementComponent* Movement = GetCharacterMovement();
+		Movement->RemoveRootMotionSourceByID(DashRootMotionId);
+		Movement->Velocity.X = 0.0f;
+		Movement->Velocity.Y = 0.0f;
+		Movement->UpdateComponentVelocity();
+		DashRootMotionId = static_cast<uint16>(ERootMotionSourceID::Invalid);
+	}
+	if (bResetCooldown)
+	{
+		DashElapsed = 0.0f;
+		InvulnerableUntil = 0.0f;
+		DashStartTime = -100.0f;
+		CompletedDashCount = 0;
+		DashStartLocation = LastDashEndLocation = GetActorLocation();
+	}
+}

@@ -1,0 +1,90 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "InputCoreTypes.h"
+#include "RogueliteDungeonVerification.generated.h"
+class ARogueliteDungeon;
+class ARoguelitePlayerController;
+class ARoguelitePlayerCharacter;
+class ARogueliteGameMode;
+class ARogueliteEnemy;
+class ARogueliteChest;
+class ARogueliteRoomDoor;
+UCLASS()
+class TP_THIRDPERSON_API ARogueliteDungeonVerification : public AActor
+{
+    GENERATED_BODY()
+public:
+    ARogueliteDungeonVerification();
+    virtual void Tick(float DeltaSeconds) override;
+private:
+    void Check(bool Result, const FString& Label);
+    void Finish();
+    void Key(FKey Code, bool Down);
+    void Pulse(FKey Code);
+    void Move(const FVector& Direction);
+    bool WalkTo(const FVector& Destination, float Radius = 70, float CornerRadius = 65);
+    void Combat();
+    bool DriveDefense(ARogueliteEnemy& Target, float Distance, bool bClosingOnShooter);
+    bool FindWalkableApproach(const ARogueliteEnemy& Target, FVector& OutPoint) const;
+    void LogUnreachedEnemies() const;
+    bool bRecoveringShield = false;
+    FVector EvasionDirection = FVector::ZeroVector;
+    double EvadeThrough = -1;
+    FVector MeleeApproach = FVector::ZeroVector;
+    TWeakObjectPtr<ARogueliteEnemy> MeleeApproachTarget;
+    double NextMeleeApproach = -1;
+    int32 LastInputKillCount = -1, LastInputPhase = INDEX_NONE;
+    double LastInputAdvanceAt = 0;
+    void RoomInputTick(double Now);
+    void FinishRoomInput(bool Passed, const TCHAR* Reason);
+    void CaptureBuildFrame(const FString& Name);
+    void ObserveBuildWave();
+    enum class EDetour : uint8 { Before, ToBattle, ToPassage, ToMain, Finished };
+    EDetour DetourStep = EDetour::Before;
+    int32 DetourStart = INDEX_NONE, DetourBattle = INDEX_NONE, DetourPassage = INDEX_NONE, DetourMain = INDEX_NONE;
+    bool PlanInputDetour(int32 SourceRoom);
+    int32 WantedRoute = 0, StartTriggers = 0, StartReloads = 0, StartCoins = 0, StartSpend = 0, StartDrops = 0;
+    int32 SeenWave = 0, PeakEngaged = 0, RecordedWaveKills = 0, WaveSize = 0, MovieFrame = 0;
+    float StartStaminaSpent = 0, LastWaveEmpty = -1, NextMovie = 0;
+    bool bPreviewChosen = false, bRecordingRoute = false, bPreviewCaptured = false;
+    float StopRecordingAt = -1;
+    double EndMediaAt = 0;
+    void RecordInputDamage(float Absorbed, float HealthLost);
+    bool VerifyGraph();
+    void PlayTick(double Now);
+    void FaultTick(double Now);
+    void ObserveRooms();
+    int32 NextRoomToward(int32 Start, int32 Goal) const;
+    int32 ChooseDestination() const;
+    ARogueliteDungeon* Dungeon = nullptr;
+    ARoguelitePlayerController* PC = nullptr;
+    ARoguelitePlayerCharacter* Player = nullptr;
+    ARogueliteGameMode* Mode = nullptr;
+    TWeakObjectPtr<ARogueliteChest> Chest;
+    TWeakObjectPtr<ARogueliteRoomDoor> ObservedDoor;
+    TWeakObjectPtr<ARogueliteEnemy> Corpse;
+    TSet<FKey> Held;
+    TArray<FKey> Pulses;
+    TArray<FVector> Path;
+    TSet<int32> Cleared, Entered;
+    TMap<int32, int32> RoomRewards;
+    FVector LastDestination = FVector::ZeroVector;
+    FVector FaultOutside = FVector::ZeroVector, FaultInside = FVector::ZeroVector;
+    int32 InputFloor = 0, InputBosses = 0, InputAttacksBefore = 0;
+    int32 InputObservedKills = 0;
+    float InputFightStart = 0, InputLastKillAt = 0, InputShieldLost = 0, InputHealthLost = 0;
+    float InputShieldAtLastKill = 0, InputHealthAtLastKill = 0;
+    bool bInputBossChest = false;
+    int32 Phase = 0, Destination = INDEX_NONE, PathIndex = 1, FaultRoom = INDEX_NONE;
+    int32 Bought = 0, Branches = 0, UpgradeCount = 0, GoldBefore = 0, KillsBefore = 0;
+    int32 Frame = 0, FaultDoorIndex = 0, FaultEntry = 0;
+    float NextPathAt = 0, NextAttackAt = 0, DoorClosure = 0;
+    float FaultPlayerHealth = 0, FaultEnemyHealth = 0;
+    double Started = 0, Deadline = 0, NextLog = 0, StuckSince = 0;
+    FVector LastProgress = FVector::ZeroVector;
+    FVector GunnerPosition = FVector::ZeroVector;
+    float NextGunnerPlan = 0;
+    double NextGunnerLog = 0;
+    bool bGraphChecked = false, bPlay = false, bFaults = false, bSawBoss = false;
+};

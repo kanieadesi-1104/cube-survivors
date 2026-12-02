@@ -1,0 +1,362 @@
+#include "RoguelitePresentation.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/AudioComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Sound/SoundBase.h"
+#include "Sound/SoundAttenuation.h"
+
+namespace
+{
+    constexpr TCHAR EffectMaterialPath[] = TEXT("/Game/Roguelite/Materials/M_CombatEffect.M_CombatEffect");
+    TWeakObjectPtr<UAudioComponent> LastDispatchedSound;
+
+    FVector Radial(float Degrees)
+    {
+        const float Radians = FMath::DegreesToRadians(Degrees);
+        return FVector(FMath::Cos(Radians), FMath::Sin(Radians), 0);
+    }
+
+    ARoguelitePresentation* NewEffect(UWorld* World, const FVector& Location)
+    {
+        if (!World || World->bIsTearingDown) return nullptr;
+        FActorSpawnParameters Parameters;
+        Parameters.ObjectFlags |= RF_Transient;
+        Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        return World->SpawnActor<ARoguelitePresentation>(Location, FRotator::ZeroRotator, Parameters);
+    }
+}
+
+ARoguelitePresentation::ARoguelitePresentation()
+{
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bTickEvenWhenPaused = false;
+    SetActorEnableCollision(false);
+    SetReplicates(false);
+    RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("EffectRoot"));
+}
+
+float ARoguelitePresentation::GetProgress() const
+{
+    return FMath::Clamp(Age / FMath::Max(Lifetime, 0.001f), 0.0f, 1.0f);
+}
+
+int32 ARoguelitePresentation::GetVisiblePieceCount() const
+{
+    if (IsActorBeingDestroyed() || IsHidden()) return 0;
+    int32 Count = 0;
+    for (const UInstancedStaticMeshComponent* Group : Pieces)
+        if (Group && Group->IsVisible()) Count += Group->GetInstanceCount();
+    return Count;
+}
+
+void ARoguelitePresentation::AddPiece(const FVector& Location, const FVector& Scale, const FRotator& Rotation,
+    const FLinearColor& Color, const FVector& Velocity, const FVector& Spin)
+{
+    int32 GroupIndex = INDEX_NONE;
+    for (int32 Index = 0; Index < Palette.Num(); ++Index)
+        if (Palette[Index].Equals(Color, 0.001f)) { GroupIndex = Index; break; }
+    if (GroupIndex == INDEX_NONE)
+    {
+        UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+        UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, EffectMaterialPath);
+        if (!Cube || !Material)
+        {
+            static bool ReportedMissingMaterial = false;
+            if (!ReportedMissingMaterial)
+            {
+                ReportedMissingMaterial = true;
+                UE_LOG(LogTemp, Error, TEXT("Combat presentation requires cube mesh and %s. Run Scripts/ImportCombatPresentation.py and cook /Game/Roguelite."), EffectMaterialPath);
+            }
+            return;
+        }
+        UInstancedStaticMeshComponent* Group = NewObject<UInstancedStaticMeshComponent>(this);
+        AddInstanceComponent(Group);
+        Group->SetupAttachment(RootComponent);
+        Group->SetMobility(EComponentMobility::Movable);
+        Group->SetStaticMesh(Cube);
+        Group->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Group->SetGenerateOverlapEvents(false);
+        Group->SetCanEverAffectNavigation(false);
+        Group->SetCastShadow(false);
+        Group->SetReceivesDecals(false);
+        UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(Material, this);
+        Dynamic->SetVectorParameterValue(TEXT("Tint"), Color);
+        Dynamic->SetScalarParameterValue(TEXT("Opacity"), Color.A);
+        Group->SetMaterial(0, Dynamic);
+        Group->RegisterComponent();
+        GroupIndex = Pieces.Add(Group);
+        Materials.Add(Dynamic);
+        Palette.Add(Color);
+    }
+    FVisualPiece Piece;
+    Piece.Group = GroupIndex;
+    Piece.Initial = FTransform(Rotation, Location, Scale);
+    Piece.Instance = Pieces[GroupIndex]->AddInstance(Piece.Initial);
+    Piece.Velocity = Velocity;
+    Piece.Spin = Spin;
+    Visuals.Add(Piece);
+}
+
+void ARoguelitePresentation::AddLine(const FVector& Start, const FVector& End, float Width, const FLinearColor& Color, float Thickness)
+{
+    const FVector Delta = End - Start;
+    if (Delta.IsNearlyZero()) return;
+    AddPiece((Start + End) * 0.5f, FVector(Delta.Size() / 100, Width / 100, Thickness / 100), Delta.Rotation(), Color);
+}
+
+void ARoguelitePresentation::AddArc(float Radius, float FromAngle, float ToAngle, float Width, const FLinearColor& Color, float Height)
+{
+    const int32 Segments = FMath::Clamp(FMath::CeilToInt(FMath::Abs(ToAngle - FromAngle) / 7.5f), 1, 64);
+    for (int32 Index = 0; Index < Segments; ++Index)
+    {
+        const FVector Start = Radial(FMath::Lerp(FromAngle, ToAngle, float(Index) / Segments)) * Radius + FVector(0, 0, Height);
+        const FVector End = Radial(FMath::Lerp(FromAngle, ToAngle, float(Index + 1) / Segments)) * Radius + FVector(0, 0, Height);
+        AddLine(Start, End, Width, Color);
+    }
+}
+
+ARoguelitePresentation* ARoguelitePresentation::ChargeLane(UWorld* World, const FVector& Ground, const FVector& Direction,
+    float Travel, float ContactRadius, float ForwardLimit, float Duration)
+{
+    ARoguelitePresentation* Effect = NewEffect(World, Ground + FVector(0, 0, 3));
+    if (!Effect) return nullptr;
+    Effect->SetActorRotation(Direction.Rotation());
+    Effect->Lifetime = Duration;
+    Effect->bTelegraph = true;
+    const FLinearColor Edge(1.f, .27f, .04f, .92f);
+    const FLinearColor Fill(1.f, .10f, .025f, .16f);
+    // Horizontal strips make the two round caps and stop on the near side of a wall.
+    const int32 Strips = 24;
+    const float Width = 2 * ContactRadius / Strips;
+    FVector PriorA, PriorB;
+    for (int32 I = 0; I <= Strips; ++I)
+    {
+        const float Y = -ContactRadius + I * Width;
+        const float Cap = FMath::Sqrt(FMath::Max(0.f, ContactRadius * ContactRadius - Y * Y));
+        const FVector A(-Cap, Y, 1), B(FMath::Min(Travel + Cap, ForwardLimit), Y, 1);
+        if (I > 0)
+        {
+            Effect->AddLine(PriorA, A, 4, Edge);
+            Effect->AddLine(PriorB, B, 4, Edge);
+            Effect->AddLine((PriorA+A)*.5-FVector::UpVector, (PriorB+B)*.5-FVector::UpVector, Width, Fill);
+        }
+        if (I == 0 || I == Strips) Effect->AddLine(A, B, 4, Edge);
+        PriorA = A; PriorB = B;
+    }
+    return Effect;
+}
+
+ARoguelitePresentation* ARoguelitePresentation::Telegraph(UWorld* World, const FVector& Ground, const FVector& Direction,
+    float Radius, float HalfAngle, float Duration)
+{
+    ARoguelitePresentation* Effect = NewEffect(World, Ground + FVector(0, 0, 3));
+    if (!Effect) return nullptr;
+    Effect->Lifetime = FMath::Clamp(Duration, 0.05f, 8.0f);
+    Effect->bTelegraph = true;
+    Radius = FMath::Clamp(Radius, 20.0f, 1400.0f);
+    const bool Circle = HalfAngle >= 179;
+    HalfAngle = Circle ? 180.0f : FMath::Clamp(HalfAngle, 5.0f, 178.0f);
+    const float Heading = Direction.IsNearlyZero() ? 0.0f : Direction.Rotation().Yaw;
+    const FLinearColor Edge(1.0f, 0.24f, 0.07f, 0.88f);
+    const FLinearColor Fill(1.0f, 0.07f, 0.025f, 0.13f);
+    const FLinearColor Core(1.0f, 0.66f, 0.24f, 0.80f);
+    const float Start = Heading - HalfAngle, End = Heading + HalfAngle;
+    // Three instanced groups form a filled warning field, its bright boundary and origin.
+    Effect->AddArc(Radius, Start, End, 4.5f, Edge, 1);
+    for (int32 Ring = 1; Ring <= 5; ++Ring)
+        Effect->AddArc(Radius * (Ring - 0.5f) / 5, Start, End, Radius / 5.1f, Fill, 0);
+    if (!Circle)
+    {
+        Effect->AddLine(FVector::ZeroVector, Radial(Start) * Radius, 4.0f, Edge);
+        Effect->AddLine(FVector::ZeroVector, Radial(End) * Radius, 4.0f, Edge);
+    }
+    Effect->AddArc(20, 0, 360, 3.5f, Core, 2);
+    return Effect;
+}
+
+ARoguelitePresentation* ARoguelitePresentation::AirStrikeMark(UWorld* World, const FVector& Ground,
+    const FVector& Incoming, float Radius, float Duration, bool bShot)
+{
+    auto* Effect = Telegraph(World, Ground, Incoming, Radius, 180, Duration);
+    if (!Effect) return nullptr;
+    const FVector Along = Incoming.GetSafeNormal2D();
+    const FVector Side(-Along.Y, Along.X, 0);
+    const FVector Up(0,0,5);
+    const FLinearColor Ink = bShot ? FLinearColor(.65,.38,1.85) : FLinearColor(1.9,.70,.15);
+    // Converging chevrons show which side the committed attack comes from.
+    for (float Distance : { Radius + 42.f, Radius + 85.f })
+    {
+        const FVector Tip = Up - Along * Distance;
+        for (int32 Sign : {-1,1})
+            Effect->AddLine(Tip - Along*22.f + Side*(18.f*Sign),Tip,5.f,Ink,2.f);
+    }
+    if (bShot)
+        for (int32 Sign : {-1,1})
+            Effect->AddLine(Up + Side*(Radius*.45f*Sign),Up + Side*(Radius*1.2f*Sign),4.5f,Ink,2.f);
+    return Effect;
+}
+
+void ARoguelitePresentation::SweepTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Radius,
+    float FromAngle, float ToAngle, bool Empowered)
+{
+    ARoguelitePresentation* Effect = NewEffect(World, Center);
+    if (!Effect) return;
+    Effect->Lifetime = Empowered ? 0.24f : 0.16f;
+    Radius = FMath::Clamp(Radius, 20.0f, 1000.0f);
+    const float Heading = Direction.IsNearlyZero() ? 0.0f : Direction.Rotation().Yaw;
+    const FLinearColor Glow = Empowered ? FLinearColor(0.25f, 0.85f, 1.0f, 0.24f) : FLinearColor(0.25f, 0.78f, 1.0f, 0.19f);
+    const FLinearColor Edge = Empowered ? FLinearColor(0.80f, 1.0f, 1.0f, 0.90f) : FLinearColor(0.67f, 0.93f, 1.0f, 0.78f);
+    Effect->AddArc(Radius, Heading + FromAngle, Heading + ToAngle, Empowered ? 13.0f : 8.0f, Glow);
+    Effect->AddArc(Radius, Heading + FromAngle, Heading + ToAngle, 2.4f, Edge, 0.8f);
+}
+
+void ARoguelitePresentation::ThrustTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Range)
+{
+    if (auto* Effect = NewEffect(World, Center))
+    {
+        Effect->Lifetime = .075f;
+        Effect->AddLine(Direction * (Range * .45f), Direction * Range, 3.f, FLinearColor(.67f,.95f,1.f,.78f));
+    }
+}
+
+void ARoguelitePresentation::Impact(UWorld* World, const FVector& Location, const FVector& Direction, bool Lethal)
+{
+    ARoguelitePresentation* Effect = NewEffect(World, Location);
+    if (!Effect) return;
+    Effect->Lifetime = Lethal ? 0.42f : 0.24f;
+    Effect->bBurst = true;
+    FRandomStream Random(Effect->GetUniqueID());
+    const FVector Facing = Direction.IsNearlyZero() ? FVector::ForwardVector : Direction.GetSafeNormal();
+    const int32 Count = Lethal ? 12 : 7;
+    const FLinearColor Spark = Lethal ? FLinearColor(0.48f, 1.0f, 0.75f, 0.9f) : FLinearColor(1.0f, 0.72f, 0.32f, 0.9f);
+    const FLinearColor Highlight(1.0f, 0.96f, 0.76f, 0.94f);
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        const FVector Outward = (Random.VRand() + Facing * 0.6f + FVector(0, 0, 0.35f)).GetSafeNormal();
+        const FVector Velocity = Outward * Random.FRandRange(Lethal ? 150 : 100, Lethal ? 290 : 180);
+        Effect->AddPiece(Outward * 5, FVector(Random.FRandRange(0.07f, 0.14f), 0.022f, 0.022f), Velocity.Rotation(),
+            Index % 3 == 0 ? Highlight : Spark, Velocity, FVector(0, Random.FRandRange(-90, 90), 0));
+    }
+    if (Lethal) Pulse(World, Location, 80, FLinearColor(0.25f, 0.95f, 0.68f, 0.45f));
+}
+
+void ARoguelitePresentation::SpawnWarning(UWorld* World, const FVector& Ground, float Duration)
+{
+    ARoguelitePresentation* Effect = NewEffect(World, Ground + FVector(0, 0, 5));
+    if (!Effect) return;
+    Effect->Lifetime = Duration;
+    Effect->bTelegraph = true;
+    const FLinearColor Violet(.79f, .05f, 1.f, .98f);
+    const FLinearColor Light(1.f, .67f, 1.f, .96f);
+    Effect->AddArc(108.f, 0.f, 360.f, 14.f, Violet, 1.f);
+    Effect->AddPiece(FVector(0,0,80), FVector(.14f,.14f,1.60f), FRotator::ZeroRotator, Light);
+    for (int32 Corner = 0; Corner < 4; ++Corner)
+    {
+        const FVector Out = Radial(Corner * 90.f + 45.f);
+        Effect->AddLine(Out * 62.f, Out * 103.f, 13.f, Light, 5.f);
+        Effect->AddPiece(Out * 103.f + FVector(0,0,25), FVector(.12f,.12f,.5f), FRotator::ZeroRotator, Violet);
+    }
+}
+
+void ARoguelitePresentation::Pulse(UWorld* World, const FVector& Location, float Radius, const FLinearColor& Color, float Duration)
+{
+    ARoguelitePresentation* Effect = NewEffect(World, Location + FVector(0, 0, 2));
+    if (!Effect) return;
+    Effect->Lifetime = Duration;
+    Effect->bPulse = true;
+    Effect->AddArc(FMath::Clamp(Radius, 10.0f, 1000.0f), 0, 360, 3.0f, Color, 0);
+    Effect->SetActorScale3D(FVector(0.5f, 0.5f, 1));
+}
+
+void ARoguelitePresentation::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    Age += DeltaSeconds;
+    if (Age >= Lifetime) { Destroy(); return; }
+    const float Progress = GetProgress();
+    const float Fade = bTelegraph ? 0.65f + 0.35f * FMath::Square(FMath::Sin(Progress * PI * 2)) : FMath::Square(1 - Progress);
+    for (int32 Index = 0; Index < Materials.Num(); ++Index)
+    {
+        Materials[Index]->SetScalarParameterValue(TEXT("Opacity"), Palette[Index].A * Fade);
+        if (bTelegraph)
+        {
+            const FLinearColor Hot = FMath::Lerp(Palette[Index], FLinearColor(1, 0.50f, 0.14f, Palette[Index].A), FMath::SmoothStep(0.55f, 1.0f, Progress) * 0.4f);
+            Materials[Index]->SetVectorParameterValue(TEXT("Tint"), Hot);
+        }
+    }
+    if (bPulse)
+    {
+        const float Scale = FMath::Lerp(0.5f, 1.25f, FMath::InterpEaseOut(0.0f, 1.0f, Progress, 2.0f));
+        SetActorScale3D(FVector(Scale, Scale, 1));
+    }
+    if (bBurst)
+    {
+        for (const FVisualPiece& Piece : Visuals)
+        {
+            FTransform Transform = Piece.Initial;
+            Transform.SetLocation(Piece.Initial.GetLocation() + Piece.Velocity * Age - FVector(0, 0, 190 * Age * Age));
+            Transform.SetScale3D(Piece.Initial.GetScale3D() * FMath::Lerp(1.0f, 0.25f, Progress));
+            Transform.SetRotation(FRotator(Piece.Spin.X * Age, Piece.Spin.Y * Age, Piece.Spin.Z * Age).Quaternion() * Piece.Initial.GetRotation());
+            Pieces[Piece.Group]->UpdateInstanceTransform(Piece.Instance, Transform, false, false, true);
+        }
+        for (UInstancedStaticMeshComponent* Group : Pieces) Group->MarkRenderStateDirty();
+    }
+}
+
+void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Location, float Volume)
+{
+    LastDispatchedSound.Reset();
+    if (!World || World->bIsTearingDown || Volume <= 0) return;
+    // A multi-target sweep should sound like one contact, not several stacked copies.
+    static TWeakObjectPtr<UWorld> LastWorld;
+    static TMap<FName, float> LastPlayback;
+    if (LastWorld.Get() != World) { LastWorld = World; LastPlayback.Reset(); }
+    const float Now = World->GetTimeSeconds();
+    if (const float* Last = LastPlayback.Find(Cue); Last && Now >= *Last && Now - *Last < 0.035f) return;
+    LastPlayback.Add(Cue, Now);
+    static TMap<FName, TWeakObjectPtr<USoundBase>> Cache;
+    USoundBase* Asset = Cache.FindRef(Cue).Get();
+    if (!Asset)
+    {
+        const FString Name = FString::Printf(TEXT("SFX_%s"), *Cue.ToString());
+        const FString Path = FString::Printf(TEXT("/Game/Roguelite/Audio/%s.%s"), *Name, *Name);
+        Asset = LoadObject<USoundBase>(nullptr, *Path);
+        if (!Asset)
+        {
+            static TSet<FName> Reported;
+            if (!Reported.Contains(Cue)) { Reported.Add(Cue); UE_LOG(LogTemp, Warning, TEXT("Missing combat audio %s; run ImportCombatPresentation.py and cook /Game/Roguelite/Audio."), *Path); }
+            return;
+        }
+        Cache.Add(Cue, Asset);
+    }
+    if (Cue == TEXT("Upgrade"))
+    {
+        LastDispatchedSound = UGameplayStatics::SpawnSound2D(World, Asset, FMath::Clamp(Volume, 0.0f, 1.5f) * 0.65f);
+        return;
+    }
+    static TWeakObjectPtr<USoundAttenuation> CachedAttenuation;
+    USoundAttenuation* Attenuation = CachedAttenuation.Get();
+    if (!Attenuation)
+    {
+        Attenuation = NewObject<USoundAttenuation>(GetTransientPackage());
+        Attenuation->Attenuation.bAttenuate = true;
+        Attenuation->Attenuation.bSpatialize = true;
+        Attenuation->Attenuation.DistanceAlgorithm = EAttenuationDistanceModel::Linear;
+        Attenuation->Attenuation.AttenuationShape = EAttenuationShape::Sphere;
+        Attenuation->Attenuation.AttenuationShapeExtents = FVector(900, 0, 0);
+        Attenuation->Attenuation.FalloffDistance = 2200;
+        CachedAttenuation = Attenuation;
+    }
+    LastDispatchedSound = UGameplayStatics::SpawnSoundAtLocation(World, Asset, Location, FRotator::ZeroRotator,
+        FMath::Clamp(Volume, 0.0f, 1.5f) * 0.65f, FMath::FRandRange(0.97f, 1.03f), 0, Attenuation, nullptr, true);
+}
+
+UAudioComponent* ARoguelitePresentation::GetLastDispatchedSound()
+{
+    return LastDispatchedSound.Get();
+}
