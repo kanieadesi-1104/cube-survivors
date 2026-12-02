@@ -1,5 +1,9 @@
 # 方块幸存者 · Cube Survivors
 
+**[下载完整 Windows 试玩包（约 358 MiB）](https://github.com/kanieadesi-1104/cube-survivors/releases/download/v8-playtest-20261202/Cube-Survivors-v8-Windows-x64.zip)** · [试玩发布页](https://github.com/kanieadesi-1104/cube-survivors/releases/tag/v8-playtest-20261202)
+
+完整解压后双击最外层的 **UE5_RogueliteDemo.exe** 开始游戏。GitHub 的 Code → Download ZIP 提供可编辑工程源码。
+
 UE 5.8.4 Windows 单机试玩版。剑士和枪手可在遗迹林地、潮汐水渠和赤铁熔炉三层随机地牢中手动战斗。金色路标引向主路，青绿路标引向可重新汇入主路的支线。清完房间后，可以用宝箱选择武器路线、进阶，或花金币购买另一项补给。
 
 v8 普通难度中，两职业从 6 生命、5 护盾起步。受击后连续 4 秒无伤会回第一点盾。近战前锋会更早接敌，远程与重招分开预警；可以用掩体断开射线，等飞敌落低后反击。[v8 任务书](Docs/UE5_开发任务书_v8_敌人进攻与成长平衡.md) · [验收记录](Docs/v8_敌人进攻与成长验收.md)
