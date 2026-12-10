@@ -1,0 +1,198 @@
+#include "RogueliteJourneyVerification.h"
+#include "RogueliteJourney.h"
+#include "RogueliteDungeon.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerInput.h"
+#include "HAL/PlatformMisc.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "UnrealClient.h"
+
+namespace
+{
+    int32 Cases = 0, Failures = 0, ReloadStage = 0;
+    void Key(ARoguelitePlayerController& PC, FKey Key, bool Down)
+    { PC.PlayerInput->InputKey(FInputKeyParams(Key, Down ? IE_Pressed : IE_Released, Down ? 1.0 : 0.0)); }
+    void Place(ARoguelitePlayerCharacter& Hero, FVector Floor)
+    {
+        Hero.GetCharacterMovement()->StopMovementImmediately();
+        Hero.SetActorLocation(Floor + FVector(0,0,Hero.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+3), false, nullptr, ETeleportType::TeleportPhysics);
+    }
+}
+
+ARogueliteJourneyVerification::ARogueliteJourneyVerification()
+{
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bTickEvenWhenPaused = true;
+    PrimaryActorTick.TickGroup = TG_PostUpdateWork;
+}
+void ARogueliteJourneyVerification::Check(bool Passed, const TCHAR* Message)
+{
+    ++Cases; if (!Passed) ++Failures;
+    UE_LOG(LogTemp, Display, TEXT("JOURNEY_P1 %s phase=%d %s"), Passed ? TEXT("PASS") : TEXT("FAIL"), Phase, Message);
+}
+void ARogueliteJourneyVerification::Next(int32 Step, double Delay)
+{ Phase = Step; ReadyAt = FPlatformTime::Seconds()+Delay; }
+void ARogueliteJourneyVerification::Shot(const TCHAR* Name)
+{
+    FString Directory;
+    if (FParse::Value(FCommandLine::Get(),TEXT("capturefolder="),Directory))
+        FScreenshotRequest::RequestScreenshot(Directory / (FString(Name)+TEXT(".png")), true, false);
+}
+void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    const double Now = FPlatformTime::Seconds();
+    if (!Started) { Started=Now; ReadyAt=Now+2; }
+    if (Now-Started>160)
+    { Check(false,TEXT("integration timeout")); Phase=99; }
+    if (Now<ReadyAt) return;
+    auto* Mode=GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+    auto* PC=Cast<ARoguelitePlayerController>(UGameplayStatics::GetPlayerController(this,0));
+    auto* Hero=Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
+    auto* Journey=RogueJourney::Get(this);
+    if (!Mode || !PC || !Hero || !PC->PlayerInput || !Journey) return;
+    auto* Dungeon=Mode->GetDungeon();
+    const auto ChosenRole=FParse::Param(FCommandLine::Get(),TEXT("gunner")) ? ERogueliteRole::Gunner : ERogueliteRole::Swordfighter;
+    switch(Phase)
+    {
+    case 0:
+        if (ReloadStage)
+        {
+            Check(Mode->IsInCamp() && Hero->GetRole()==ChosenRole && Hero->GetGold()==0 && Hero->GetLevel()==1 && Mode->GetKillCount()==0 && Hero->GetRoute()==ERogueRoute::None, TEXT("map reload returns same role to clean camp"));
+            Check(Journey->HasLesson(ChosenRole,ERogueLesson::Hit) && Journey->HasLesson(ChosenRole,ERogueLesson::Dash), TEXT("completed onboarding survives return"));
+            if (ReloadStage==1) { PC->DepartCamp(); Next(40,1); }
+            else { Shot(TEXT("returned-camp")); Next(99,1); }
+            break;
+        }
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Main,TEXT("normal title entry"));
+        if (FSlateApplication::IsInitialized())
+        {
+            auto Tap=[](FKey Code) { auto& App=FSlateApplication::Get(); const FKeyEvent Event(Code,FModifierKeysState(),0,false,0,0); App.ProcessKeyDownEvent(Event); App.ProcessKeyUpEvent(Event); };
+            Tap(ChosenRole==ERogueliteRole::Gunner ? EKeys::Two : EKeys::One); Tap(EKeys::Enter);
+        }
+        else { Check(false,TEXT("Slate available for title input")); Next(99); break; }
+        Next(1,1); break;
+    case 1:
+        Check(Mode->IsInCamp() && !Mode->IsRunStarted() && PC->IsGameplayInputAllowed(),TEXT("title opens playable camp without starting combat"));
+        Check(Hero->GetRole()==ChosenRole,TEXT("title role honored")); Shot(TEXT("camp"));
+        Before=Hero->GetActorLocation(); Key(*PC,EKeys::W,true); Next(2,.5); break;
+    case 2:
+        Key(*PC,EKeys::W,false);
+        Check(FVector::Dist2D(Before,Hero->GetActorLocation())>80,TEXT("real W moves in camp"));
+        Key(*PC,EKeys::LeftShift,true); Next(3,.4); break;
+    case 3:
+        Key(*PC,EKeys::LeftShift,false);
+        Check(Hero->GetCompletedDashCount()>0 && Hero->GetStamina()<Hero->GetMaxStamina(),TEXT("real dash spends stamina"));
+        Place(*Hero,ARogueliteCamp::Origin()+FVector(-25,0,0));
+        PC->SetControlRotation(FRotator(-15,0,0));
+        Key(*PC,EKeys::LeftMouseButton,true); Next(4,1); break;
+    case 4:
+        Key(*PC,EKeys::LeftMouseButton,false);
+        Check(Hero->GetLastHitDamage()>0 && Journey->HasLesson(ChosenRole,ERogueLesson::Hit),TEXT("real weapon collision damages practice target"));
+        Check(Hero->GetGold()==0 && Hero->GetExperience()==0 && Mode->GetKillCount()==0,TEXT("practice cannot farm gold experience or kills"));
+        Shot(TEXT("practice-hit")); Next(ChosenRole==ERogueliteRole::Gunner ? 46 : 44,.5); break;
+    case 46:
+        for(TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It)
+            if(It->IsTrainingDummy()) { PC->SetControlRotation((It->GetHeadAimPoint()-(Hero->GetActorLocation()+FVector(0,0,65))).Rotation()); break; }
+        Key(*PC,EKeys::RightMouseButton,true); Next(47,.4); break;
+    case 47:
+        Key(*PC,EKeys::LeftMouseButton,true); Next(48,.6); break;
+    case 48:
+        Key(*PC,EKeys::LeftMouseButton,false); Key(*PC,EKeys::RightMouseButton,false);
+        Check(Journey->HasLesson(ChosenRole,ERogueLesson::Aim),TEXT("aim lesson requires an actual aimed hit"));
+        Key(*PC,EKeys::R,true); Next(49,2); break;
+    case 49:
+        Key(*PC,EKeys::R,false);
+        Check(!Hero->IsReloading() && Hero->GetMagazineAmmo()==Hero->GetMagazineCapacity() && Journey->HasLesson(ChosenRole,ERogueLesson::Reload),TEXT("real reload completes lesson and magazine"));
+        Next(44); break;
+    case 44:
+        PC->ShowPauseMenu(); Next(45,.2); break;
+    case 45:
+        FrozenTime=GetWorld()->GetTimeSeconds(); Next(5,.5); break;
+    case 5:
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Pause && !PC->IsGameplayInputAllowed() && FMath::IsNearlyEqual(FrozenTime,GetWorld()->GetTimeSeconds()),TEXT("camp pause freezes gameplay"));
+        PC->ShowSettings(); PC->BackFromSettings(); PC->ResumeGame();
+        Check(PC->IsGameplayInputAllowed(),TEXT("settings returns through pause to camp"));
+        for(TActorIterator<ARogueliteCampStation> It(GetWorld());It;++It)
+            if(It->GetKind()==(ChosenRole==ERogueliteRole::Swordfighter ? 1 : 0))
+            { Place(*Hero,It->GetActorLocation()+FVector(-160,0,-It->GetActorLocation().Z)); break; }
+        Key(*PC,EKeys::E,true); Next(6,.3); break;
+    case 6:
+        Key(*PC,EKeys::E,false);
+        Check(Hero->GetRole()!=ChosenRole,TEXT("rack interaction changes role"));
+        for(TActorIterator<ARogueliteCampStation> It(GetWorld());It;++It)
+            if(It->GetKind()==(ChosenRole==ERogueliteRole::Swordfighter ? 0 : 1))
+            { Place(*Hero,It->GetActorLocation()+FVector(-160,0,-It->GetActorLocation().Z)); break; }
+        Key(*PC,EKeys::E,true); Next(7,.3); break;
+    case 7:
+        Key(*PC,EKeys::E,false); Check(Hero->GetRole()==ChosenRole,TEXT("rack can switch back"));
+        Place(*Hero,ARogueliteCamp::Origin()+FVector(830,0,0));
+        Key(*PC,EKeys::E,true); Next(8,1); break;
+    case 8:
+        Key(*PC,EKeys::E,false);
+        Check(Mode->IsRunStarted() && !Mode->IsInCamp() && Dungeon->GetFloorNumber()==1,TEXT("gate starts formal first region"));
+        Check(Hero->GetGold()==0 && Hero->GetAcceptedAttackCount()==0,TEXT("practice resources and attacks reset on departure"));
+        { int32 Dummies=0; for(TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It) Dummies+=It->IsTrainingDummy(); Check(Dummies==0,TEXT("camp dummies removed from campaign")); }
+        Next(10,1); break;
+    case 10:
+        if (!Dungeon->ValidateNavigation()) break;
+        Place(*Hero,Dungeon->GetRooms()[RoomId].Center);
+        Next(11,.5); break;
+    case 11:
+    {
+        const auto& Room=Dungeon->GetRooms()[RoomId];
+        // This fixture checks state transitions, not player combat skill or difficulty.
+        for (const auto& Enemy:Room.Enemies) if(Enemy.IsValid() && Enemy->IsAlive()) Enemy->ReceiveDamage(100000,Hero);
+        if (Room.State!=ERogueliteRoomState::Cleared || !Room.RewardChest.IsValid()) break;
+        Check(Room.RewardCount==1,TEXT("room completion produces exactly one reward"));
+        Place(*Hero,Room.RewardChest->GetActorLocation()+FVector(-130,0,0));
+        if(RoomId==1) Shot(TEXT("route-choice"));
+        if(RoomId==2) Shot(TEXT("advance-choice"));
+        Next(12,.8); break;
+    }
+    case 12:
+        Key(*PC,EKeys::E,true); Next(13,.12); break;
+    case 13:
+        Key(*PC,EKeys::E,false); Next(14,2); break;
+    case 14:
+        if(RoomId==1) Check(Hero->GetRoute()==(ChosenRole==ERogueliteRole::Swordfighter ? ERogueRoute::Sweep : ERogueRoute::Precision),TEXT("free first chest grants selected route"));
+        if(RoomId==2) Check(Hero->GetAdvance()==1 && Hero->IsWeaponUnlocked(ChosenRole==ERogueliteRole::Swordfighter ? 1 : 4),TEXT("second chest grants advance and weapon access"));
+        if(RoomId<4) { ++RoomId; Next(10); }
+        else
+        {
+            Check(Dungeon->IsAwaitingRegionChoice() && PC->GetMenuScreen()==ERogueliteMenuScreen::RegionComplete,TEXT("first guardian opens region summary after loot commits"));
+            Check(Dungeon->GetFloorNumber()==1 && PC->IsPaused(),TEXT("region choice does not silently advance or tick"));
+            Shot(TEXT("first-region-complete")); Next(20,1);
+        }
+        break;
+    case 20:
+        if (FParse::Param(FCommandLine::Get(),TEXT("p1return")))
+        { ReloadStage=1; PC->ReturnToCamp(); Next(98); }
+        else
+        {
+            PC->ContinueAdventure(); PC->ContinueAdventure();
+            Check(Dungeon->GetFloorNumber()==2 && !Dungeon->IsAwaitingRegionChoice() && PC->IsGameplayInputAllowed(),TEXT("continue is idempotent and enters second region"));
+            Check(Hero->GetRoute()!=ERogueRoute::None && Hero->GetAdvance()==1,TEXT("continue retains build"));
+            Next(40,1);
+        }
+        break;
+    case 40:
+        Hero->ReceiveEnemyHit(10000); Next(41,.5); break;
+    case 41:
+        Check(Mode->IsRunOver() && !Mode->DidWin() && PC->GetMenuScreen()==ERogueliteMenuScreen::Result,TEXT("defeat opens actionable result"));
+        Shot(TEXT("defeat")); Next(42,1); break;
+    case 42:
+        ReloadStage=2; PC->ReturnToCamp(); Next(98); break;
+    case 98: break; // This world is being replaced.
+    case 99:
+        UE_LOG(LogTemp,Display,TEXT("JOURNEY_P1 COMPLETE cases=%d failures=%d"),Cases,Failures);
+        FPlatformMisc::RequestExitWithStatus(false,Failures ? 1 : 0); Next(100,1000); break;
+    default: break;
+    }
+}

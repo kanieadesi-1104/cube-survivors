@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
 #include "RogueliteDungeon.h"
 
 #include "CanvasItem.h"
@@ -140,7 +141,7 @@ void ARogueliteHUD::DrawEnemyIndicators(const ARoguelitePlayerCharacter* PawnCha
 	for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
 	{
 		const ARogueliteEnemy* Enemy = *It;
-		if (bDungeon && Mode->GetDungeon() && !Mode->GetDungeon()->IsEnemyActiveForPlayer(Enemy)) continue;
+		if (bDungeon && Mode->GetDungeon() && !Mode->IsEnemyActiveForPlayer(Enemy)) continue;
 		if (!Enemy->IsAlive() || FVector::DistSquared(PawnCharacter->GetActorLocation(), Enemy->GetActorLocation()) > FMath::Square(2800.0f)
 			|| !PlayerOwner->LineOfSightTo(Enemy)) continue;
 		FVector2D Head;
@@ -408,7 +409,7 @@ void ARogueliteHUD::DrawHUD()
 	if (PC && PC->GetMenuScreen() != ERogueliteMenuScreen::None) return;
 	const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
 	const ARoguelitePlayerCharacter* PawnCharacter = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
-	if (!Mode || !PawnCharacter || !Mode->IsRunStarted()) return;
+	if (!Mode || !PawnCharacter || (!Mode->IsRunStarted() && !Mode->IsInCamp())) return;
 	UIScale = FMath::Max(0.5f, FMath::Min(Canvas->SizeX / 1280.0f, Canvas->SizeY / 720.0f));
 	LayoutSize = FVector2D(Canvas->SizeX, Canvas->SizeY) / UIScale;
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -418,7 +419,26 @@ void ARogueliteHUD::DrawHUD()
 	const float HealthFraction = PawnCharacter->GetHealth() / FMath::Max(1.0f, PawnCharacter->GetMaxHealth());
 
 	DrawEnemyIndicators(PawnCharacter);
-	DrawObjectiveGuidance(PawnCharacter, Mode);
+	if (!Mode->IsInCamp()) DrawObjectiveGuidance(PawnCharacter, Mode);
+	else
+	{
+		TextHUD(TEXT("回响营地 · 练习与出发"), FVector2D(28,25), 24, CombatUI::Gold, false, true);
+		TextHUD(TEXT("青色台座：剑士    蓝色台座：枪手    金色石门：出发"), FVector2D(28,62), 15, CombatUI::White);
+		for (TActorIterator<ARogueliteCampStation> It(GetWorld()); It; ++It)
+		{
+			FVector2D Point;
+			if (ProjectHUD(It->GetActorLocation()+FVector(0,0,120), Point))
+			{
+				Point.X = FMath::Clamp(Point.X, 85.0, LayoutSize.X - 85.0);
+				TextHUD(It->GetKind() == 2 ? TEXT("石门遗迹 →") : It->GetKind() == 0 ? TEXT("剑士武器架") : TEXT("枪手武器架"), Point, 16, CombatUI::Gold, true, true);
+			}
+		}
+	}
+	if (Mode->UsesJourneyFlow()) if (const auto* Journey = RogueJourney::Get(this))
+	{
+		const FString Hint = Journey->GetHint(*PawnCharacter, *Mode);
+		if (!Hint.IsEmpty()) TextHUD(Hint, FVector2D(LayoutSize.X*.5f, Mode->IsInCamp() ? 176 : 270), 16, CombatUI::Gold, true);
+	}
 
 	// A small center reticle leaves most of the arena clear.
 	const FVector2D Center = LayoutSize * 0.5f;
@@ -434,8 +454,8 @@ void ARogueliteHUD::DrawHUD()
 			TextHUD(bManualAim ? TEXT("手动瞄准") : TEXT("辅助朝向 · 左键攻击"), Center + FVector2D(0, 23), 11, bManualAim ? CombatUI::Gold : CombatUI::Muted, true);
 	}
 
-	if (bDungeon) DrawRoomProgress(Mode);
-	else
+	if (bDungeon && !Mode->IsInCamp()) DrawRoomProgress(Mode);
+	else if (!bDungeon)
 	{
 		PanelHUD(FVector2D(28, 26), FVector2D(298, 88), Mode->GetKillCount() >= Mode->GetKillGoal() ? CombatUI::Gold : CombatUI::Blue);
 		TextHUD(Mode->IsCombatTrial() ? TEXT("铜环试炼 · 旧版调试") : TEXT("遗迹探索 · 旧版调试"), FVector2D(44, 36), 12, CombatUI::Muted);
@@ -468,7 +488,7 @@ void ARogueliteHUD::DrawHUD()
 	{
 		TextHUD(Name, Vitals + FVector2D(15, Y), 13, Color, false, true);
 		BarHUD(Vitals + FVector2D(58, Y + 6), FVector2D(158, 9), Current / FMath::Max(1.f, Maximum), Color);
-		TextHUD(FString::Printf(TEXT("%.0f / %.0f"), Current, Maximum), Vitals + FVector2D(230, Y), 12, CombatUI::White);
+		TextHUD(FString::Printf(TEXT("%s / %s"), *RogueJourney::ResourceText(Current), *RogueJourney::ResourceText(Maximum)), Vitals + FVector2D(230, Y), 12, CombatUI::White);
 	};
 	Resource(TEXT("生命"), PawnCharacter->GetHealth(), PawnCharacter->GetMaxHealth(), 41, HealthFraction < .25f ? CombatUI::Danger : CombatUI::Green);
 	Resource(TEXT("护盾"), PawnCharacter->GetShield(), PawnCharacter->GetMaxShield(), 67, CombatUI::Blue);
@@ -508,7 +528,7 @@ void ARogueliteHUD::DrawHUD()
 	if (bDungeon)
 	{
 		const float Left = LayoutSize.X - 325;
-		if (Mode->GetRunTime() < 30)
+		if (!Mode->UsesJourneyFlow() && Mode->GetRunTime() < 30)
 		{
 			TextHUD(TEXT("WASD 移动 · 鼠标 转动镜头"), FVector2D(Left, LayoutSize.Y - 138), 13, CombatUI::Muted);
 			const TCHAR* WeaponHint = bSword ? TEXT("左键 挥击 · 自动朝向附近敌人") : PawnCharacter->GetWeaponIndex() == 3 ? TEXT("左键 单发 · 右键 集中瞄准 · R 换弹") : TEXT("按住左键 连射 · 右键 集中瞄准 · R 换弹");
@@ -516,7 +536,7 @@ void ARogueliteHUD::DrawHUD()
 			TextHUD(WeaponHint, FVector2D(Left, LayoutSize.Y - 113), 13, CombatUI::White);
 			TextHUD(TEXT("Space 跳跃 · Shift 闪避 · E 交互"), FVector2D(Left, LayoutSize.Y - 88), 13, CombatUI::Muted);
 		}
-		TextHUD(TEXT("Q 切换武器 · Tab 房间地图 · Esc 暂停"), FVector2D(Left, LayoutSize.Y - 57), 13, CombatUI::Muted);
+		TextHUD(Mode->IsInCamp() ? TEXT("E 使用台座或石门 · Esc 暂停") : TEXT("Q 切换武器 · Tab 房间地图 · Esc 暂停"), FVector2D(Left, LayoutSize.Y - 57), 13, CombatUI::Muted);
 	}
 	else if (Mode->GetRunTime() < 15)
 	{
@@ -530,6 +550,6 @@ void ARogueliteHUD::DrawHUD()
 		RectHUD(FVector2D::ZeroVector, FVector2D(6, LayoutSize.Y), FLinearColor(1, 0.12f, 0.05f, Alpha));
 		RectHUD(FVector2D(LayoutSize.X - 6, 0), FVector2D(6, LayoutSize.Y), FLinearColor(1, 0.12f, 0.05f, Alpha));
 	}
-	if (bDungeon && PC && PC->IsRoomMapVisible() && !PawnCharacter->HasPendingUpgrade() && !Mode->IsRunOver()) DrawRoomMap(Mode);
+	if (bDungeon && !Mode->IsInCamp() && PC && PC->IsRoomMapVisible() && !PawnCharacter->HasPendingUpgrade() && !Mode->IsRunOver()) DrawRoomMap(Mode);
 	if (Mode->IsRunOver()) DrawResultPanel(PawnCharacter, Mode);
 }

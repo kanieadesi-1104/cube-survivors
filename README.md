@@ -1,5 +1,9 @@
 # 方块幸存者 · Cube Survivors
 
+本地 P1 已加入可操作的回响营地、按动作完成的首次引导、首区结算和返回流程。首位守卫后可以继续原有三地区战役。本轮使用本机 UE 5.8.3 构建；启动与操作见 [操作指南](操作指南.md)，验收证据见 [P1 测试摘要](Docs/P1-TestSummary.json)。
+
+以下下载链接为历史 v8 试玩包，不包含本地 P1 更新。
+
 **[下载完整 Windows 试玩包（约 358 MiB）](https://github.com/kanieadesi-1104/cube-survivors/releases/download/v8-playtest-20261202/Cube-Survivors-v8-Windows-x64.zip)** · [试玩发布页](https://github.com/kanieadesi-1104/cube-survivors/releases/tag/v8-playtest-20261202)
 
 完整解压后双击最外层的 **UE5_RogueliteDemo.exe** 开始游戏。GitHub 的 Code → Download ZIP 提供可编辑工程源码。

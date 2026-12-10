@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -114,6 +115,8 @@ bool ARoguelitePlayerCharacter::CommitOffer(const FRogueliteOffer& Offer, int32 
     if (Tier > 0) bChestTechnique = true;
     if (Tier == 2) bChestMastery = true;
     ++RewardRevision;
+    if (Offer.Kind == ERogueOfferKind::Route) RogueJourney::Complete(this, ERogueLesson::ChooseRoute);
+    if (Offer.Kind == ERogueOfferKind::Advance) RogueJourney::Complete(this, ERogueLesson::ChooseAdvance);
     SetStatusMessage(Offer.Labels[Slot]);
     UE_LOG(LogTemp, Display, TEXT("ROUTE_REWARD kind=%d choice=%d tier=%d slot=%d price=%d wallet=%d paid=%d route=%d rank=%d revision=%d"),
         int32(Offer.Kind), Choice, Tier, Slot, Price, Gold, PaidPurchases, int32(Route), Advance, RewardRevision);
@@ -146,6 +149,8 @@ void ARoguelitePlayerCharacter::ResetFloorRewards()
 void ARoguelitePlayerCharacter::RecordRouteTrigger()
 {
     ++RouteTriggers;
+    if (Route != ERogueRoute::None)
+        RogueJourney::Complete(this, ERogueLesson(uint8(ERogueLesson::Sweep) + uint8(Route) - 1));
     UE_LOG(LogTemp, Display, TEXT("ROUTE_TRIGGER route=%d rank=%d count=%d attack=%d"), int32(Route), Advance, RouteTriggers, AttackSequence);
 }
 

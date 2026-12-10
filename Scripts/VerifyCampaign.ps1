@@ -89,6 +89,8 @@ $log = Join-Path $out "$name.log"
 $arguments = @()
 if ($EditorProject) { $arguments += @("`"$EditorProject`"", '-game') }
 $arguments += @($settings.Flag, "-seed=$Seed", '-nosplash', '-nosound', '-unattended', "-abslog=`"$log`"")
+# Keep automated gameplay and onboarding preferences out of the user's playable profile.
+$arguments += "-UserDir=`"$(Join-Path $out ($name+'-Profile'))`""
 if ($Route) { $arguments += "-v6route=$Route" }
 if ($Profile) { $arguments += "-v8profile=$Profile" }
 if ($CycleType) { $arguments += "-v8cycle=$CycleType" }

@@ -1,4 +1,6 @@
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
+#include "RogueliteJourneyVerification.h"
 #include "RogueliteBalanceV8.h"
 #include "RogueliteDashMovement.h"
 #include "RogueliteDungeon.h"
@@ -162,7 +164,7 @@ void ARoguelitePlayerCharacter::BeginPlay()
 	DeactivateHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(this, &ARoguelitePlayerCharacter::ResetCombatInput);
 	BackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(this, &ARoguelitePlayerCharacter::ResetCombatInput);
 	const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
-	if (!Mode || !Mode->IsRunStarted()) SetRole(ERogueliteRole::Swordfighter);
+	if (!Mode || (!Mode->IsRunStarted() && !Mode->IsInCamp())) SetRole(ERogueliteRole::Swordfighter);
 }
 
 void ARoguelitePlayerCharacter::Tick(float DeltaSeconds)
@@ -971,6 +973,9 @@ void ARogueliteGameMode::BeginPlay()
 	}
 	RandomStream.Initialize(RunSeed);
 	BuildArena();
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("p1verify"))) GetWorld()->SpawnActor<ARogueliteJourneyVerification>();
+#endif
 	if (FParse::Param(FCommandLine::Get(), TEXT("campaignverify"))) GetWorld()->SpawnActor<ARogueliteCampaignVerification>();
 	if (FParse::Param(FCommandLine::Get(), TEXT("roominputverify")) || FParse::Param(FCommandLine::Get(), TEXT("fullinput"))) GetWorld()->SpawnActor<ARogueliteDungeonVerification>();
 	if (FParse::Param(FCommandLine::Get(), TEXT("manualverify"))) GetWorld()->SpawnActor<ARogueliteManualVerification>();
@@ -1089,7 +1094,11 @@ void ARogueliteGameMode::EndRun(bool bInVictory)
 		Player->SetRunActive(false);
 		Player->SetStatusMessage(bVictory ? TEXT("挑战成功") : TEXT("挑战失败"));
 	}
-	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0)) PC->SetPause(true);
+	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+	{
+		PC->SetPause(true);
+		if (bJourneyFlow) if (auto* Controller = Cast<ARoguelitePlayerController>(PC)) Controller->ShowRunResult();
+	}
 }
 
 bool ARogueliteGameMode::SpawnBossAt(const FVector& Location)
@@ -1373,12 +1382,13 @@ bool ARogueliteGameMode::PickSpawnLocation(FVector& Location)
 
 bool ARogueliteGameMode::IsEnemyActiveForPlayer(const ARogueliteEnemy* Enemy) const
 {
+	if (bInCamp) return IsValid(Enemy) && Enemy->IsTrainingDummy() && Enemy->IsAlive();
 	return bDungeonMode ? Dungeon && Dungeon->IsEnemyActiveForPlayer(Enemy) : Enemy && Enemy->IsAlive();
 }
 
 bool ARogueliteGameMode::CanPlayerAttack() const
 {
-	return bRunStarted && !bRunOver && (!bDungeonMode || (Dungeon && Dungeon->CanPlayerAttack()));
+	return bInCamp || (bRunStarted && !bRunOver && (!bDungeonMode || (Dungeon && Dungeon->CanPlayerAttack())));
 }
 
 void ARoguelitePlayerController::BeginPlay()
@@ -1414,6 +1424,7 @@ void ARoguelitePlayerController::OnChooseSword()
 	}
 	if (ARogueliteGameMode* GameMode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>())
 	{
+		if (GameMode->IsInCamp()) return;
 		GameMode->StartRun(ERogueliteRole::Swordfighter);
 	}
 }
@@ -1428,6 +1439,7 @@ void ARoguelitePlayerController::OnChooseGun()
 	}
 	if (ARogueliteGameMode* GameMode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>())
 	{
+		if (GameMode->IsInCamp()) return;
 		GameMode->StartRun(ERogueliteRole::Gunner);
 	}
 }
@@ -1522,7 +1534,7 @@ void ARoguelitePlayerController::OnRestart()
 {
 	if (ARogueliteGameMode* GameMode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); GameMode && GameMode->IsRunOver())
 	{
-		RestartGame();
+		if (GameMode->UsesJourneyFlow()) ReturnToCamp(); else RestartGame();
 	}
 	else if (IsGameplayInputAllowed())
 	{

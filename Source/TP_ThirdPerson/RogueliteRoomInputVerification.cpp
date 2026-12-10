@@ -139,6 +139,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     {
         FinishRoomInput(false, Player->IsDead() ? TEXT("defeat") : TEXT("deadline")); return;
     }
+    if (Dungeon->IsAwaitingRegionChoice()) { PC->ContinueAdventure(); return; }
     if (!Mode->IsRunStarted())
     {
         if (FirstFloor && (BossOnly || Detour))
@@ -154,6 +155,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
                 App.ProcessKeyDownEvent(Event); App.ProcessKeyUpEvent(Event);
             };
             Tap(Gun ? EKeys::Two : EKeys::One); Tap(EKeys::Enter);
+            if (Mode->IsInCamp()) PC->DepartCamp();
             if (!Mode->IsRunStarted() || (Player->GetRole()==ERogueliteRole::Gunner) != Gun)
             { FinishRoomInput(false,TEXT("menu keyboard selection or start failed")); return; }
             UE_LOG(LogTemp,Display,TEXT("BUILD_MENU real_slate_keys=%s,Enter"),Gun?TEXT("2"):TEXT("1"));

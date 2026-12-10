@@ -25,6 +25,7 @@ class ARoguelitePlayerCharacter;
 struct FInputActionValue;
 class UInputMappingContext;
 class SWidget;
+class ARogueliteCamp;
 
 UENUM(BlueprintType)
 enum class ERogueliteRole : uint8
@@ -39,7 +40,9 @@ enum class ERogueliteMenuScreen : uint8
 	None,
 	Main,
 	Pause,
-	Settings
+	Settings,
+	RegionComplete,
+	Result
 };
 
 UENUM(BlueprintType)
@@ -368,6 +371,8 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	void Configure(ERogueliteEnemyType NewType, float WorldPressure = 1.0f, int32 FloorNumber = INDEX_NONE);
 	void ArmSpawnProtection(float Duration);
+	void ConfigureTrainingDummy();
+	bool IsTrainingDummy() const { return bTrainingDummy; }
 	void ReceiveDamage(float Damage, AActor* DamageCauser);
 	void ApplyRouteSlow(float Fraction, float Duration);
 	float GetSlowFraction() const { return SlowFraction; }
@@ -458,6 +463,7 @@ private:
 	TArray<FLinearColor> PartTints;
 	TWeakObjectPtr<AActor> ActiveTelegraph;
 	ERogueliteEnemyType EnemyType = ERogueliteEnemyType::Grunt;
+	bool bTrainingDummy = false;
 	float Health = 35.0f;
 	float MaxHealth = 35.0f;
 	float TouchDamage = 8.0f;
@@ -600,6 +606,10 @@ public:
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 	virtual void BeginPlay() override;
 	void StartRun(ERogueliteRole ChosenRole);
+	void EnterCamp(ERogueliteRole Role);
+	void LeaveCamp();
+	bool IsInCamp() const { return bInCamp; }
+	bool UsesJourneyFlow() const { return bJourneyFlow; }
 	void NotifyEnemyDefeated(ARogueliteEnemy* Enemy);
 	void EndRun(bool bVictory);
 	bool SpawnBossAt(const FVector& Location);
@@ -657,6 +667,9 @@ private:
 	bool bBossActive = false;
 	bool bCombatTrial = false;
 	bool bDungeonMode = true;
+	bool bInCamp = false;
+	bool bJourneyFlow = false;
+	UPROPERTY() TObjectPtr<ARogueliteCamp> Camp;
 };
 
 UCLASS()
@@ -677,6 +690,12 @@ public:
 	void SelectMenuRole(ERogueliteRole NewRole);
 	void StartGame(ERogueliteRole ChosenRole);
 	void StartCombatTrial();
+	void BeginAdventure();
+	void DepartCamp();
+	void ReturnToCamp();
+	void ShowRegionComplete();
+	void ContinueAdventure();
+	void ShowRunResult();
 	void ShowMainMenu();
 	void ShowPauseMenu();
 	void ShowSettings();

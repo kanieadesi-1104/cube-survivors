@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -198,5 +199,11 @@ void ARoguelitePlayerController::OnEndAim()
 
 void ARoguelitePlayerController::OnRoomMap()
 {
-    if (IsGameplayInputAllowed()) bRoomMapVisible = !bRoomMapVisible;
+    if (IsGameplayInputAllowed())
+    {
+        const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+        if (Mode && Mode->IsInCamp()) return;
+        bRoomMapVisible = !bRoomMapVisible;
+        if (bRoomMapVisible) RogueJourney::Complete(GetRoguelitePawn(), ERogueLesson::Map);
+    }
 }

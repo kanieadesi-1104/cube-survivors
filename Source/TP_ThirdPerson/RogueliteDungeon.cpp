@@ -3,6 +3,7 @@
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteRegionSky.h"
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
 #include "RoguelitePresentation.h"
 #include "RogueliteHostileProjectile.h"
 #include "EngineUtils.h"
@@ -91,7 +92,7 @@ namespace
             const int32 Count = bBossRoom ? 3 + Floor : FormationSize[Wave-1] + Floor + (Room.bMainRoute ? 0 : 1);
             FRandomStream Stream(uint32(Seed) ^ (uint32(Room.Id) * 982451653u) ^ uint32(Floor * 97 + Wave));
             Room.FirstPocket = (Room.Id + Floor + Wave + (uint32(Seed) % 4)) % 4;
-            const int32 Ranged = Floor == 1 && Wave == 1 ? 0 : (Wave == 3 && Floor > 1 ? 2 : 1);
+            const int32 Ranged = Floor == 1 && Wave == 1 && Room.Id != 1 ? 0 : (Wave == 3 && Floor > 1 ? 2 : 1);
             // The first room introduces a single marked dive after the ground-only opening.
             // Later ordinary rooms mix a single flying foe into an existing slot.
             const bool bFlightWave = !bBossRoom && (Wave == Room.WaveCount || Wave == 2);
@@ -417,9 +418,15 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
     {
         bBossLootCollected = false;
         if (FloorNumber == GetTotalFloors()) Mode->EndRun(true);
+        else if (FloorNumber == 1 && Mode->UsesJourneyFlow())
+        {
+            bAwaitingRegionChoice = true;
+            if (auto* PC = Cast<ARoguelitePlayerController>(Player->GetController())) PC->ShowRegionComplete();
+        }
         else AdvanceFloor(Player);
         return;
     }
+    if (bAwaitingRegionChoice) return;
     const int32 Inside=FindRoom(Player->GetActorLocation());
     if (Inside!=INDEX_NONE) CurrentRoomId=Inside;
     for (FRogueliteRoom& Room:Rooms) if (Room.bRetryNeedsExit && Inside!=Room.Id) Room.bRetryNeedsExit=false;
@@ -829,6 +836,8 @@ void ARogueliteDungeon::ClearRoom(FRogueliteRoom& Room,ARoguelitePlayerCharacter
         FRandomStream Loot(uint32(RunSeed) ^ uint32(Room.Id * 15991 + FloorNumber * 7177));
         const int32 Roll = Loot.RandRange(0,99);
         int32 Tier = bBoss || Roll < 8 + FloorNumber * 2 ? 2 : Roll < 35 + FloorNumber * 6 ? 1 : 0;
+        if (FloorNumber == 1 && !bBoss) Tier = FMath::Min(Tier, 1); // First mastery belongs to the guardian.
+        if (FloorNumber == 1 && Room.Id == 1) RogueJourney::Complete(Player, ERogueLesson::Observe);
         if (FloorNumber == 1 && Room.bMainRoute && !bBoss)
         {
             if (Room.Id == 1) Tier = 1;

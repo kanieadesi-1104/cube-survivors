@@ -1,5 +1,5 @@
 param([string]$Report = 'WeaponV5Published', [switch]$WithRoutes, [switch]$WithFlightMeshes,
-    [ValidateRange(1,65535)][int]$Port = 8000, [switch]$WithBalance)
+    [ValidateRange(1,65535)][int]$Port = 8000, [switch]$WithBalance, [switch]$WithJourney)
 if ($WithRoutes -and !$PSBoundParameters.ContainsKey('Report')) { $Report = 'BuildV6' }
 
 if ($WithFlightMeshes -and !$PSBoundParameters.ContainsKey('Report')) { $Report = 'MapV7' }
@@ -54,6 +54,7 @@ foreach ($required in @($automation, $staticMesh)) {
 $null = Invoke-UeTool $automation 'DiscoverTests' @{}
 $tests = @('Roguelite.Weapons.KnifeAndGreatsword')
 if ($WithRoutes) { $tests += 'Roguelite.Builds.RouteData' }
+if ($WithJourney) { $tests += 'Roguelite.P1.OnboardingContracts' }
 $available = (Invoke-UeTool $automation 'ListTests' @{ nameFilter = 'Roguelite.'; tagFilter = ''; limit = 100 }) | ConvertFrom-Json
 if ($WithBalance) {
     $balanceTests = @($available.tests | Where-Object { $_ -like 'Roguelite.V8.*' })

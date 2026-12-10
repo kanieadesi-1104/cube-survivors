@@ -53,7 +53,7 @@ const TCHAR* ARogueliteDungeon::GetPlaceName(const FRogueliteRoom& Room) const
         { TEXT("铸铁炉庭"), TEXT("风箱侧廊"), TEXT("赤铜工场") }
     };
     if (Room.Type == ERogueliteRoomType::Boss) return FloorNumber == 1 ? TEXT("古门禁地") : FloorNumber == 2 ? TEXT("潮心闸口") : TEXT("炉心大厅");
-    if (Room.Type == ERogueliteRoomType::Start) return FloorNumber == 1 ? TEXT("林口营地") : FloorNumber == 2 ? TEXT("堤岸入口") : TEXT("熔炉前庭");
+    if (Room.Type == ERogueliteRoomType::Start) return FloorNumber == 1 ? TEXT("石门入口") : FloorNumber == 2 ? TEXT("堤岸入口") : TEXT("熔炉前庭");
     if (Room.Type == ERogueliteRoomType::Passage) return FloorNumber == 1 ? TEXT("树荫驿道") : FloorNumber == 2 ? TEXT("静水驿道") : TEXT("运矿驿道");
     return Sites[FMath::Clamp(FloorNumber - 1, 0, 2)][Room.TemplateIndex % 3];
 }

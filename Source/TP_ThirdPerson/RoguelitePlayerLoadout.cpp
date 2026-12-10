@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
 #include "RogueliteBalanceV8.h"
 #include "RoguelitePresentation.h"
 #include "Camera/CameraComponent.h"
@@ -255,6 +256,7 @@ void ARoguelitePlayerCharacter::TickResources(float DeltaSeconds)
 				RouteShieldRestored += Shield - Before;
 				RouteCooldownUntil = Now + Row->Cooldown;
 			}
+			RogueJourney::Complete(this, ERogueLesson::Reload);
 			bEnhancedReload = false;
 		}
 	}

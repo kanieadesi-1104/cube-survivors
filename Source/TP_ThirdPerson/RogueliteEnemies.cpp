@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
 #include "RogueliteBalanceV8.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteDungeon.h"
@@ -137,7 +138,7 @@ ARogueliteEnemy::ARogueliteEnemy()
 void ARogueliteEnemy::BeginPlay()
 {
 	Super::BeginPlay();
-	Configure(EnemyType);
+	if (bTrainingDummy) ConfigureTrainingDummy(); else Configure(EnemyType);
 }
 
 void ARogueliteEnemy::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -165,7 +166,7 @@ void ARogueliteEnemy::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!GetWorld()) return;
 	UpdateVisuals(DeltaSeconds);
-	if (bDead) return;
+	if (bDead || bTrainingDummy) return;
 	if (GetActorLocation().Z < -800.0f)
 	{
 		const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
@@ -673,7 +674,14 @@ void ARogueliteEnemy::ReceiveDamage(float Damage, AActor* DamageCauser)
 {
 	if (bDead || Damage <= 0.0f || GetWorld()->GetTimeSeconds() < SpawnProtectionUntil) return;
 	if (const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); Mode && Mode->IsDungeonMode() && !Mode->IsEnemyActiveForPlayer(this)) return;
-	Health = FMath::Max(0.0f, Health - Damage);
+	if (auto* Hero = Cast<ARoguelitePlayerCharacter>(DamageCauser))
+	{
+		RogueJourney::Complete(Hero, ERogueLesson::Hit);
+		if (Hero->IsManualAiming()) RogueJourney::Complete(Hero, ERogueLesson::Aim);
+		if (IsInAirRecovery()) RogueJourney::Complete(Hero, ERogueLesson::AirCounter);
+		if (bTrainingDummy) Hero->SetStatusMessage(FString::Printf(TEXT("练习命中 %.1f · 不产生经验或金币"), Damage));
+	}
+	Health = bTrainingDummy ? MaxHealth : FMath::Max(0.0f, Health - Damage);
 	if (DamageCauser)
 	{
 		HitReactionDirection = GetActorTransform().InverseTransformVectorNoScale(
@@ -692,6 +700,7 @@ void ARogueliteEnemy::ReceiveDamage(float Damage, AActor* DamageCauser)
 
 FString ARogueliteEnemy::GetEnemyLabel() const
 {
+	if (bTrainingDummy) return TEXT("练习靶");
 	switch (EnemyType)
 	{
 	case ERogueliteEnemyType::WindDiver: return TEXT("风剪翼兽");

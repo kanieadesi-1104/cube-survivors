@@ -1,4 +1,6 @@
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
+#include "RogueliteDungeon.h"
 
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -52,18 +54,18 @@ namespace
 			Content->AddSlot().AutoHeight().Padding(0, 0, 0, 8)
 			[ Label(TEXT("CUBE SURVIVORS"), 16, Accent) ];
 			Content->AddSlot().AutoHeight().Padding(0, 0, 0, 12)
-			[ Label(Screen == ERogueliteMenuScreen::Main ? TEXT("方块幸存者") : Screen == ERogueliteMenuScreen::Pause ? TEXT("游戏已暂停") : TEXT("设置"), 36) ];
+			[ Label(Screen == ERogueliteMenuScreen::Main ? TEXT("方块幸存者") : Screen == ERogueliteMenuScreen::Pause ? TEXT("游戏已暂停") : Screen == ERogueliteMenuScreen::RegionComplete ? TEXT("石门遗迹已完成") : Screen == ERogueliteMenuScreen::Result ? TEXT("冒险结算") : TEXT("设置"), 36) ];
 			Content->AddSlot().AutoHeight().Padding(0, 0, 0, 22)[SNew(SSeparator)];
 			if (Screen == ERogueliteMenuScreen::Main)
 			{
-				Content->AddSlot().AutoHeight().Padding(0, 0, 0, 12)[Label(TEXT("选择角色，探索随机房间"), 17, Muted)];
+				Content->AddSlot().AutoHeight().Padding(0, 0, 0, 12)[Label(TEXT("从回响营地出发，探索三片地区"), 17, Muted)];
 				Content->AddSlot().AutoHeight().Padding(0, 0, 0, 16)
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 6, 0)[RoleButton(ERogueliteRole::Swordfighter, TEXT("剑士  [1]"))]
 					+ SHorizontalBox::Slot().FillWidth(1).Padding(6, 0, 0, 0)[RoleButton(ERogueliteRole::Gunner, TEXT("枪手  [2]"))]
 				];
-				AddButton(Content, TEXT("开始游戏"), [](ARoguelitePlayerController* Target) { Target->StartGame(Target->GetSelectedMenuRole()); }, true);
+				AddButton(Content, TEXT("进入回响营地"), [](ARoguelitePlayerController* Target) { Target->BeginAdventure(); }, true);
 				Content->AddSlot().AutoHeight().Padding(0, 5, 0, 12)[Label(TEXT("左键攻击 · 枪手右键瞄准 · Tab 地图"), 15, Muted)];
 				AddButton(Content, TEXT("设置"), [](ARoguelitePlayerController* Target) { Target->ShowSettings(); });
 				AddButton(Content, TEXT("退出游戏"), [](ARoguelitePlayerController* Target) { Target->QuitGame(); });
@@ -76,12 +78,31 @@ namespace
 				if (Mode && !Mode->IsRunOver()) AddButton(Content, TEXT("继续游戏"), [](ARoguelitePlayerController* Target) { Target->ResumeGame(); }, true);
 				else AddButton(Content, TEXT("重新开始"), [](ARoguelitePlayerController* Target) { Target->RestartGame(); }, true);
 				AddButton(Content, TEXT("设置"), [](ARoguelitePlayerController* Target) { Target->ShowSettings(); });
+				if (Mode && Mode->UsesJourneyFlow() && !Mode->IsInCamp()) AddButton(Content, TEXT("结束本局并返回营地"), [](ARoguelitePlayerController* Target) { Target->ReturnToCamp(); });
 				AddButton(Content, TEXT("返回主菜单"), [](ARoguelitePlayerController* Target) { Target->ShowMainMenu(); });
 				Content->AddSlot().AutoHeight().Padding(0, 14, 0, 0)[Label(TEXT("返回主菜单会结束当前对局"), 15, Muted)];
 			}
-			else
-			{
-				const TWeakObjectPtr<ARoguelitePlayerController> Weak = Controller;
+			else if (Screen == ERogueliteMenuScreen::RegionComplete || Screen == ERogueliteMenuScreen::Result)
+            {
+                const auto* Mode = PC->GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+                const auto* Hero = Cast<ARoguelitePlayerCharacter>(PC->GetPawn());
+                const bool Region = Screen == ERogueliteMenuScreen::RegionComplete;
+                if (Mode && Hero)
+                {
+                    Content->AddSlot().AutoHeight().Padding(0,0,0,12)[Label(Region ? TEXT("首位守卫已击败 · 精通已获得") : Mode->DidWin() ? TEXT("三地区冒险完成") : TEXT("本次冒险结束"), 21, Accent)];
+                    const FString Stats = FString::Printf(TEXT("%s · %s · 击败 %d 名敌人\n等级 %d · 到达第 %d 地区"), *Hero->GetRoleLabel(), *Mode->GetRunClock(), Mode->GetKillCount(), Hero->GetLevel(), Mode->GetDungeon() ? Mode->GetDungeon()->GetFloorNumber() : 1);
+                    Content->AddSlot().AutoHeight().Padding(0,0,0,14)[Label(*Stats,17,Muted)];
+                    Content->AddSlot().AutoHeight().Padding(0,0,0,14)[Label(*Hero->GetRouteReadout(),16)];
+                    if (Region) Content->AddSlot().AutoHeight().Padding(0,0,0,14)[Label(Hero->GetRole() == ERogueliteRole::Swordfighter ? TEXT("精通：长刃三击剑气，小刀六刺回体") : TEXT("精通：每五发子弹弹射一次"),16,Accent)];
+                    if (!Region && !Mode->DidWin()) Content->AddSlot().AutoHeight().Padding(0,0,0,14)[Label(TEXT("回营地练习闪避，或换一种路线再挑战。"),16,Muted)];
+                }
+                if (Region) AddButton(Content,TEXT("继续探索潮汐回廊"),[](ARoguelitePlayerController* Target){ Target->ContinueAdventure(); },true);
+                AddButton(Content,TEXT("返回营地"),[](ARoguelitePlayerController* Target){ Target->ReturnToCamp(); },!Region);
+                Content->AddSlot().AutoHeight().Padding(0,10,0,0)[Label(TEXT("返回营地会结束本局，保留已完成的教学。"),14,Muted)];
+            }
+            else
+            {
+                const TWeakObjectPtr<ARoguelitePlayerController> Weak = Controller;
 				Content->AddSlot().AutoHeight().Padding(0, 0, 0, 10)
 				[
 					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 19)).ColorAndOpacity(FLinearColor::White)
@@ -112,7 +133,7 @@ namespace
 				Content->AddSlot().AutoHeight().Padding(0, 14, 0, 0)[Label(TEXT("修改立即生效，并自动保存"), 15, Muted)];
 			}
 			Content->AddSlot().AutoHeight().Padding(0, 24, 0, 0)
-			[ Label(Screen == ERogueliteMenuScreen::Main ? TEXT("Enter 开始 · Tab 选择 · 鼠标点击") : TEXT("Esc 返回 · Tab 选择 · 鼠标点击"), 14, Muted) ];
+			[ Label(Screen == ERogueliteMenuScreen::Main ? TEXT("Enter 进入营地 · Tab 选择 · 鼠标点击") : Screen == ERogueliteMenuScreen::RegionComplete || Screen == ERogueliteMenuScreen::Result ? TEXT("Tab 选择 · Enter 确认 · 鼠标点击") : TEXT("Esc 返回 · Tab 选择 · 鼠标点击"), 14, Muted) ];
 			ChildSlot
 			[
 				SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -141,7 +162,7 @@ namespace
 				if (PC->GetMenuScreen() == ERogueliteMenuScreen::Main)
 				{
 					if (Event.GetKey() == EKeys::One || Event.GetKey() == EKeys::Two) { PC->SelectMenuRole(Event.GetKey() == EKeys::One ? ERogueliteRole::Swordfighter : ERogueliteRole::Gunner); return FReply::Handled(); }
-					if (Event.GetKey() == EKeys::Enter) { PC->StartGame(PC->GetSelectedMenuRole()); return FReply::Handled(); }
+					if (Event.GetKey() == EKeys::Enter) { PC->BeginAdventure(); return FReply::Handled(); }
 				}
 			}
 			return SCompoundWidget::OnKeyDown(Geometry, Event);
@@ -150,7 +171,7 @@ namespace
 		TWeakObjectPtr<ARoguelitePlayerController> Controller;
 		static TSharedRef<SWidget> Label(const TCHAR* Text, int32 Size, FLinearColor Color = FLinearColor::White)
 		{
-			return SNew(STextBlock).Text(FText::FromString(Text)).Font(FCoreStyle::GetDefaultFontStyle("Regular", Size)).ColorAndOpacity(Color).AutoWrapText(false);
+			return SNew(STextBlock).Text(FText::FromString(Text)).Font(FCoreStyle::GetDefaultFontStyle("Regular", Size)).ColorAndOpacity(Color).AutoWrapText(true);
 		}
 		TSharedRef<SWidget> RoleButton(ERogueliteRole Role, const TCHAR* Text)
 		{
@@ -177,6 +198,13 @@ namespace
 void ARoguelitePlayerController::InitializeMenuFlow()
 {
 	LoadControlSettings();
+	if (auto* Journey = RogueJourney::Get(this); Journey && Journey->bEnterCampOnLoad)
+	{
+		Journey->bEnterCampOnLoad = false;
+		SelectedMenuRole = Journey->CampRole;
+		BeginAdventure();
+		return;
+	}
 	if (PendingRestartRole.IsSet())
 	{
 		const ERogueliteRole RestartRole = PendingRestartRole.GetValue(); PendingRestartRole.Reset(); StartGame(RestartRole);
@@ -195,7 +223,7 @@ void ARoguelitePlayerController::EndPlay(const EEndPlayReason::Type EndPlayReaso
 bool ARoguelitePlayerController::IsGameplayInputAllowed() const
 {
 	const ARogueliteGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<ARogueliteGameMode>() : nullptr;
-	return MenuScreen == ERogueliteMenuScreen::None && Mode && Mode->IsRunStarted() && !Mode->IsRunOver() && !IsPaused();
+	return MenuScreen == ERogueliteMenuScreen::None && Mode && (Mode->IsRunStarted() || Mode->IsInCamp()) && !Mode->IsRunOver() && !IsPaused();
 }
 
 void ARoguelitePlayerController::SetMenuScreen(ERogueliteMenuScreen Screen)
@@ -253,7 +281,7 @@ void ARoguelitePlayerController::ShowMainMenu()
 {
 	if (ARoguelitePlayerCharacter* PawnCharacter = GetRoguelitePawn()) PawnCharacter->ResetCombatInput();
 	PendingRestartRole.Reset();
-	if (ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); Mode && Mode->IsRunStarted())
+	if (ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); Mode && (Mode->IsRunStarted() || Mode->IsInCamp()))
 	{
 		if (auto* Hero = GetRoguelitePawn()) Hero->SetRunActive(false);
 		MenuScreen = ERogueliteMenuScreen::Main;
@@ -266,7 +294,7 @@ void ARoguelitePlayerController::ShowMainMenu()
 
 void ARoguelitePlayerController::ShowPauseMenu()
 {
-	if (const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); Mode && Mode->IsRunStarted()) SetMenuScreen(ERogueliteMenuScreen::Pause);
+	if (const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); Mode && (Mode->IsRunStarted() || Mode->IsInCamp())) SetMenuScreen(ERogueliteMenuScreen::Pause);
 }
 
 void ARoguelitePlayerController::ShowSettings()
@@ -284,7 +312,7 @@ void ARoguelitePlayerController::BackFromSettings()
 void ARoguelitePlayerController::ResumeGame()
 {
 	const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
-	if (!Mode || !Mode->IsRunStarted() || Mode->IsRunOver()) return;
+	if (!Mode || (!Mode->IsRunStarted() && !Mode->IsInCamp()) || Mode->IsRunOver()) return;
 	SetMenuScreen(ERogueliteMenuScreen::None);
 	const ARoguelitePlayerCharacter* PawnCharacter = GetRoguelitePawn();
 	SetPause(PawnCharacter && PawnCharacter->HasPendingUpgrade());

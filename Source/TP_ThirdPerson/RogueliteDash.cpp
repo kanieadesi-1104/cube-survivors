@@ -1,5 +1,6 @@
 #include "RogueliteDashMovement.h"
 #include "RogueliteMVP.h"
+#include "RogueliteJourney.h"
 #include "RoguelitePresentation.h"
 #include "Engine/World.h"
 #include "GameFramework/RootMotionSource.h"
@@ -102,6 +103,7 @@ void ARoguelitePlayerCharacter::FinishDashMovement(float DeltaSeconds)
 
 	LastDashEndLocation = GetActorLocation();
 	++CompletedDashCount;
+	RogueJourney::Complete(this, ERogueLesson::Dash);
 	if (bDiscountDash)
 		if (const auto* Row = ActiveRoute(); Row && Row->Reach > 0) FollowUntil = GetWorld()->GetTimeSeconds() + Row->FollowTime;
 	CancelDash();

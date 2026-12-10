@@ -81,6 +81,8 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     void Generate(ARogueliteGameMode* OwnerMode, int32 Seed);
     void StartRun();
+    bool IsAwaitingRegionChoice() const { return bAwaitingRegionChoice; }
+    void ContinueAfterRegion();
     bool NotifyEnemyDefeated(ARogueliteEnemy* Enemy);
     bool IsEnemyActiveForPlayer(const ARogueliteEnemy* Enemy) const;
     bool TryStartEnemyAttack(ARogueliteEnemy* Enemy, float WindupSeconds, float ActiveSeconds);
@@ -191,6 +193,7 @@ private:
     int32 RunSeed = 0;
     int32 FloorNumber = 1;
     bool bBossLootCollected = false;
+    bool bAwaitingRegionChoice = false;
     int32 ActiveRoomId = INDEX_NONE;
     int32 CurrentRoomId = 0;
     float StateElapsed = 0;
