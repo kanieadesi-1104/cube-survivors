@@ -57,7 +57,7 @@ $windowsArchive = @($archiveRoot, (Join-Path $archiveRoot 'Windows')) | Where-Ob
     (Test-Path -LiteralPath $gameBinary) -and (Get-FileHash -LiteralPath $gameBinary).Hash -eq $stagedHash
 } | Select-Object -First 1
 if (!$windowsArchive) { throw "No archive matches the staged Windows game under $archiveRoot" }
-$guide = Join-Path $projectRoot '操作指南.md'
+$guide = Join-Path $projectRoot 'docs/play.md'
 Copy-Item -LiteralPath $guide -Destination (Join-Path $windowsStage '操作指南.md') -Force
 Copy-Item -LiteralPath $guide -Destination (Join-Path $windowsStage 'README.txt') -Force
 Copy-Item -LiteralPath $guide -Destination (Join-Path $windowsArchive '操作指南.md') -Force

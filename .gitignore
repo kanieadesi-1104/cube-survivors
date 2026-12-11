@@ -17,3 +17,5 @@ Saved/
 *.user
 *.xcuserstate
 Build/
+__pycache__/
+*.py[cod]

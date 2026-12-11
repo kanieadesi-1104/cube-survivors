@@ -156,13 +156,7 @@ def main():
         "origin": "Original deterministic mathematical synthesis; no external recordings or samples.",
         "generator": "Scripts/GenerateCombatAudio.py", "format": "PCM 16-bit mono 48000 Hz",
         "preview_order": list(sounds), "assets": report}, ensure_ascii=False, indent=2), encoding="utf-8")
-    (DESTINATION / "README.md").write_text(
-        "# Combat audio sources\n\nAll sounds are original procedural synthesis from the project's "
-        "`Scripts/GenerateCombatAudio.py`, using filtered noise, layered harmonics and shaped envelopes. "
-        "No third-party audio or recordings are included. Re-run that script to regenerate identical WAVs.\n\n"
-        "`CombatAudioPreview.wav` plays Swing, Hit, Kill, Hurt, Dash, Telegraph and Upgrade in that order. "
-        "It is a listening sample and is not imported. See `manifest.json` for peak, RMS, duration and hashes.\n",
-        encoding="utf-8")
+    # Human-readable asset documentation is maintained in docs/assets.md.
 
 
 if __name__ == "__main__":

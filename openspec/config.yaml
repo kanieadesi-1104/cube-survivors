@@ -1,0 +1,32 @@
+schema: spec-driven
+
+context: |
+  Language: Chinese
+  All artifacts must be written in Chinese.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  本项目是 UE 5.8 单机第三人称地牢；入口是当前 checkout 的 UE5_RogueliteDemo.uproject。
+  源码模块为 TP_ThirdPerson；先按 docs/project.md 找到实际实现，勿照抄旧机器路径。
+  官方 skills 中的 openspec CLI 命令在本仓库通过 Scripts/OpenSpec.ps1 调用，保持其参数不变；不假设全局 PATH 已安装 openspec。
+  当前行为仅在 openspec/specs 维护，活跃工作在 openspec/changes，旧资料在 docs/deprecated。
+  docs/project-state.json 是证据状态来源；docs/status.md 由 Scripts/Docs.py 生成。
+  规范描述契约，是否已验证单独记录；源码存在或任务完成不代表当前 Windows 包通过验收。
+  只读取任务相关文档，默认排除 docs/deprecated 和 openspec/changes/archive。
+rules:
+  proposal:
+    - 区分现有事实、计划和未知项；明确范围及非目标，不将旧计划全部转为新需求。
+  specs:
+    - 使用 Requirement、Scenario、WHEN、THEN 和 SHALL/MUST；每个需求有可观察验收场景。
+    - 记录用户可观察行为，数值表优先引用代码或作者数据，不复制实现细节。
+  design:
+    - 只记录实际取舍与验证边界，不写机器环境通用化假设，不添加未要求的兼容层。
+  tasks:
+    - 每个任务写清如何验证；未执行或跳过的检查保持未完成，不把历史报告当本次通过。
+operations:
+  apply:
+    guidance:
+      - 用户已明确授权实现时按授权完成工作，无需重复请求同一许可。
+      - 文档任务的环境阻塞记录为待验证，继续不依赖它的工作；保护未保存编辑。
+  archive:
+    guidance:
+      - 先完成文档检查和必要的规范同步；没有事实变化不重写其他页面。
+      - 尚未验收的运行工作保留为独立活跃变更，文档完成不代表游戏通过验收。

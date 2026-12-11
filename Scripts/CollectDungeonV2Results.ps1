@@ -34,7 +34,9 @@ $summary = [ordered]@{
     ForcedFallbackPassed=($fallback.Count -eq 1 -and $fallback[0].Passed -and $fallback[0].Fallback -eq '1' -and $fallback[0].CompletedRuns -ge 1)
 }
 $summary.AllAcceptanceSuitesPassed = $summary.FailedRuns -eq 0 -and $summary.ManualChecks -ge 32 -and $summary.RoomBoundaryChecks -ge 72 -and $summary.StructuralSeeds -ge 20 -and $summary.DistinctLayoutSignatures -gt 1 -and $summary.NormalPlaySeeds -ge 3 -and $summary.Roles.Count -eq 2 -and $summary.ContinuousTwoRuns -and $summary.ForcedFallbackPassed
-$rows | Export-Csv -LiteralPath (Join-Path $root 'Docs\ManualRooms-TestResults-20261110.csv') -NoTypeInformation -Encoding utf8
-$summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'Docs\ManualRooms-TestSummary-20261110.json') -Encoding utf8
+$reportRoot = Join-Path $root 'Saved/Validation/ManualRooms'
+New-Item -ItemType Directory -Path $reportRoot -Force | Out-Null
+$rows | Export-Csv -LiteralPath (Join-Path $reportRoot 'TestResults.csv') -NoTypeInformation -Encoding utf8
+$summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $reportRoot 'TestSummary.json') -Encoding utf8
 $summary | ConvertTo-Json -Depth 5
 if (!$summary.AllAcceptanceSuitesPassed) { exit 1 }
