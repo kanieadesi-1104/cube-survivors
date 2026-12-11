@@ -5,8 +5,9 @@
 | 信息 | 来源 | 更新条件 |
 | --- | --- | --- |
 | 项目入口 | 根 README | 入口或项目定位变化 |
+| 产品目标、系统设计与待决项 | `docs/product/` 的各系统页面；README 只导航 | 收到新设计或明确调整产品规则 |
 | 当前行为契约 | `openspec/specs/<capability>/spec.md` | 可观察行为或约束变化 |
-| 提案、实现任务、设计取舍 | `openspec/changes/<change>/` | 活跃工作推进 |
+| 具体变更的提案、任务与设计取舍 | `openspec/changes/<change>/` | 已选范围的评审、准备或实施推进 |
 | 实现与验证状态 | `docs/project-state.json` | 新证据或实际状态变化 |
 | 总览 | `docs/status.md`，自动生成 | 状态或活跃任务变化 |
 | 操作与开发指南 | `docs/` 中对应页面 | 使用步骤、环境要求或结构变化 |
@@ -15,6 +16,8 @@
 | 迁移前材料 | `docs/deprecated/` | 冻结，不再同步 |
 
 ## 开始与推进
+
+尚未进入具体开发安排的策划放在[产品设计](product/README.md)，按系统维护规则，不同时维护整本正文、摘要和进度差异表。用户选定具体范围后，变更引用相关设计章节并对照现行规范；即使尚未编码，也可用变更记录该范围的评审与准备。未选入工作的目标不批量建任务，仍有效的设计不因未落地而弃用。
 
 先查看当前状态和相关规范。新行为用 `$openspec-propose` 建立变更，已获实现授权的工作用 `$openspec-apply-change` 推进；`$openspec-update-change` 更新范围，`$openspec-sync-specs` 同步规范，`$openspec-archive-change` 结束变更。工具也可按自然语言选择流程。已明确授权的同一工作无需因模板再次确认。
 

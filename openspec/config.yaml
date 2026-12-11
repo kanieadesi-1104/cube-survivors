@@ -8,6 +8,7 @@ context: |
   源码模块为 TP_ThirdPerson；先按 docs/project.md 找到实际实现，勿照抄旧机器路径。
   官方 skills 中的 openspec CLI 命令在本仓库通过 Scripts/OpenSpec.ps1 调用，保持其参数不变；不假设全局 PATH 已安装 openspec。
   当前行为仅在 openspec/specs 维护，活跃工作在 openspec/changes，旧资料在 docs/deprecated。
+  未立项的产品设计按系统在 docs/product 单一维护；先按其目录读取相关页面。用户选定具体范围后再建立变更并引用设计章节，不复制整本策划或批量创建空任务。设计目标和历史陈述不等于当前实现、通过证据或用户开发授权。
   docs/project-state.json 是证据状态来源；docs/status.md 由 Scripts/Docs.py 生成。
   规范描述契约，是否已验证单独记录；源码存在或任务完成不代表当前 Windows 包通过验收。
   只读取任务相关文档，默认排除 docs/deprecated 和 openspec/changes/archive。
