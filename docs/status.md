@@ -1,39 +1,21 @@
 # 项目状态
 
-> 自动生成：修改 docs/project-state.json 或活跃变更任务后运行 `python Scripts/Docs.py status`。不要手改本页。
-
-2026-12-12 文档迁移建立初始源码复核基线；迁移时按用户授权豁免 UE skill、MCP 和运行验证。后续状态由下面的能力证据与活跃任务决定，历史成功记录不自动沿用。
+> 自动生成。更新 [能力证据](project-state.json) 或活跃任务后运行 `python Scripts/Docs.py status`。
 
 ## 能力与证据
 
-| 能力 | 源码复核 | 运行状态 | 范围或限制 |
-| --- | --- | --- | --- |
-| [营地、引导与返回](../openspec/specs/journey/spec.md) | 已核对实现入口 | 待验证 | 已定位营地与引导实现；本机流程、持久化及真人理解待验证。 |
-| [玩家战斗与生存](../openspec/specs/player-combat/spec.md) | 已核对实现入口 | 待验证 | 已定位输入、武器和生存逻辑；当前包的命中、闪避和资源边界待验证。 |
-| [地牢与三地区](../openspec/specs/dungeon/spec.md) | 已核对实现入口 | 待验证 | 已定位三地区、主支路和封门逻辑；多种子与完整战役待验证。 |
-| [敌人与遭遇](../openspec/specs/enemy-encounters/spec.md) | 已核对实现入口 | 待验证 | 已定位攻击调度与飞敌；本机遮挡、错峰、低位反击及真人难度待验证。 |
-| [奖励与构筑](../openspec/specs/rewards-builds/spec.md) | 已核对实现入口 | 待验证 | 已定位四路线和奖励代码；JSON 与运行表一致性、扣款与精通流程待验证。 |
-| [界面与音画反馈](../openspec/specs/interface-feedback/spec.md) | 已核对实现入口 | 待验证 | 已定位菜单、HUD、地图及音效；当前机器可读性、声音与视觉待验证。 |
-| [构建与交付](../openspec/specs/delivery-verification/spec.md) | 已核对实现入口 | 待验证 | 构建脚本含协作者固定路径；未构建、未启动 Windows 包，不作交付通过声明。 |
+源码复核只确认实现入口。编译、原生测试、注入流程、输入回归和真人试玩分别记录，结论仅适用于列出的环境与范围。见[验证指南](verification.md)。
 
-源码复核仅证明记录时检查过实现入口；运行通过仅适用于证据所列范围。状态字段定义见 [验证指南](verification.md)。
+| 能力 | 源码复核 | 验证结果 |
+| --- | --- | --- |
+| [营地、引导与返回](../openspec/specs/journey/spec.md) | 已核对实现入口 | 全部待验证 |
+| [玩家战斗与生存](../openspec/specs/player-combat/spec.md) | 已核对实现入口 | 全部待验证 |
+| [地牢与三地区](../openspec/specs/dungeon/spec.md) | 已核对实现入口 | 全部待验证 |
+| [敌人与遭遇](../openspec/specs/enemy-encounters/spec.md) | 已核对实现入口 | 全部待验证 |
+| [奖励与构筑](../openspec/specs/rewards-builds/spec.md) | 已核对实现入口 | 全部待验证 |
+| [界面与音画反馈](../openspec/specs/interface-feedback/spec.md) | 已核对实现入口 | 全部待验证 |
+| [构建与交付](../openspec/specs/delivery-verification/spec.md) | 已核对实现入口 | 全部待验证 |
 
 ## 活跃工作
 
-### [verify-playable-baseline](../openspec/changes/verify-playable-baseline/tasks.md)
-
-任务完成：0/7。这是任务计数，不是产品完成百分比。
-
-- 1.1 确认 UE 5.8、C++ 工具链、插件和构建目录；检查脚本固定路径的本机适配，记录环境，不覆盖未保存编辑。
-- 1.2 构建或识别与当前源码对应的 Editor 和 Windows 包，记录版本、配置与产物 SHA-256。
-- 1.3 核对当前工程 MCP 连接及工具；运行相关原生测试，读回路线表和飞敌网格，保存实际结果。
-- 1.4 从 Windows 试玩入口检查两职业营地、出发、守卫结算、继续与返回；区分流程注入和真实输入证据。
-- 1.5 执行与当前版本对应的武器、奖励、支线、飞敌及三地区回归，记录职业、种子、帧率、配置与失败样本。
-- 1.6 完成真人首区引导和难度观察，独立检查声音、视觉、目标硬件性能及长时稳定性；报告实际样本和范围。
-- 1.7 将新证据绑定当前源码与产物，更新对应能力状态；仅在适用验收完成后归档本变更。
-
-## 使用边界
-
-- 构建脚本的机器路径需要本机适配，见 [开发指南](development.md)。
-- 历史报告冻结在 [docs/deprecated](deprecated/README.md)；不计作当前机器的通过证据。
-- 完成的变更由 OpenSpec 归档，不在此页追加历史流水账。
+- [verify-playable-baseline](../openspec/changes/verify-playable-baseline/tasks.md) · 进行中，任务 0/7

@@ -8,7 +8,7 @@
 2. 确认当前源代码、编辑器模块和 Windows 包是否来自同一构建；保留编辑器未保存内容。
 3. 查看构建脚本的 `engineRoot`、`buildRoot` 和发布输出，确认不会写到其他工程。
 
-当前 [BuildEditor.ps1](../Scripts/BuildEditor.ps1) 与 [PackageDemo.ps1](../Scripts/PackageDemo.ps1) 仍包含协作者机器的固定引擎目录和 D 盘构建副本。这些路径不是本项目的通用环境要求，不能直接套用。**本次没有修复这些构建脚本的环境适配，也没有执行构建。** 本机适配属于后续可玩性验证的前置工作。
+当前 [BuildEditor.ps1](../Scripts/BuildEditor.ps1) 与 [PackageDemo.ps1](../Scripts/PackageDemo.ps1) 仍包含协作者机器的固定引擎目录和 D 盘构建副本。运行前按本机安装位置与工作目录核对并调整路径。
 
 ## 现有构建入口
 
@@ -24,13 +24,6 @@
 
 ## 文档工具独立运行
 
-文档检查仅需 Python 3.11+。OpenSpec 入口需要可运行的 npm；首次调用下载固定版本的 Node 22.22.0 和 OpenSpec 2.3.0 到 npm 缓存，不更改全局 Node，也不安装 UE：
+文档生成、检查与回归测试需要 Python 3.11+。OpenSpec 的 PowerShell 入口通过 npm 缓存使用 Node 22.22.0 和 OpenSpec 2.3.0。完整命令见[文档收尾](workflow.md#收尾)。
 
-```powershell
-python Scripts/Docs.py status
-python Scripts/Docs.py check
-.\Scripts\OpenSpec.ps1 list
-.\Scripts\OpenSpec.ps1 validate --all --strict --no-interactive
-```
-
-首次使用需要访问 npm。若下载受阻，保留已存在的文档并记录工具限制，仍可执行不依赖 OpenSpec 的 Python 检查；不得把未运行的 OpenSpec 校验报为通过。
+首次调用需要访问 npm。下载受阻时仍可运行 Python 检查，单独记录 OpenSpec 无法执行的原因。

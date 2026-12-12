@@ -21,6 +21,6 @@
 | Quaternius Medieval Weapons | [作者页面](https://quaternius.itch.io/lowpoly-medieval-weapons) | [下载与许可说明](<../Content/ThirdParty/Quaternius/OriginalPacks/Medieval Weapons Pack License.txt>)；原 ZIP 没有独立许可文件，现有说明记录作者页面标注 CC0 |
 | Quaternius Ultimate Gun Pack | [作者页面](https://quaternius.itch.io/50-lowpoly-guns) | [许可文件](<../Content/ThirdParty/Quaternius/OriginalPacks/Ultimate Gun Pack License.txt>) |
 
-原始 ZIP 位于 [OriginalPacks](../Content/ThirdParty/Quaternius/OriginalPacks)，导入的剑与步枪位于 `Content/ThirdParty/Quaternius`，作者 FBX 位于 [SourceAssets/ThirdParty](../SourceAssets/ThirdParty)。本次没有重新下载或核验外部页面的许可声明；这里转述仓库中已有来源记录。
+原始 ZIP 位于 [OriginalPacks](../Content/ThirdParty/Quaternius/OriginalPacks)，导入的剑与步枪位于 `Content/ThirdParty/Quaternius`，作者 FBX 位于 [SourceAssets/ThirdParty](../SourceAssets/ThirdParty)。许可说明依据仓库内的来源记录，外部页面声明待核验。
 
 引擎基础形状及 ThirdPerson/Variant 模板内容与项目原创素材分开识别。许可、原始素材包、机器生成的资产清单属于仍有效的素材元数据，保留在素材旁；旧版项目署名文档已弃用，由本页承接现行说明。

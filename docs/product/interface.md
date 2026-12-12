@@ -2,7 +2,7 @@
 
 [产品设计目录](README.md) · 当前行为：[interface-feedback](../../openspec/specs/interface-feedback/spec.md)、[journey](../../openspec/specs/journey/spec.md) · [验证状态](../status.md)
 
-> **设计状态：产品提案，尚未整体立项。** 本页是本系统设计内容的唯一维护位置，数值与体验目标待验证；不表示新增规则已经落地。来源为 2026-12-07 评审稿，沿用原章节编号便于追溯。原文“当前基础”等措辞仅指作者当时的工程背景，不能代替现行规范或本机证据。来源限制见[来源记录](sources.md)。
+> **产品提案，尚未整体立项。** [来源与适用范围](sources.md)
 
 实际操作规则引用[战斗](combat.md)，页面中的资源和保存行为引用[构筑](builds.md)与[旅程](journey.md)。
 

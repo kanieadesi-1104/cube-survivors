@@ -1,164 +1,231 @@
-"""Generate a stable project view and validate maintained documentation (stdlib only)."""
+﻿"""Generate the project overview and check maintained documentation (Python 3.11+)."""
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import hashlib
 import json
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+
+if __package__:
+    from . import DocMarkdown as markdown
+else:
+    import DocMarkdown as markdown
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path('docs/project-state.json')
 STATUS = Path('docs/status.md')
 LEGACY_ROOTS = ('Goal.md', 'CHANGELOG.md', '操作指南.md', 'THIRD_PARTY_ASSETS.md',
                 '.agents/ue-project-context.md', 'SourceAssets/CombatAudio/README.md', '已弃用')
-RUNTIME_STATES = {'pending', 'verified', 'failed', 'blocked'}
-
-
-def local_path(value: str) -> Path:
-    path = (ROOT / value).resolve()
-    if not path.is_relative_to(ROOT):
-        raise ValueError(f'Path outside repository: {value}')
-    return path
+TEXT = {'.cpp', '.h', '.cs', '.ini', '.json', '.uproject', '.ps1', '.cmd', '.py'}
+KINDS = {'build': '编译', 'native': '原生测试', 'flow': '注入流程', 'input': '输入回归', 'play': '真人试玩'}
+RESULTS = {'verified': '通过', 'failed': '失败', 'pending': '待验证', 'blocked': '受阻'}
 
 
 def digest(path: Path) -> str:
-    result = hashlib.sha256()
     with path.open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-            result.update(chunk)
-    return result.hexdigest()
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def input_files(patterns: list[str]) -> list[Path]:
+    if not isinstance(patterns, list) or not patterns:
+        raise ValueError('Expected a non-empty input list')
+    files = set()
+    for pattern in patterns:
+        if not isinstance(pattern, str) or Path(pattern).anchor or '..' in Path(pattern).parts:
+            raise ValueError(f'Invalid input pattern: {pattern}')
+        matches = {p for p in ROOT.glob(pattern)
+                   if p.is_file() and p.suffix.lower() in TEXT | {'.umap', '.uasset'}}
+        if not matches or any(not p.resolve().is_relative_to(ROOT) for p in matches):
+            raise ValueError(f'Missing or invalid inputs: {pattern}')
+        files.update(matches)
+    return sorted(files, key=lambda p: p.relative_to(ROOT).as_posix())
 
 
 def fingerprint(patterns: list[str]) -> str:
-    paths = set()
-    for pattern in patterns:
-        if Path(pattern).is_absolute() or '..' in Path(pattern).parts:
-            raise ValueError(f'Invalid input pattern: {pattern}')
-        matches = {p for p in ROOT.glob(pattern) if p.is_file()}
-        if not matches:
-            raise ValueError(f'Input pattern has no files: {pattern}')
-        paths.update(matches)
-    if not paths:
-        raise ValueError('Source inputs must not be empty')
-    content = '\n'.join(f'{p.relative_to(ROOT).as_posix()}:{digest(p)}'
-                        for p in sorted(paths, key=lambda p: p.relative_to(ROOT).as_posix()))
-    return hashlib.sha256(content.encode('utf-8')).hexdigest()
+    result = hashlib.sha256(b'source-lf-v1\n')
+    for path in input_files(patterns):
+        if path.suffix.lower() in TEXT:
+            data = path.read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+            sha = hashlib.sha256(data).hexdigest()
+        else:
+            sha = digest(path)
+        result.update(f'{path.relative_to(ROOT).as_posix()}:{sha}\n'.encode())
+    return result.hexdigest()
+
+
+def required(obj: dict, key: str) -> str:
+    value = obj.get(key) if isinstance(obj, dict) else None
+    if (not isinstance(value, str) or value != value.strip() or not any(c.isalnum() for c in value)
+            or value.lower() in {'tbd', 'unknown', 'todo', 'n/a', '待定', '未知', '待验证'}):
+        raise ValueError(f'Invalid or missing {key}')
+    return value
+
+
+def checksum(obj: dict, key: str, size: int = 64) -> str:
+    value = required(obj, key)
+    if not re.fullmatch(f'[0-9a-f]{{{size}}}', value) or len(set(value)) == 1:
+        raise ValueError(f'Invalid {key}')
+    return value
+
+
+def check_date(obj: dict) -> None:
+    value = required(obj, 'checkedAt')
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value) or date.fromisoformat(value) > date.today():
+        raise ValueError(f'Invalid checkedAt: {value}')
 
 
 def load_state() -> dict:
     data = json.loads((ROOT / STATE).read_text(encoding='utf-8-sig'))
-    if data.get('schemaVersion') != 1 or not isinstance(data.get('areas'), list):
-        raise ValueError('Unsupported project-state schema')
+    if not isinstance(data, dict) or data.get('schemaVersion') != 2 or not isinstance(data.get('areas'), list):
+        raise ValueError(f'{STATE}: invalid schema')
+    specs = ROOT / 'openspec/specs'
+    expected = {p.parent.relative_to(specs).as_posix() for p in specs.rglob('spec.md')} - {'documentation-system'}
     seen = set()
     for area in data['areas']:
-        key = area['id']
-        if key in seen or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', key):
-            raise ValueError(f'Duplicate/invalid capability: {key}')
+        key = required(area, 'id')
+        if key in seen or key not in expected:
+            raise ValueError(f'{STATE}: duplicate or unknown capability {key}')
         seen.add(key)
-        if not local_path(f'openspec/specs/{key}/spec.md').is_file():
-            raise ValueError(f'Missing spec: {key}')
-        if not area.get('inputs') or not area.get('title'):
-            raise ValueError(f'Missing input scope/title: {key}')
-        review = area['sourceReview']
-        if not re.fullmatch(r'[a-f0-9]{64}', review['fingerprint']):
-            raise ValueError(f'Invalid source review fingerprint: {key}')
-        runtime = area['runtime']
-        if runtime['state'] not in RUNTIME_STATES or not runtime.get('reason'):
-            raise ValueError(f'Invalid runtime status/reason: {key}')
-        if runtime['state'] == 'verified':
-            for field in ('checkedAt', 'scope', 'sourceFingerprint', 'artifact', 'evidence'):
-                if not runtime.get(field):
-                    raise ValueError(f'{key}: verified requires {field}')
-            if not re.fullmatch(r'[a-f0-9]{64}', runtime['sourceFingerprint']):
-                raise ValueError(f'{key}: invalid verification fingerprint')
-            for evidence in runtime['evidence']:
-                path = local_path(evidence['path'])
-                if not path.is_file() or digest(path) != evidence['sha256'].lower():
-                    raise ValueError(f'{key}: missing/changed evidence {evidence["path"]}')
+        required(area, 'title')
+        try:
+            check_date(area['sourceReview'])
+            checksum(area['sourceReview'], 'commit', 40)
+            checksum(area['sourceReview'], 'fingerprint')
+            if not isinstance(area.get('checks'), list):
+                raise ValueError('Expected checks list')
+            if set(area) != {'id', 'title', 'inputs', 'tools', 'sourceReview', 'checks'}:
+                raise ValueError('Unexpected or missing capability fields')
+        except (ValueError, KeyError) as exc:
+            raise ValueError(f'{STATE}: {key}: {exc}') from exc
+    if not seen or expected != seen:
+        raise ValueError(f'{STATE}: missing capability records: {sorted(expected - seen)}')
     return data
 
 
-def active_changes() -> list[dict]:
-    changes = []
-    for folder in sorted((ROOT / 'openspec/changes').iterdir()):
-        if not folder.is_dir() or folder.name == 'archive':
-            continue
-        taskfile = folder / 'tasks.md'
-        content = taskfile.read_text(encoding='utf-8') if taskfile.exists() else ''
-        tasks = re.findall(r'^\s*- \[([^\]])\]\s+(.+)$', content, re.M)
-        changes.append({'id': folder.name, 'done': sum(mark.lower() == 'x' for mark, _ in tasks),
-                        'total': len(tasks), 'tasks': tasks,
-                        'path': taskfile.relative_to(ROOT).as_posix() if taskfile.exists()
-                        else folder.relative_to(ROOT).as_posix()})
-    return changes
+def verify_report(report: dict) -> None:
+    location = required(report, 'path')
+    sha = checksum(report, 'sha256')
+    base = ROOT / 'Saved/Validation'
+    url = urlsplit(location)
+    if url.scheme == 'https' and url.hostname and url.path not in ('', '/') and url.username is None:
+        path = base / 'cache' / sha
+    elif location.startswith('Saved/Validation/') and not url.query and not url.fragment:
+        path = ROOT / location
+        if '..' in path.parts:
+            raise ValueError('Invalid report path')
+        if path.suffix.lower() not in {'.json', '.log', '.csv', '.xml', '.txt', '.zip', '.mp4', '.wav', '.png'}:
+            raise ValueError('Unsupported report file')
+    else:
+        raise ValueError('Expected Saved/Validation/ report or HTTPS artifact')
+    if not path.resolve().is_relative_to(base) or not path.is_file() or not path.stat().st_size or digest(path) != sha:
+        raise ValueError(f'Missing or changed evidence: {path.relative_to(ROOT)}')
+
+
+def assessment(record: dict, source: str, tools: str) -> str:
+    kind = required(record, 'kind')
+    state = required(record, 'state')
+    scope = required(record, 'scope')
+    if kind not in KINDS or state not in RESULTS:
+        raise ValueError('Unknown kind or state')
+    if state in {'pending', 'blocked'}:
+        return f'{KINDS[kind]}{RESULTS[state]}（{scope}，{required(record, "reason")}）'
+    check_date(record)
+    environment = record.get('environment')
+    context = ' / '.join(required(environment, field) for field in ('platform', 'engine', 'configuration', 'machine'))
+    artifact = record.get('artifact')
+    required(artifact, 'name')
+    checksum(artifact, 'sha256')
+    required(record, 'summary')
+    stale = checksum(record, 'sourceFingerprint') != source
+    if kind in {'native', 'flow', 'input'}:
+        stale |= checksum(record, 'toolsFingerprint') != tools
+    evidence = record.get('evidence')
+    if not isinstance(evidence, list) or not evidence:
+        raise ValueError('Missing evidence')
+    for report in evidence:
+        verify_report(report)
+    result = '待复验' if stale else RESULTS[state]
+    return f'{KINDS[kind]}{result}（{scope}，{context}）'
 
 
 def cell(text: str) -> str:
-    return str(text).replace('|', '\\|').replace('\n', ' ')
+    return ' '.join(text.splitlines()).replace('|', '\\|').replace('[', '\\[')
 
 
-def render_status(data: dict) -> str:
-    lines = ['# 项目状态', '', '> 自动生成：修改 docs/project-state.json 或活跃变更任务后运行 '
-             '`python Scripts/Docs.py status`。不要手改本页。', '',
-             data['baselineNote'], '', '## 能力与证据', '',
-             '| 能力 | 源码复核 | 运行状态 | 范围或限制 |',
-             '| --- | --- | --- | --- |']
-    for area in data['areas']:
-        current = fingerprint(area['inputs'])
-        reviewed = current == area['sourceReview']['fingerprint']
-        runtime = area['runtime']
-        state = {'pending': '待验证', 'verified': '已验证（限记录范围）',
-                 'blocked': '待验证（受阻）', 'failed': '验证失败'}[runtime['state']]
-        if runtime['state'] == 'verified' and current != runtime['sourceFingerprint']:
-            state = '待验证（证据后实现已变更）'
-        title = f'[{cell(area["title"])}](../openspec/specs/{area["id"]}/spec.md)'
-        review = '已核对实现入口' if reviewed else '待复核（输入已变更）'
-        lines.append(f'| {title} | {review} | {state} | {cell(runtime["reason"])} |')
-    lines += ['', '源码复核仅证明记录时检查过实现入口；运行通过仅适用于证据所列范围。'
-              '状态字段定义见 [验证指南](verification.md)。', '', '## 活跃工作', '']
-    changes = active_changes()
-    if not changes:
-        lines += ['没有活跃变更。未创建变更不表示所有能力已经验收。']
-    for change in changes:
-        lines += [f'### [{change["id"]}](../{change["path"]})', '',
-                  f'任务完成：{change["done"]}/{change["total"]}。这是任务计数，不是产品完成百分比。', '']
-        pending = [text for mark, text in change['tasks'] if mark.lower() != 'x']
-        lines.extend(f'- {text}' for text in pending)
-        if not pending:
-            lines.append('任务已勾选完成，等待确认必要证据并归档。')
-        lines.append('')
-    lines += ['## 使用边界', '',
-              '- 构建脚本的机器路径需要本机适配，见 [开发指南](development.md)。',
-              '- 历史报告冻结在 [docs/deprecated](deprecated/README.md)；不计作当前机器的通过证据。',
-              '- 完成的变更由 OpenSpec 归档，不在此页追加历史流水账。', '']
-    return '\n'.join(lines).rstrip() + '\n'
+def area_row(area: dict, errors: list[str]) -> str:
+    key = area['id']
+    source = fingerprint(area['inputs'])
+    tools = fingerprint(area['tools'])
+    reviewed = source == area['sourceReview']['fingerprint']
+    if not reviewed:
+        errors.append(f'{key}: source review is stale; inspect inputs before updating')
+    results = []
+    covered = set()
+    for index, record in enumerate(area['checks']):
+        try:
+            results.append(assessment(record, source, tools))
+            covered.add(record['kind'])
+        except (OSError, ValueError, TypeError) as exc:
+            errors.append(f'{STATE}: {key}.checks[{index}]: {exc}')
+            label = f'第 {index + 1} 条'
+            if isinstance(record, dict) and isinstance(record.get('kind'), str) and record['kind'] in KINDS:
+                covered.add(record['kind'])
+                label = KINDS[record['kind']]
+                if isinstance(record.get('scope'), str):
+                    label += f'（{record["scope"]}）'
+            results.append(f'{label}待验证（证据缺失或无效）')
+    missing = '、'.join(label for kind, label in KINDS.items() if kind not in covered)
+    if missing:
+        results.append(f'{missing}待验证' if results else '全部待验证')
+    title = f'[{cell(area["title"])}](../openspec/specs/{key}/spec.md)'
+    review = '已核对实现入口' if reviewed else '待复核（输入已变更）'
+    return f'| {title} | {review} | {cell("；".join(results))} |'
+
+
+def active_changes() -> list[str]:
+    rows = []
+    for folder in sorted((ROOT / 'openspec/changes').iterdir()):
+        if not folder.is_dir() or folder.name == 'archive' or folder.name.startswith('.'):
+            continue
+        taskfile = folder / 'tasks.md'
+        target = taskfile if taskfile.is_file() else folder
+        state = '草案'
+        if taskfile.is_file():
+            marks = re.findall(r'^[ \t]*- \[([ xX])\][ \t]+\S', markdown.prose(taskfile), re.M)
+            done = sum(mark.lower() == 'x' for mark in marks)
+            state = '暂无任务'
+            if marks:
+                phase = '待归档' if done == len(marks) else '进行中'
+                state = f'{phase}，任务 {done}/{len(marks)}'
+        rows.append(f'- [{folder.name}](../{target.relative_to(ROOT).as_posix()}) · {state}')
+    return rows
+
+
+def render_status(data: dict, errors: list[str]) -> str:
+    lines = ['# 项目状态', '',
+             '> 自动生成。更新 [能力证据](project-state.json) 或活跃任务后运行 '
+             '`python Scripts/Docs.py status`。', '',
+             '## 能力与证据', '',
+             '源码复核只确认实现入口。编译、原生测试、注入流程、输入回归和真人试玩分别记录，'
+             '结论仅适用于列出的环境与范围。见[验证指南](verification.md)。', '',
+             '| 能力 | 源码复核 | 验证结果 |', '| --- | --- | --- |']
+    lines.extend(area_row(area, errors) for area in data['areas'])
+    lines.extend(['', '## 活跃工作', ''])
+    lines.extend(active_changes() or ['没有活跃变更。'])
+    return '\n'.join(lines) + '\n'
 
 
 def maintained_markdown() -> list[Path]:
     paths = [ROOT / 'README.md', ROOT / 'AGENTS.md', ROOT / 'docs/deprecated/README.md']
-    for directory in ('docs', 'openspec/specs', 'openspec/changes',
-                      '.agents/skills/project-doc-sync'):
-        paths += [p for p in (ROOT / directory).rglob('*.md')
-                  if 'archive' not in p.relative_to(ROOT).parts
-                  and not p.is_relative_to(ROOT / 'docs/deprecated')]
+    for directory in ('docs', 'openspec/specs', 'openspec/changes', '.agents/skills/project-doc-sync'):
+        paths.extend(p for p in (ROOT / directory).rglob('*.md')
+                     if not p.is_relative_to(ROOT / 'openspec/changes/archive')
+                     and not p.is_relative_to(ROOT / 'docs/deprecated'))
     return sorted(set(paths))
-
-
-def check_links(path: Path) -> list[str]:
-    errors = []
-    text = re.sub(r'^```.*?^```\s*$', '', path.read_text(encoding='utf-8'), flags=re.M | re.S)
-    for match in re.finditer(r'!?\[[^\]\n]*\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)', text):
-        target = match.group(1).strip('<>')
-        parsed = urlsplit(target)
-        if parsed.scheme or parsed.netloc or not parsed.path:
-            continue
-        resolved = (path.parent / unquote(parsed.path)).resolve()
-        if not resolved.is_relative_to(ROOT) or not resolved.exists():
-            errors.append(f'{path.relative_to(ROOT).as_posix()}: broken local link {target}')
-    return errors
 
 
 def check(data: dict) -> list[str]:
@@ -167,47 +234,50 @@ def check(data: dict) -> list[str]:
         if not path.is_file():
             errors.append(f'Missing document: {path.relative_to(ROOT)}')
         else:
-            errors += check_links(path)
-    expected = render_status(data)
-    actual = (ROOT / STATUS).read_text(encoding='utf-8') if (ROOT / STATUS).exists() else ''
-    if actual != expected:
+            errors.extend(markdown.check_links(path, ROOT))
+    expected = render_status(data, errors)
+    if not (ROOT / STATUS).exists() or (ROOT / STATUS).read_text(encoding='utf-8') != expected:
         errors.append('docs/status.md is stale; run: python Scripts/Docs.py status')
     for relative in LEGACY_ROOTS:
         if (ROOT / relative).exists():
             errors.append(f'Legacy documentation entry recreated: {relative}')
-    for area in data['areas']:
-        if fingerprint(area['inputs']) != area['sourceReview']['fingerprint']:
-            errors.append(f'{area["id"]}: source review is stale; inspect the change before updating its fingerprint')
-    # Old report producers must not recreate the retired document directory.
     for path in (ROOT / 'Scripts').glob('*'):
         if path.suffix not in ('.py', '.ps1') or path.name == 'Docs.py':
             continue
-        text = path.read_text(encoding='utf-8-sig')
-        if re.search(r'[\'\"]Docs[/\\]', text):
-            errors.append(f'{path.name}: still writes/references the legacy Docs directory')
+        if re.search(r'[\'"]Docs[/\\]', path.read_text(encoding='utf-8-sig')):
+            errors.append(f'{path.name}: references the legacy Docs directory')
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('status', 'check', 'fingerprint'))
-    parser.add_argument('capability', nargs='?')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('status')
+    commands.add_parser('check')
+    fp = commands.add_parser('fingerprint')
+    fp.add_argument('capability')
+    fp.add_argument('--tools', action='store_true')
     args = parser.parse_args()
     try:
-        data = load_state()
         if args.command == 'fingerprint':
+            data = json.loads((ROOT / STATE).read_text(encoding='utf-8-sig'))
             area = next((a for a in data['areas'] if a['id'] == args.capability), None)
             if area is None:
-                raise ValueError('Specify a capability id from docs/project-state.json')
-            print(fingerprint(area['inputs']))
-        elif args.command == 'status':
-            content = render_status(data)
+                raise ValueError(f'Unknown capability: {args.capability}')
+            print(fingerprint(area['tools' if args.tools else 'inputs']))
+            return 0
+        data = load_state()
+        if args.command == 'status':
+            errors = []
+            content = render_status(data, errors)
             target = ROOT / STATUS
             if not target.exists() or target.read_text(encoding='utf-8') != content:
                 target.write_text(content, encoding='utf-8', newline='\n')
                 print('Updated docs/status.md')
             else:
                 print('Unchanged docs/status.md')
+            for warning in errors:
+                print(warning, file=sys.stderr)
         else:
             errors = check(data)
             if errors:

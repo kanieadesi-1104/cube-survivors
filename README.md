@@ -2,7 +2,7 @@
 
 UE 5.8 第三人称单机地牢项目。当前代码包含剑士与枪手、回响营地、按动作完成的引导、三地区房间战斗、武器路线和回营地流程。
 
-**当前机器上的验证结论以 [项目状态](docs/status.md) 为准。** 行为规范与操作说明不等于运行验收；历史机器的成功记录不代表当前源码和运行包已通过验证。
+[项目状态](docs/status.md) 按环境和范围列出已记录的验证结果。其他机器的成功记录不能证明当前运行包通过验收。
 
 | 需要了解什么 | 唯一入口 |
 | --- | --- |
@@ -17,11 +17,6 @@ UE 5.8 第三人称单机地牢项目。当前代码包含剑士与枪手、回�
 
 当前行为契约在 [openspec/specs](openspec/specs)，进行中的工作在 [openspec/changes](openspec/changes)。文档入口和规范使用稳定名称，不按版本复制。过去的说明、计划和报告统一冻结在 [弃用资料](docs/deprecated/README.md)，不再作为现行依据。
 
-在仓库根目录运行文档检查：
-
-```powershell
-python Scripts/Docs.py check
-.\Scripts\OpenSpec.ps1 validate --all --strict --no-interactive
-```
+文档工具的[环境要求](docs/development.md#文档工具独立运行)和[检查命令](docs/workflow.md#收尾)可独立于 UE 使用。
 
 `LaunchDemo.cmd` 启动已有的 `Build/WindowsDemo` 包；包不存在时先按开发指南准备本机环境。Git 仓库不携带构建产物，不能把源码 ZIP 当成可运行发布包。
