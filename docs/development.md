@@ -8,19 +8,20 @@
 2. 确认当前源代码、编辑器模块和 Windows 包是否来自同一构建；保留编辑器未保存内容。
 3. 查看构建脚本的 `engineRoot`、`buildRoot` 和发布输出，确认不会写到其他工程。
 
-当前 [BuildEditor.ps1](../Scripts/BuildEditor.ps1) 与 [PackageDemo.ps1](../Scripts/PackageDemo.ps1) 仍包含协作者机器的固定引擎目录和 D 盘构建副本。运行前按本机安装位置与工作目录核对并调整路径。
+[构建环境](../Scripts/ProjectBuild.ps1) 从脚本所在工程取得项目文件，优先使用 `-EngineRoot`、其次 `UE_ENGINE_ROOT`，最后查找 Epic 安装注册表。脚本核对实际版本并在本 checkout 构建。建议使用 PowerShell 7，等待用户保存后关闭当前工程的编辑器再重建。通过 `-MaxActions` 调整并行数，默认 3。
 
 ## 现有构建入口
 
 | 入口 | 行为 | 运行前条件 |
 | --- | --- | --- |
-| `Scripts/BuildEditor.ps1` | 构建 Editor 目标并复制 Binaries | 核对脚本路径、工具链和工作副本 |
-| `Scripts/BuildEditor.ps1 -ImportMVPContent` | 额外生成或导入内容并复制资产 | 会影响资产；必须明确需要导入并保护用户编辑 |
+| `Scripts/BuildEditor.ps1` | 构建本工程 Editor 目标 | 核对引擎、工具链和工作区 |
+| `Scripts/BuildEditor.ps1 -ImportMVPContent` | 额外在工程中生成或导入初始内容 | 会影响资产，仅在明确需要导入时使用 |
 | `Scripts/PackageDemo.ps1 -CandidateOnly` | 构建、烹饪和暂存 Windows 候选 | 同上，并确认暂存及归档位置 |
-| `Scripts/PackageDemo.ps1` | 将 Windows 暂存结果发布到 `Build/WindowsDemo` | 会更新本机试玩包，需先完成适当验证 |
+| `Scripts/PackageDemo.ps1` | 构建候选并替换 `Build/WindowsDemo`，保留上一个目录 | 直接更新本机试玩包，验证时先使用候选模式 |
+| [PublishWindows.ps1](../Scripts/PublishWindows.ps1) | 用 `-BuildReport` 指向已验证的 Build.json，复核哈希后切换本机包 | 候选的用户目录在包外，启动前保留原本地偏好与存档 |
 | [LaunchDemo.cmd](../LaunchDemo.cmd) | 启动根目录下现有 Windows 包 | 不会自动构建，也不证明包与源码匹配 |
 
-不把执行一次打包与完成真人验收混为一谈。验证命令及证据范围见 [验证指南](verification.md)。
+执行 `Scripts/PackageDemo.ps1 -CandidateOnly` 默认重新构建编辑器和 Development 游戏。使用 `-Configuration Shipping` 选择发行配置。日志、版本和哈希留在 `Saved/Validation/` 子目录，候选目录位于 `Build/Candidates/`，具体路径见该次报告。只有已确认 Editor 对应同一源码时才使用 `-SkipEditorBuild`。验证命令及证据范围见 [验证指南](verification.md)。
 
 ## 文档工具独立运行
 

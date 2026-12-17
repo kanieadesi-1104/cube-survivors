@@ -1,75 +1,58 @@
-param([switch]$CandidateOnly)
+param(
+    [switch]$CandidateOnly,
+    [string]$EngineRoot,
+    [ValidateSet('Development','Shipping')][string]$Configuration = 'Development',
+    [ValidateRange(1,128)][int]$MaxActions = 3,
+    [switch]$SkipEditorBuild
+)
+
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$buildRoot = 'D:\UE5_RogueliteDemoBuild'
-$engineRoot = 'D:\UE5\UE_5.8\UE_5.8'
-$projectFile = 'UE5_RogueliteDemo.uproject'
-$runUat = Join-Path $engineRoot 'Engine\Build\BatchFiles\RunUAT.bat'
-$archiveRoot = Join-Path $buildRoot 'Build\WindowsDemo'
-
-if (-not (Test-Path -LiteralPath $runUat)) {
-    throw "RunUAT.bat not found: $runUat"
+. (Join-Path $PSScriptRoot 'ProjectBuild.ps1')
+$context = Get-CubeBuildContext $EngineRoot
+if (!$SkipEditorBuild) {
+    & (Join-Path $PSScriptRoot 'BuildEditor.ps1') -EngineRoot $context.Engine -MaxActions $MaxActions
+}
+$report = New-CubeBuildReport $context.Root "Windows-$Configuration"
+$log = Join-Path $report 'Package.log'
+Write-Host "Cooking UE $($context.Version) for Win64 $Configuration. Log: $log"
+$uatArgs = @('BuildCookRun', "-project=$($context.Project)", '-nop4', '-platform=Win64',
+    "-clientconfig=$Configuration", '-build', '-skipbuildeditor', '-cook', '-stage', '-pak',
+    '-unattended', '-utf8output', '-nodebuginfo', '-prereqs', '-map=/Game/Roguelite/Maps/RogueliteArena',
+    "-ubtargs=-NoHotReloadFromIDE -MaxParallelActions=$MaxActions")
+& $context.UAT @uatArgs *> $log
+$code = $LASTEXITCODE
+if ($code -ne 0) {
+    Get-Content -LiteralPath $log -Tail 100
+    throw "BuildCookRun failed ($code)."
 }
 
-New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
-Copy-Item -LiteralPath (Join-Path $projectRoot $projectFile) -Destination $buildRoot -Force
-foreach ($directory in @('Config', 'Content', 'Source', 'SourceAssets')) {
-    $source = Join-Path $projectRoot $directory
-    if (Test-Path -LiteralPath $source) {
-        $staged = Join-Path $buildRoot $directory
-        & robocopy $source $staged /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -ge 8) { throw "Could not stage $directory for packaging (robocopy $LASTEXITCODE)." }
-    }
+# UAT owns the stage. Copy to a fresh sibling directory before swapping a tested candidate.
+$stage = (Get-Item -LiteralPath (Join-Path $context.Root 'Saved/StagedBuilds/Windows')).FullName
+$boot = 'UE5_RogueliteDemo.exe'
+$game = 'UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo' + $(if ($Configuration -eq 'Shipping') { '-Win64-Shipping' }) + '.exe'
+foreach ($item in @($boot,$game)) {
+    if (!(Test-Path -LiteralPath (Join-Path $stage $item) -PathType Leaf)) { throw "Missing stage file $item" }
 }
-foreach ($legacyTarget in @('Source\TP_ThirdPerson.Target.cs', 'Source\TP_ThirdPersonEditor.Target.cs')) {
-    $legacyPath = Join-Path $buildRoot $legacyTarget
-    if (Test-Path -LiteralPath $legacyPath) {
-        Remove-Item -LiteralPath $legacyPath -Force
-    }
+$build = Join-Path $context.Root 'Build'
+$id = Split-Path -Leaf $report
+$candidate = Join-Path $build "Candidates/$id"
+New-Item -ItemType Directory -Path $candidate | Out-Null
+& robocopy.exe $stage $candidate /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD Saved /XF *.pdb | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Staging copy failed ($LASTEXITCODE)" }
+$guide = Join-Path $context.Root 'docs/play.md'
+Copy-Item -LiteralPath $guide -Destination (Join-Path $candidate '操作指南.md')
+Copy-Item -LiteralPath $guide -Destination (Join-Path $candidate 'README.txt')
+$licenses = Join-Path $candidate 'Licenses'
+New-Item -ItemType Directory -Path $licenses -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $context.Root 'Content/ThirdParty/Quaternius/OriginalPacks') -Filter '*License.txt' |
+    Copy-Item -Destination $licenses
+$content = Get-ChildItem -LiteralPath (Join-Path $candidate 'UE5_RogueliteDemo/Content/Paks') -File
+if (!($content | Where-Object Extension -eq '.pak')) { throw 'Stage contains no cooked game pak.' }
+$files = @((Join-Path $candidate $boot),(Join-Path $candidate $game)) + @($content.FullName)
+Write-CubeBuildReport $context $Configuration $report $candidate $files
+Write-Host "Windows candidate: $candidate"
+if (!$CandidateOnly) {
+    & (Join-Path $PSScriptRoot 'PublishWindows.ps1') -BuildReport (Join-Path $report 'Build.json')
 }
-$unusedInputConfig = Join-Path $buildRoot 'Config\config.ini'
-if (Test-Path -LiteralPath $unusedInputConfig) {
-    Remove-Item -LiteralPath $unusedInputConfig -Force
-}
-
-$log = Join-Path $buildRoot 'Saved\Logs\PackageMVP.log'
-New-Item -ItemType Directory -Force -Path (Split-Path $archiveRoot) | Out-Null
-& $runUat BuildCookRun `
-    "-project=$(Join-Path $buildRoot $projectFile)" `
-    -noP4 -platform=Win64 -clientconfig=Development `
-    -build -cook -stage -pak -archive -unattended `
-    -ubtargs=-NoHotReloadFromIDE `
-    -map=/Game/Roguelite/Maps/RogueliteArena `
-    "-archivedirectory=$archiveRoot" *> $log
-$exitCode = $LASTEXITCODE
-if ($exitCode -ne 0) {
-    Get-Content -LiteralPath $log -Tail 120
-    throw "Windows demo package failed with exit code $exitCode"
-}
-
-# UAT may archive flat or under Windows. Publish the current stage so an older
-# archive with the same executable cannot contribute stale content or nested builds.
-$windowsStage = Join-Path $buildRoot 'Saved/StagedBuilds/Windows'
-$relativeGame = 'UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe'
-$stagedHash = (Get-FileHash -LiteralPath (Join-Path $windowsStage $relativeGame)).Hash
-$windowsArchive = @($archiveRoot, (Join-Path $archiveRoot 'Windows')) | Where-Object {
-    $gameBinary = Join-Path $_ $relativeGame
-    (Test-Path -LiteralPath $gameBinary) -and (Get-FileHash -LiteralPath $gameBinary).Hash -eq $stagedHash
-} | Select-Object -First 1
-if (!$windowsArchive) { throw "No archive matches the staged Windows game under $archiveRoot" }
-$guide = Join-Path $projectRoot 'docs/play.md'
-Copy-Item -LiteralPath $guide -Destination (Join-Path $windowsStage '操作指南.md') -Force
-Copy-Item -LiteralPath $guide -Destination (Join-Path $windowsStage 'README.txt') -Force
-Copy-Item -LiteralPath $guide -Destination (Join-Path $windowsArchive '操作指南.md') -Force
-Copy-Item -LiteralPath $guide -Destination (Join-Path $windowsArchive 'README.txt') -Force
-
-$deliverableRoot = Join-Path $projectRoot 'Build/WindowsDemo'
-if ($CandidateOnly) {
-    Write-Host "Windows candidate ready for gameplay verification: $windowsStage"
-    return
-}
-New-Item -ItemType Directory -Force -Path $deliverableRoot | Out-Null
-& robocopy $windowsStage $deliverableRoot /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-if ($LASTEXITCODE -ge 8) { throw "Could not publish playable Windows files (robocopy $LASTEXITCODE)." }
-Write-Host "Packaged Windows demo: ${deliverableRoot}"
+exit 0
 

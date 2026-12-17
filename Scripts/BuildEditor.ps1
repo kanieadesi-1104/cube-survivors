@@ -1,63 +1,30 @@
 param(
-    [switch]$ImportMVPContent
+    [switch]$ImportMVPContent,
+    [string]$EngineRoot,
+    [ValidateRange(1,128)][int]$MaxActions = 3
 )
 
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$buildRoot = 'D:\UE5_RogueliteDemoBuild'
-$engineRoot = 'D:\UE5\UE_5.8\UE_5.8'
-$projectFile = 'UE5_RogueliteDemo.uproject'
-$engineCmd = Join-Path $engineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-$buildBat = Join-Path $engineRoot 'Engine\Build\BatchFiles\Build.bat'
-
-if (-not (Test-Path -LiteralPath $buildBat)) {
-    throw "Unreal Engine 5.8 Build.bat not found: $buildBat"
+. (Join-Path $PSScriptRoot 'ProjectBuild.ps1')
+$context = Get-CubeBuildContext $EngineRoot
+$report = New-CubeBuildReport $context.Root 'Editor'
+$log = Join-Path $report 'Editor.log'
+Write-Host "Building UE $($context.Version) in $($context.Root). Log: $log"
+& $context.Build UE5_RogueliteDemoEditor Win64 Development "-Project=$($context.Project)" -WaitMutex -NoHotReloadFromIDE "-MaxParallelActions=$MaxActions" *> $log
+$code = $LASTEXITCODE
+if ($code -ne 0) {
+    Get-Content -LiteralPath $log -Tail 100
+    throw "Editor build failed ($code)."
 }
-
-New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
-Copy-Item -LiteralPath (Join-Path $projectRoot $projectFile) -Destination $buildRoot -Force
-foreach ($directory in @('Config', 'Content', 'Source', 'Scripts', 'SourceAssets')) {
-    $source = Join-Path $projectRoot $directory
-    if (Test-Path -LiteralPath $source) {
-        Copy-Item -LiteralPath $source -Destination $buildRoot -Recurse -Force
-    }
-}
-foreach ($legacyTarget in @('Source\TP_ThirdPerson.Target.cs', 'Source\TP_ThirdPersonEditor.Target.cs')) {
-    $legacyPath = Join-Path $buildRoot $legacyTarget
-    if (Test-Path -LiteralPath $legacyPath) {
-        Remove-Item -LiteralPath $legacyPath -Force
-    }
-}
-$unusedInputConfig = Join-Path $buildRoot 'Config\config.ini'
-if (Test-Path -LiteralPath $unusedInputConfig) {
-    Remove-Item -LiteralPath $unusedInputConfig -Force
-}
-
-& $buildBat UE5_RogueliteDemoEditor Win64 Development "-Project=$(Join-Path $buildRoot $projectFile)" -WaitMutex -FromMsBuild -NoHotReloadFromIDE
-if ($LASTEXITCODE -ne 0) {
-    throw "Unreal Editor build failed with exit code $LASTEXITCODE"
-}
-
 if ($ImportMVPContent) {
-    $script = Join-Path $buildRoot 'Scripts\CreateMVPContent.py'
-    $pythonLog = Join-Path $buildRoot 'Saved\Logs\MVPContentImport.stdout.log'
-    & $engineCmd (Join-Path $buildRoot $projectFile) "-run=pythonscript" "-script=$script" -unattended -nop4 -nosplash -nullrhi *> $pythonLog
-    $pythonExitCode = $LASTEXITCODE
-    if ($pythonExitCode -ne 0) {
-        Get-Content -LiteralPath $pythonLog -Tail 100
-        throw "UE Python content import failed with exit code $pythonExitCode"
+    $script = Join-Path $PSScriptRoot 'CreateMVPContent.py'
+    $importLog = Join-Path $report 'Import.log'
+    & $context.Editor $context.Project -run=pythonscript "-script=$script" -unattended -nop4 -nosplash -nullrhi *> $importLog
+    if ($LASTEXITCODE -ne 0) {
+        Get-Content -LiteralPath $importLog -Tail 100
+        throw 'UE Python content import failed.'
     }
 }
-
-# Source content in the main project is authoritative outside an explicit asset import.
-$outputs = @('Binaries')
-if ($ImportMVPContent) { $outputs += 'Content' }
-foreach ($directory in $outputs) {
-    $source = Join-Path $buildRoot $directory
-    if (Test-Path -LiteralPath $source) {
-        & robocopy $source (Join-Path $projectRoot $directory) /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -ge 8) { throw "Failed to copy $directory (robocopy $LASTEXITCODE)" }
-    }
-}
-
-Write-Host "UE5.8 editor build completed: $(Join-Path $projectRoot $projectFile)"
+$dll = Join-Path $context.Root 'Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll'
+Write-CubeBuildReport $context 'Development Editor' $report $context.Root @($dll)
+Get-Content -LiteralPath $log -Tail 6
