@@ -262,6 +262,126 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 	case 71:
 		Check(Target.IsValid() && Target->IsAlive() && FMath::IsNearlyEqual(Target->GetHealth(),8.4f,.01f),
 			TEXT("a maximally sharpened knife tap leaves a fresh 14-HP mite alive"));
+		Index = 0;
+		Advance(72, .2f); break;
+	case 72:
+	{
+		// Exercise the twelve alternate forms with the same real key path,
+		// collision queries and gameplay grip as the six basic families.
+		const int32 Family = Index / 2, Variant = 1 + Index % 2;
+		Hero->SetRole(Family < 3 ? ERogueliteRole::Swordfighter : ERogueliteRole::Gunner);
+		Hero->SetRunActive(true);
+		Hero->ConfigureStartingLoadout(Family, 0, 0, true);
+		Hero->SetActorLocation(FixtureOrigin, false, nullptr, ETeleportType::TeleportPhysics);
+		Hero->SetActorRotation(FRotator::ZeroRotator);
+		Hero->GetCharacterMovement()->DisableMovement();
+		PC->SetControlRotation(FRotator::ZeroRotator);
+		Target->Configure(ERogueliteEnemyType::Grunt, 100.f);
+		Target->GetCharacterMovement()->DisableMovement();
+		Target->SetActorLocation(FixtureOrigin + FVector(Family < 3 ? 98 : 420, 0, 0));
+		Target->SetActorRotation(FRotator::ZeroRotator);
+		const FString Preview = Hero->WeaponLabel(Family, Variant);
+		Check(Hero->GrantVariant(Family, Variant) && Hero->GetWeaponVariant(Family) == Variant &&
+			Hero->GetWeaponReadout().Contains(Preview) && Hero->WeaponDescription(Family, Variant).Len() > 16,
+			TEXT("variant preview and equipped card agree"));
+		Check(Weapon->GetStaticMesh() && Weapon->GetStaticMesh()->GetName() == MeshNames[Family],
+			TEXT("variant preserves its authored weapon grip"));
+		Advance(73, .46f); break;
+	}
+	case 73:
+		BeforeShots = Hero->GetAcceptedAttackCount();
+		BeforeHealth = Target->GetHealth();
+		Key(EKeys::LeftMouseButton, true); Advance(74); break;
+	case 74:
+		Key(EKeys::LeftMouseButton, false); Advance(75, .9f); break;
+	case 75:
+	{
+		// Stationary hip fire, prepared calibration, both return-sword
+		// passes, no relic or route multipliers.
+		constexpr float Expected[] = {27.6f, 21.6f, 5.f, 4.5f, 16.2f, 20.7f, 14.f, 12.6f, 5.85f, 6.5f, 18.f, 24.3f};
+		const float Observed = BeforeHealth - Target->GetHealth();
+		UE_LOG(LogTemp, Display, TEXT("ARMORY_INPUT family=%d variant=%d form=%s expected=%.2f observed=%.2f shots=%d"),
+			Index / 2, 1 + Index % 2, Hero->GetWeaponName(), Expected[Index], Observed, Hero->GetAcceptedAttackCount() - BeforeShots);
+		Check(Hero->GetAcceptedAttackCount() == BeforeShots + 1 && FMath::IsNearlyEqual(Observed, Expected[Index], .03f),
+			TEXT("one alternate-form attack yields its expected contact damage"));
+		if (++Index < UE_ARRAY_COUNT(Expected)) Advance(72);
+		else Advance(80);
+		break;
+	}
+	case 80:
+		Hero->SetRole(ERogueliteRole::Gunner);
+		Hero->SetRunActive(true);
+		Hero->ConfigureStartingLoadout(3, 2, 1, true);
+		Hero->GrantVariant(4, 2);
+		Hero->GrantVariant(5, 1);
+		Hero->GrantCircuit(11, 2);
+		Key(EKeys::One, true); Advance(81, .22f); break;
+	case 81:
+		Key(EKeys::One, false);
+		Check(Hero->GetWeaponIndex() == 3, TEXT("number one selects pistol"));
+		BeforeShots = Hero->GetAcceptedAttackCount();
+		BeforeHealth = Target->GetHealth();
+		Key(EKeys::LeftMouseButton, true); Advance(82, .04f); break;
+	case 82:
+		Key(EKeys::LeftMouseButton, false);
+		Check(Hero->GetMagazineAmmo() == 8, TEXT("pistol magazine contains eight after the first shot"));
+		Check(FMath::IsNearlyEqual(BeforeHealth - Target->GetHealth(), 14.f * .90f * 1.18f, .03f),
+			TEXT("a real family swap primes the first direct contact with phase II"));
+		Key(EKeys::Two, true); Advance(83, .18f); break;
+	case 83:
+		Key(EKeys::Two, false);
+		Check(Hero->GetWeaponIndex() == 4 && Hero->GetAttackCooldownRemaining() > 0,
+			TEXT("number two selects SMG but long pistol interval outlasts switch preparation"));
+		Key(EKeys::LeftMouseButton, true); Advance(84, .03f); break;
+	case 84:
+		Key(EKeys::LeftMouseButton, false);
+		Check(Hero->GetAcceptedAttackCount() == BeforeShots + 1 && Hero->GetMagazineAmmo() == 24,
+			TEXT("fast family switch cannot borrow another shot"));
+		Key(EKeys::Three, true); Advance(85, .2f); break;
+	case 85:
+		Key(EKeys::Three, false);
+		Check(Hero->GetWeaponIndex() == 5 && Hero->GetMagazineAmmo() == 12,
+			TEXT("number three selects a piercing rifle with its own magazine"));
+		Key(EKeys::One, true); Advance(86, .2f); break;
+	case 86:
+		Key(EKeys::One, false);
+		Check(Hero->GetMagazineAmmo() == 8, TEXT("return to pistol restores unspent rounds"));
+		Key(EKeys::R, true); Advance(87, .15f); break;
+	case 87:
+		Key(EKeys::R, false);
+		Check(Hero->IsReloading(), TEXT("active reload can be interrupted"));
+		Hero->GetCharacterMovement()->GravityScale = 0.f;
+		Hero->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		Key(EKeys::LeftShift, true); Advance(88, .3f); break;
+	case 88:
+		Key(EKeys::LeftShift, false);
+		Hero->GetCharacterMovement()->DisableMovement();
+		Check(!Hero->IsReloading() && Hero->GetMagazineAmmo() == 8 && Hero->GetCompletedDashCount() == 1,
+			TEXT("dash cancels reload without granting ammo"));
+		Check(Hero->GrantVariant(3, 1) && Hero->GetMagazineAmmo() == 6,
+			TEXT("switching after cancellation floors the remaining magazine fraction"));
+		Key(EKeys::C, true); Advance(89, .34f); break;
+	case 89:
+		Key(EKeys::C, false);
+		Check(Hero->GetSkillCooldownRemaining() > 17.f && Hero->GetMagazineAmmo() == 7,
+			TEXT("skill key spends slide cooldown and caps the refill at new capacity"));
+		Key(EKeys::V, true); Advance(90, .15f); break;
+	case 90:
+		Key(EKeys::V, false);
+		Check(Hero->GetBurstRemaining() == 0 && Hero->GetBurstCharge() < Hero->GetBurstCost(),
+			TEXT("empty burst key cannot bypass charge"));
+		Key(EKeys::B, true); Advance(91); break;
+	case 91:
+		Key(EKeys::B, false);
+		Check(PC->Page && PC->Page->Title == TEXT("本局构筑") && UGameplayStatics::IsGamePaused(GetWorld()),
+			TEXT("build key pauses the world and opens loadout"));
+		PC->AcceptPage(1);
+		Check(PC->Page && PC->Page->Items.IsValidIndex(0) && PC->Page->Items[0].Detail.Contains(TEXT("余响手枪")) &&
+			PC->Page->Items[0].Detail.Contains(TEXT("7 / 7")), TEXT("build details reflect the equipped form and current ammo"));
+		PC->BackPage();
+		PC->BackPage();
+		Check(PC->IsGameplayInputAllowed() && !UGameplayStatics::IsGamePaused(GetWorld()),
+			TEXT("back from build hotkey returns to gameplay"));
 		Finish(); break;
 	case 40:
 		Target->SetActorLocation(FixtureOrigin + FVector(98, 0, 0));
@@ -388,8 +508,12 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		Advance(60,.22f); break;
 	case 60:
 		PC->ShowPauseMenu();
-		Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Pause && UGameplayStatics::IsGamePaused(GetWorld())
-			&& Hero->GetWeaponReadout().Contains(TEXT("0.100")) && Hero->GetWeaponReadout().Contains(TEXT("六连刺")),
+		Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Pause && UGameplayStatics::IsGamePaused(GetWorld()),
+			TEXT("pausing during held knife input freezes combat"));
+		RogueUI::Build(*PC, true, 1);
+		PC->AcceptPage(1);
+		Check(PC->Page && PC->Page->Items.IsValidIndex(1) && PC->Page->Items[1].Detail.Contains(TEXT("0.100"))
+			&& PC->Page->Items[1].Detail.Contains(TEXT("六连刺")),
 			TEXT("pause displays the live knife interval and unlocked six-contact mastery"));
 		{
 			FString Folder;
@@ -403,6 +527,9 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		Advance(61); break;
 	case 61:
 		if (FPlatformTime::Seconds() - MenuOpenedAt < .5) break;
+		PC->BackPage();
+		PC->BackPage();
+		Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Pause, TEXT("build returns to pause when opened from pause"));
 		PC->ResumeGame();
 		BeforeShots = Hero->GetAcceptedAttackCount();
 		Advance(62,.25f); break;

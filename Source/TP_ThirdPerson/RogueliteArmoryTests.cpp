@@ -374,6 +374,87 @@ bool FRogueInfusionTest::RunTest(const FString&)
     const double NextPulse = P->NextShieldPointAt;
     P->GrantRelic(8);
     TestTrue(TEXT("equipment cannot change subsequent one-second pulses"), FMath::IsNearlyEqual(P->NextShieldPointAt, NextPulse, .001));
+
+    P->SetRole(ERole::Swordfighter);
+    P->ConfigureStartingLoadout(1, 0, 0, true);
+    P->GrantCircuit(0, 2);
+    P->GrantCircuit(1, 2);
+    P->GrantCircuit(2, 2);
+    auto* Burning = Spawn(W, FVector(4000, 0, 0));
+    auto* Witness = Spawn(W, FVector(4000, 157, 0));
+    if (!TestNotNull(TEXT("fire target"), Burning) || !TestNotNull(TEXT("fire witness"), Witness)) return false;
+    P->DirectHit(Burning);
+    const float BurnHP = Burning->GetHealth(), WitnessHP = Witness->GetHealth();
+    TestTrue(TEXT("heat rewards direct attacks against burning enemies only"),
+        FMath::IsNearlyEqual(P->DirectDamage(Burning), 5.6f) && P->DirectDamage(Witness) == 5.f);
+    W->TimeSeconds += 1.01;
+    P->TickElements();
+    TestEqual(TEXT("one second produces one rank II burn tick"), BurnHP - Burning->GetHealth(), 3.f);
+    TestEqual(TEXT("burn ticks cannot charge burst"), P->GetBurstCharge(), 1);
+    P->Combat.Strike = {};
+    P->DirectHit(Burning, 100);
+    TestEqual(TEXT("a burning kill deals exactly one cinder explosion to the witness"), WitnessHP - Witness->GetHealth(), 12.f);
+    TestTrue(TEXT("cinder explosion cannot start a burn chain"), !P->Combat.Targets.Contains(Witness) && P->Combat.CinderAt > P->CombatTime());
+
+    P->SetRole(ERole::Swordfighter);
+    P->ConfigureStartingLoadout(1, 0, 0, true);
+    P->GrantCircuit(4, 2);
+    P->GrantCircuit(5, 2);
+    P->GrantCircuit(6, 2);
+    auto* Wet = Spawn(W, FVector(5000, 0, 0));
+    if (!TestNotNull(TEXT("wet target"), Wet)) return false;
+    P->DirectHit(Wet);
+    TestTrue(TEXT("wet debuff reaches the enemy movement system"), FMath::IsNearlyEqual(Wet->GetSlowFraction(), .20f));
+    P->Combat.Strike = {};
+    P->DirectHit(Wet);
+    TestTrue(TEXT("wet targets take additional stagger on later contacts"), FMath::IsNearlyEqual(Wet->GetStaggerRatio(), .0675f, .001f));
+    TestTrue(TEXT("replace water source"), P->GrantCircuit(15, 2, 0));
+    TestEqual(TEXT("removing water clears enemy slow immediately"), Wet->GetSlowFraction(), 0.f);
+    TestEqual(TEXT("breathing II changes actual stamina regeneration"), P->StaminaPerSecond, 25.f);
+    P->Shield = P->MaxShield - 2;
+    P->Combat.TidalCheckAt = P->CombatTime() + 1.f;
+    W->TimeSeconds += .5;
+    P->ReceiveEnemyHit(1, Wet);
+    const float AfterHit = P->GetShield();
+    W->TimeSeconds += .6;
+    P->TickAbilities(.6f);
+    TestEqual(TEXT("a hit invalidates pending tidal recovery"), P->GetShield(), AfterHit);
+    P->Combat.TidalCheckAt = P->CombatTime() + 1.f;
+    W->TimeSeconds += 1.01;
+    P->TickAbilities(1.01f);
+    TestEqual(TEXT("a clean recovery grants one shield"), P->GetShield(), AfterHit + 1.f);
+    TestTrue(TEXT("tidal recovery starts a six second cooldown"), FMath::IsNearlyEqual(P->Combat.TidalAt - P->CombatTime(), 6.f, .001f));
+    TestTrue(TEXT("replace recovery with light equipment"), P->GrantCircuit(17, 2, 1));
+    TestTrue(TEXT("old timer cleared, new speed and radius applied"), P->Combat.TidalAt < 0 &&
+        FMath::IsNearlyEqual(P->GetGroundSpeedBonus(), .08f) && P->GetPickupRange() == 1150.f);
+
+    P->SetRole(ERole::Gunner);
+    P->ConfigureStartingLoadout(3, 0, 0, true);
+    P->GrantCircuit(3, 2);
+    P->GrantCircuit(9, 2);
+    P->GrantCircuit(10, 2);
+    auto* First = Spawn(W, FVector(6280, -100, 0));
+    auto* Second = Spawn(W, FVector(6280, 100, 0));
+    auto* Third = Spawn(W, FVector(6510, 0, 0));
+    if (!TestNotNull(TEXT("first arc target"), First) || !TestNotNull(TEXT("second arc target"), Second) ||
+        !TestNotNull(TEXT("third arc target"), Third)) return false;
+    P->bManualAiming = true;
+    P->DirectHit(First, 2.f, true);
+    TestTrue(TEXT("aimed head contact prepares the next skill"), P->Combat.BatteryUntil > P->CombatTime());
+    P->ActivateSkill();
+    TestTrue(TEXT("rank II battery boosts one skill and is consumed"), P->Combat.SkillPower == 1.25f && P->Combat.BatteryUntil < 0);
+    P->Combat.bRoundFlying = false;
+    const float SecondHP = Second->GetHealth();
+    P->SkillStrike(FVector(6200, 0, 0), false);
+    TestTrue(TEXT("area skill hits two and prepares furnace"), SecondHP - Second->GetHealth() == 10.f && P->Combat.FurnaceUntil > P->CombatTime());
+    P->Combat.Strike = {};
+    P->DirectHit(Second);
+    TestTrue(TEXT("furnace adds ten on first weapon contact only"), P->Combat.SecondaryDamage == 10.f && P->Combat.FurnaceUntil < 0);
+    P->Combat.Strike = {};
+    P->DirectHit(Third);
+    TestTrue(TEXT("three distinct direct hits trigger a single nine-damage arc"), P->Combat.SecondaryDamage == 19.f &&
+        P->Combat.ArcAt > P->CombatTime() && P->Combat.ArcHits.IsEmpty());
+    TestEqual(TEXT("arc and skill effects cannot exceed weapon charge cap"), P->GetBurstCharge(), 2);
     return true;
 }
 

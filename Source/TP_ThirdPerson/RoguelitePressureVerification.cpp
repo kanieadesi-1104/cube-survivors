@@ -262,6 +262,9 @@ void ARoguelitePressureVerification::Enter(ARogueliteDungeon& Dungeon, ARoguelit
         Dungeon.SetEventMarker(Room);
     }
     Dungeon.ActivateRoom(RoomId, &Player);
+    // The elite is deployed in the room's final wave. Keep the generated
+    // encounter and its real escorts; only skip the two preceding waves.
+    if (Scene == TEXT("elite") && Room.bElite) Dungeon.PrepareWave(Room, Room.WaveCount);
     if (Scene == TEXT("stress"))
     {
         // Use the production deployment/visibility/path and staggered warning code.
