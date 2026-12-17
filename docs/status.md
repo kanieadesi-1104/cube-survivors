@@ -18,4 +18,5 @@
 
 ## 活跃工作
 
-- [verify-playable-baseline](../openspec/changes/verify-playable-baseline/tasks.md) · 进行中，任务 0/7
+- [deliver-cube-survivors](../openspec/changes/deliver-cube-survivors/tasks.md) · 进行中，任务 0/20
+- [verify-playable-baseline](../openspec/changes/verify-playable-baseline/tasks.md) · 进行中，任务 3/7
