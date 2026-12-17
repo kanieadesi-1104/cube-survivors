@@ -2,6 +2,10 @@
 #include "RogueliteDungeon.h"
 #include "AIController.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "EngineUtils.h"
+#include "Serialization/MemoryReader.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/StaticMeshActor.h"
@@ -39,34 +43,27 @@ URogueliteJourney* RogueJourney::Get(const UObject* Context)
     return World && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<URogueliteJourney>() : nullptr;
 }
 
-void URogueliteJourney::Initialize(FSubsystemCollectionBase& Collection)
-{
-    Super::Initialize(Collection);
-    if (!GConfig || FParse::Param(FCommandLine::Get(), TEXT("p1verify"))) return;
-    for (int32 ChosenRole = 0; ChosenRole < 2; ++ChosenRole)
-    {
-        int32 Value = 0;
-        GConfig->GetInt(TEXT("Roguelite.OnboardingV1"), *FString::Printf(TEXT("Lessons%d"), ChosenRole), Value, GGameUserSettingsIni);
-        Lessons[ChosenRole] = uint32(Value) & ((1u << 14) - 1);
-    }
-}
-
 bool URogueliteJourney::HasLesson(ERogueliteRole ChosenRole, ERogueLesson Lesson) const
 {
-    return (Lessons[ChosenRole == ERogueliteRole::Gunner ? 1 : 0] & (1u << uint8(Lesson))) != 0;
+    return (Profile.Lessons[int32(ChosenRole)] & (1u<<uint8(Lesson))) != 0;
 }
 
 void URogueliteJourney::CompleteLesson(ERogueliteRole ChosenRole, ERogueLesson Lesson)
 {
-    if (HasLesson(ChosenRole, Lesson)) return;
-    const int32 Index = ChosenRole == ERogueliteRole::Gunner ? 1 : 0;
-    Lessons[Index] |= 1u << uint8(Lesson);
-    UE_LOG(LogTemp, Display, TEXT("JOURNEY_LESSON role=%d lesson=%d"), Index, int32(Lesson));
-    if (GConfig && !FParse::Param(FCommandLine::Get(), TEXT("p1verify")))
-    {
-        GConfig->SetInt(TEXT("Roguelite.OnboardingV1"), *FString::Printf(TEXT("Lessons%d"), Index), int32(Lessons[Index]), GGameUserSettingsIni);
-        GConfig->Flush(false, GGameUserSettingsIni);
-    }
+    if (HasLesson(ChosenRole,Lesson)) return;
+    Profile.Lessons[int32(ChosenRole)] |= 1u << uint8(Lesson);
+    bDirty = true;
+    UE_LOG(LogTemp,Display,TEXT("JOURNEY_LESSON role=%d lesson=%d"),int32(ChosenRole),int32(Lesson));
+}
+
+void URogueliteJourney::ResetHints()
+{
+    for (int32 Role=0; Role<2; ++Role)
+        Profile.Lessons[Role] = Profile.LessonSeen[Role] = Profile.LessonRepeated[Role] = 0;
+    ThisVisit.Empty();
+    CurrentLesson = INDEX_NONE;
+    NextHint = -1;
+    Save();
 }
 
 void RogueJourney::Complete(const ARoguelitePlayerCharacter* Hero, ERogueLesson Lesson)
@@ -84,48 +81,97 @@ FString RogueJourney::ResourceText(float Value)
         ? FString::Printf(TEXT("%.0f"), Value) : FString::Printf(TEXT("%.1f"), Value);
 }
 
-FString URogueliteJourney::GetHint(const ARoguelitePlayerCharacter& Hero, const ARogueliteGameMode& Mode) const
+void URogueliteJourney::UpdateHint(const ARoguelitePlayerCharacter& Hero, const ARogueliteGameMode& Mode)
 {
-    const auto Has = [&](ERogueLesson Lesson) { return HasLesson(Hero.GetRole(), Lesson); };
+    const int32 Role = int32(Hero.GetRole());
+    const auto* PC = Cast<ARoguelitePlayerController>(Hero.GetController());
+    const float Now = GetWorld()->GetTimeSeconds();
+    using L = ERogueLesson;
+    if (HintRole != Role || Now < NextHint - 12)
+    {
+        CurrentLesson = INDEX_NONE;
+        HintRole = Role;
+        NextHint = -1;
+        ThisVisit.Empty();
+    }
+    const auto* D = Mode.GetDungeon();
+    if (!PC || !PC->Controls.bHints || !PC->IsGameplayInputAllowed() || !D || !Mode.UsesJourneyFlow()) return;
+    if (CurrentLesson != INDEX_NONE)
+    {
+        const bool bPast = Mode.IsInCamp() != (CurrentLesson<=int32(L::Reload));
+        if (!bPast && HintUntil>Now && !HasLesson(Hero.GetRole(),L(CurrentLesson))) return;
+        CurrentLesson = INDEX_NONE;
+        NextHint = Now + .45f;
+    }
+    if (Now < NextHint) return;
+    const auto Show = [&](L Lesson)
+    {
+        const int32 Id = int32(Lesson);
+        const uint32 Mask = 1u << Id;
+        if (HasLesson(Hero.GetRole(),Lesson) || (Profile.LessonRepeated[Role]&Mask) || ThisVisit.Contains(Id)) return false;
+        ThisVisit.Add(Id);
+        if (Profile.LessonSeen[Role]&Mask) Profile.LessonRepeated[Role] |= Mask;
+        Profile.LessonSeen[Role] |= Mask;
+        CurrentLesson = Id;
+        HintUntil = Now + 7;
+        bDirty = true;
+        return true;
+    };
     if (Mode.IsInCamp())
     {
-        if (!Has(ERogueLesson::Move)) return TEXT("WASD 走向练习靶 · 鼠标转动镜头");
-        if (!Has(ERogueLesson::Hit)) return TEXT("靠近木色练习靶，左键攻击 · 命中显示实际伤害");
-        if (!Has(ERogueLesson::Dash)) return TEXT("移动时按 Shift 闪避 · 留意体力消耗与恢复");
-        if (Hero.GetRole() == ERogueliteRole::Gunner && !Has(ERogueLesson::Aim)) return TEXT("按住右键瞄准练习靶头部，再按左键射击");
-        if (Hero.GetRole() == ERogueliteRole::Gunner && !Has(ERogueLesson::Reload)) return TEXT("射击后按 R 换弹 · 等待弹匣装填完成");
-        return TEXT("走近金色石门按 E 出发 · 营地随时可以练习");
+        if (Show(L::Move) || Show(L::Hit) || Show(L::Dash)) return;
+        if (Role && !Show(L::Aim)) Show(L::Reload);
+        return;
     }
-    const auto* Dungeon = Mode.GetDungeon();
-    if (!Dungeon || Dungeon->GetFloorNumber() != 1 || Mode.IsRunOver()) return FString();
-    if (Hero.GetRoute() != ERogueRoute::None)
+    if (D->GetActiveRoomId()!=INDEX_NONE)
     {
-        const auto Lesson = ERogueLesson(uint8(ERogueLesson::Sweep) + uint8(Hero.GetRoute()) - 1);
-        if (!Has(Lesson))
-        {
-            switch (Hero.GetRoute())
-            {
-            case ERogueRoute::Sweep: return TEXT("试试横扫：用大剑或太刀同一挥命中两敌，收招回体力");
-            case ERogueRoute::Stab: return TEXT("试试连刺：小刀连续命中同一目标三次，再接闪避");
-            case ERogueRoute::Precision: return TEXT("试试精准：右键瞄准爆头，3 秒内按 R 加速换弹");
-            case ERogueRoute::Skirmish: return TEXT("试试游击：冲锋枪近距离连续命中四发，再移动换位");
-            default: break;
-            }
-        }
+        if (D->GetFloorNumber()==1 && D->GetActiveRoomId()==1 && D->GetWaveNumber()==1 && Show(L::Observe)) return;
+        if (D->GetFloorNumber()==1 && D->GetWaveNumber()==2 && Show(L::AirCounter)) return;
+        if (Hero.GetRoute()!=ERogueRoute::None && Show(L(uint8(L::Sweep)+uint8(Hero.GetRoute())-1))) return;
+        if (Hero.GetBurstCharge()>=Hero.GetBurstCost() && Hero.IsBurstUnlocked()) Show(L::Burst);
+        return;
     }
-    if (Dungeon->GetActiveRoomId() != INDEX_NONE)
+    if (Active.Setup.Depth>0 && Show(L::Depth)) return;
+    if (D->GetFloorNumber()==1)
     {
-        if (!Has(ERogueLesson::AirCounter) && Dungeon->GetWaveNumber() >= 2)
-            return TEXT("翼兽落点固定后侧移 · 等它落低收招，再用武器反击");
-        if (!Has(ERogueLesson::Observe) && Dungeon->GetActiveRoomId() == 1 && Dungeon->GetWaveNumber() == 1) return TEXT("先看射手的射线 · 绕石柱接近，等收招再出手");
-        return FString();
+        if (!D->GetClearedMainRooms()) return;
+        if (Hero.GetRoute()==ERogueRoute::None && Show(L::ChooseRoute)) return;
+        if (Show(L::Map)) return;
+        if (!Hero.GetAdvance() && D->GetClearedMainRooms()>=2) Show(L::ChooseAdvance);
     }
-    if (Hero.GetRoute() == ERogueRoute::None && !Has(ERogueLesson::ChooseRoute))
-        return Dungeon->GetClearedMainRooms() ? TEXT("清场后找银箱 · F 比较两条路线，E 免费领取")
-            : TEXT("门外观察敌人 · 进房后封门，利用石柱挡住射线");
-    if (!Has(ERogueLesson::Map)) return TEXT("Tab 查看地图 · 金色主路，青绿支路可绕行后汇合");
-    if (!Hero.GetAdvance() && !Has(ERogueLesson::ChooseAdvance)) return TEXT("下一只银箱选择进阶 · 强化已选路线，免费二选一");
-    return FString();
+    else if (D->GetCurrentRoomId()==7) Show(L::Combine);
+}
+
+FString URogueliteJourney::GetHint(const ARoguelitePlayerCharacter& Hero, const ARogueliteGameMode& Mode) const
+{
+    const auto* PC = Cast<ARoguelitePlayerController>(Hero.GetController());
+    if (!PC || !PC->Controls.bHints || !Mode.UsesJourneyFlow() || Mode.IsRunOver() ||
+        CurrentLesson==INDEX_NONE || HintRole!=int32(Hero.GetRole()) || HasLesson(Hero.GetRole(),ERogueLesson(CurrentLesson))) return {};
+    using A = ESurveyAction;
+    using L = ERogueLesson;
+    auto Key = [&](A Action){ return PC->Binding(Action)+TEXT("   "); };
+    switch (L(CurrentLesson))
+    {
+    case L::Move: return PC->UsingPad() ? TEXT("左摇杆移动   ·   右摇杆看向木靶") :
+        PC->Binding(A::Forward)+PC->Binding(A::Left)+PC->Binding(A::Back)+PC->Binding(A::Right)+TEXT("   走向木靶   ·   鼠标转动视角");
+    case L::Hit: return Key(A::Attack)+TEXT("靠近木靶攻击   ·   观察实际伤害");
+    case L::Dash: return Key(A::Dash)+TEXT("朝移动方向闪避   ·   注意体力恢复");
+    case L::Aim: return Key(A::Aim)+TEXT("瞄准练习靶头部，再开火");
+    case L::Reload: return Key(A::Reload)+TEXT("手动换弹   ·   等待弹匣装满");
+    case L::AirCounter: return TEXT("翼兽落点锁定后侧移   ·   等它落低，再反击");
+    case L::Sweep: return TEXT("试试横扫   ·   长刃一挥命中两敌，收招时回复体力");
+    case L::Stab: return TEXT("试试连刺   ·   小刀连续命中同一目标三次，再接闪避");
+    case L::Precision: return TEXT("试试精准   ·   瞄准爆头后，三秒内手动快速换弹");
+    case L::Skirmish: return TEXT("试试游击   ·   冲锋枪近距离连续命中四发，再移动换位");
+    case L::Observe: return TEXT("盯住射手的瞄准线   ·   绕柱接近，等收招再出手");
+    case L::ChooseRoute: return Key(A::Interact)+TEXT("靠近银箱，免费选一条职业路线");
+    case L::Map: return Key(A::Map)+TEXT("展开地图   ·   标记支路与汇合点");
+    case L::ChooseAdvance: return TEXT("下一只银箱可以强化路线   ·   进阶免费二选一");
+    case L::Burst: return Key(A::Burst)+TEXT("发动四秒职业爆发   ·   结束后重新充能");
+    case L::Combine: return TEXT("驿站能组合两片指定的二阶回路   ·   组合会腾出一格");
+    case L::Depth: return Key(A::Build)+TEXT("查看当前深层规则与本局目标");
+    default: return {};
+    }
 }
 
 void ARogueliteCampStation::Initialize(int32 InKind)
@@ -250,12 +296,153 @@ void ARogueliteEnemy::ConfigureTrainingDummy()
                 Material->SetVectorParameterValue(TEXT("Tint"), FLinearColor(.65f,.4f,.16f));
 }
 
+void ARogueliteGameMode::StageCamp()
+{
+    if (bRunStarted || bInCamp || !bDungeonMode) return;
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    if (!PC) return;
+    if (!IsValid(Camp)) Camp = GetWorld()->SpawnActor<ARogueliteCamp>();
+    const FVector Eye = ARogueliteCamp::Origin()+FVector(-1990,-950,790);
+    const FRotator Facing = FRotator(-14,14,0);
+    auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
+    if (!Camera) Camera = GetWorld()->SpawnActor<ACameraActor>(Eye,Facing);
+    if (Camera)
+    {
+        Camera->GetCameraComponent()->bConstrainAspectRatio=false;
+        Camera->GetCameraComponent()->FieldOfView=70;
+        PC->SetViewTarget(Camera);
+    }
+}
+
+void ARogueliteGameMode::StartTraining(ERogueliteEnemyType Type)
+{
+    if (!bInCamp || !IsValid(Camp)) return;
+    auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
+    if (!Hero || Type>ERogueliteEnemyType::Device) return;
+    int32 Count=0;
+    for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
+    {
+        if (!It->IsTrainingDummy() || FVector::Dist2D(It->GetActorLocation(),ARogueliteCamp::Origin())>1800) continue;
+        if (Type==ERogueliteEnemyType::Device || Count) It->ConfigureTrainingDummy();
+        else It->PreviewSpecies(Type);
+        ++Count;
+    }
+    Hero->GetCharacterMovement()->StopMovementImmediately();
+    Hero->SetActorLocation(ARogueliteCamp::Arrival(),false,nullptr,ETeleportType::TeleportPhysics);
+    Hero->SetActorRotation(FRotator::ZeroRotator);
+    if (auto* PC=Cast<APlayerController>(Hero->GetController())) PC->SetControlRotation(FRotator(-16,0,0));
+    SnapJourneyCamera(*Hero);
+    Hero->SetStatusMessage(Type==ERogueliteEnemyType::Device ? TEXT("木靶已归位") :
+        ARogueliteEnemy::SpeciesName(Type)+TEXT("   ·   预警演练，不会造成伤害"));
+}
+
+void ARogueliteGameMode::BeginRecordedRun(ERogueliteRole ChosenRole, int32 Seed)
+{
+    if (!Dungeon || bRunOver || bRunStarted) return;
+    auto* J = RogueJourney::Get(this);
+    if (!J || J->bReadOnly || J->Profile.Saved.Exists()) return;
+    if (IsValid(Camp)) Camp->Destroy();
+    Camp = nullptr;
+    bJourneyFlow = true;
+    bInCamp = false;
+    J->StartRecord(Seed,ChosenRole,J->PendingRetries);
+    J->PendingRetries = 0;
+    J->Arrival = ERogueArrival::Title;
+    if (RunSeed!=Seed || Dungeon->GetFloorNumber()!=RogueExpedition::StartRegion(this) || J->Active.Setup.Depth>0)
+    {
+        RunSeed=Seed;
+        RandomStream.Initialize(Seed);
+        Dungeon->Generate(this,Seed);
+    }
+    auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
+    if (Hero)
+    {
+        Hero->GetCharacterMovement()->StopMovementImmediately();
+        Hero->SetActorLocation(FVector(0,-200,100),false,nullptr,ETeleportType::TeleportPhysics);
+        if (auto* PC=Cast<APlayerController>(Hero->GetController())) PC->SetViewTarget(Hero);
+    }
+    StartRun(ChosenRole);
+    if (Hero) SnapJourneyCamera(*Hero);
+    RogueExpedition::Checkpoint(this);
+}
+
+void ARogueliteGameMode::RestoreAdventure()
+{
+    auto* J=RogueJourney::Get(this);
+    auto* Hero=Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
+    auto* PC=Cast<ARoguelitePlayerController>(GetWorld()->GetFirstPlayerController());
+    if (!J || !Hero || !PC || !Dungeon || bRunStarted || !J->Profile.Saved.Exists()) return;
+    auto& S=J->Profile.Saved;
+    J->Arrival=ERogueArrival::Title;
+    J->ResetRoom();
+    J->Active=S.Record;
+    bJourneyFlow=true;
+    J->CampRole=ERogueliteRole(S.Record.Setup.Role);
+    PC->SelectMenuRole(J->CampRole);
+    if (RunSeed!=S.Record.Seed)
+    {
+        RunSeed=S.Record.Seed;
+        RandomStream.Initialize(RunSeed);
+        Dungeon->Generate(this,RunSeed);
+    }
+    Hero->SetRole(J->CampRole);
+    FMemoryReader PawnData(S.Player,true), MapData(S.Dungeon,true);
+    Hero->SerializeExpedition(PawnData);
+    if (!PawnData.IsError() && PawnData.AtEnd()) Dungeon->SerializeExpedition(MapData);
+    if (PawnData.IsError() || !PawnData.AtEnd() || MapData.IsError() || !MapData.AtEnd() ||
+        Dungeon->GetFloorNumber()!=S.Record.Floor || Dungeon->GetCurrentRoomId()!=S.Record.Room ||
+        !Dungeon->GetRooms().IsValidIndex(S.Record.Room) ||
+        FVector::Dist2D(S.Location,Dungeon->GetRooms()[S.Record.Room].Center)>6200 || Hero->GetHealth()<=0)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("SURVEY_RESTORE_REJECTED pawn=%d map=%d"),PawnData.IsError(),MapData.IsError());
+        J->Active={};
+        J->Notice=TEXT("此断点不能安全恢复。可选择开始冒险回到营地，保留勘测点、图鉴和蓝图。");
+        bJourneyFlow=false;
+        Dungeon->Generate(this,RunSeed);
+        PC->ShowMainMenu();
+        return;
+    }
+    if (IsValid(Camp)) Camp->Destroy();
+    Camp=nullptr;
+    bInCamp=false;
+    KillCount=S.Record.Kills;
+    GoldDropped=S.Dropped;
+    RunStartTime=GetWorld()->GetTimeSeconds()-S.Record.Seconds;
+    bRunStarted=true;
+    Hero->GetCharacterMovement()->StopMovementImmediately();
+    Hero->SetActorLocationAndRotation(S.Location,S.Facing,false,nullptr,ETeleportType::TeleportPhysics);
+    Hero->SetRunActive(true);
+    PC->SetViewTarget(Hero);
+    PC->SetControlRotation(S.Camera);
+    PC->ResumeGame();
+    SnapJourneyCamera(*Hero);
+    Hero->SetStatusMessage(TEXT("已恢复  ·  ")+S.Record.Summary());
+    UE_LOG(LogTemp,Display,TEXT("SURVEY_RESTORED seed=%d floor=%d room=%d kills=%d hp=%.2f shield=%.2f gold=%d points=%d"),
+        RunSeed,S.Record.Floor,S.Record.Room,KillCount,Hero->GetHealth(),Hero->GetShield(),Hero->GetGold(),J->Profile.Points);
+}
+
+void ARogueliteGameMode::ReplayAdventure(bool bSameSeed)
+{
+    auto* J=RogueJourney::Get(this);
+    if (!J || J->IsRecording() || J->bReadOnly || J->Profile.Saved.Exists() ||
+        !J->Active.Id.IsValid() || J->Arrival!=ERogueArrival::Title) return;
+    if (J->bDirty && !J->Save()) return;
+    J->PendingSeed=bSameSeed ? J->Active.Seed : int32(FDateTime::UtcNow().GetTicks() & 0x7fffffff);
+    if (!bSameSeed && J->PendingSeed==J->Active.Seed) J->PendingSeed^=0x3ac31;
+    J->PendingRetries=bSameSeed ? J->Active.Retries+1 : 0;
+    J->Profile.Setup=J->Active.Setup;
+    J->CampRole=ERogueliteRole(J->Active.Setup.Role);
+    J->Arrival=ERogueArrival::Retry;
+    if (auto* PC=GetWorld()->GetFirstPlayerController()) PC->SetPause(false);
+    UGameplayStatics::OpenLevel(this,FName(TEXT("/Game/Roguelite/Maps/RogueliteArena")),true,TEXT("trial=0"));
+}
+
 void ARogueliteGameMode::EnterCamp(ERogueliteRole ChosenRole)
 {
     if (bRunStarted || bRunOver || bInCamp) return;
     auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
     if (!Hero) return;
-    Camp = GetWorld()->SpawnActor<ARogueliteCamp>();
+    if (!IsValid(Camp)) Camp = GetWorld()->SpawnActor<ARogueliteCamp>();
     if (!Camp) return;
     bJourneyFlow = bInCamp = true;
     Hero->SetRole(ChosenRole);
@@ -263,9 +450,22 @@ void ARogueliteGameMode::EnterCamp(ERogueliteRole ChosenRole)
     Hero->GetCharacterMovement()->StopMovementImmediately();
     Hero->SetActorLocation(ARogueliteCamp::Arrival(), false, nullptr, ETeleportType::TeleportPhysics);
     Hero->SetActorRotation(FRotator::ZeroRotator);
-    if (auto* PC = Cast<APlayerController>(Hero->GetController())) PC->SetControlRotation(FRotator(-15,0,0));
+    if (auto* PC = Cast<APlayerController>(Hero->GetController()))
+    {
+        PC->SetViewTarget(Hero);
+        PC->SetControlRotation(FRotator(-15,0,0));
+    }
     SnapJourneyCamera(*Hero);
-    if (auto* Journey = RogueJourney::Get(this)) Journey->CampRole = ChosenRole;
+    if (auto* Journey = RogueJourney::Get(this))
+    {
+        Journey->CampRole = ChosenRole;
+        Journey->Profile.Setup.Role = int32(ChosenRole);
+        const auto& S = Journey->Profile.Setup;
+        Hero->ConfigureStartingLoadout(S.Weapon[S.Role],S.Form[S.Role],S.Skill[S.Role],
+            RogueExpedition::HasBurst(this,S.Role),S.Outfit[S.Role]);
+        Journey->ResetRoom();
+        Journey->bDirty = true;
+    }
     UE_LOG(LogTemp, Display, TEXT("JOURNEY_CAMP entered role=%d"), int32(ChosenRole));
 }
 
@@ -283,7 +483,7 @@ void ARogueliteGameMode::LeaveCamp()
     Hero->SetActorLocation(FVector(0,-200,100), false, nullptr, ETeleportType::TeleportPhysics);
     if (auto* PC = Cast<APlayerController>(Hero->GetController())) PC->SetControlRotation(FRotator(-28,0,0));
     SnapJourneyCamera(*Hero);
-    StartRun(ChosenRole);
+    BeginRecordedRun(ChosenRole,RunSeed);
     UE_LOG(LogTemp, Display, TEXT("JOURNEY_DEPART role=%d"), int32(ChosenRole));
 }
 
@@ -306,10 +506,13 @@ void ARoguelitePlayerController::DepartCamp()
 void ARoguelitePlayerController::ReturnToCamp()
 {
     auto* Journey = RogueJourney::Get(this);
-    if (!Journey || Journey->bEnterCampOnLoad) return;
+    if (!Journey || Journey->Arrival!=ERogueArrival::Title) return;
+    if (auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); Mode && Journey->IsRecording())
+        Journey->Finish(*Mode,false,true);
+    if (Journey->bDirty && !Journey->Save()) return;
     if (auto* Hero = GetRoguelitePawn())
     { Journey->CampRole = Hero->GetRole(); Hero->SetRunActive(false); }
-    Journey->bEnterCampOnLoad = true;
+    Journey->Arrival = ERogueArrival::Camp;
     RemoveMenuWidget();
     SetPause(false);
     UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Roguelite/Maps/RogueliteArena")), true, TEXT("trial=0"));

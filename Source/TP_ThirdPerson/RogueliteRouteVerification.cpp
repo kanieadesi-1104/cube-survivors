@@ -63,7 +63,9 @@ ARogueliteChest* ARogueliteRouteVerification::Chest(int32 Tier, int32 Room, int3
 }
 void ARogueliteRouteVerification::Open(ARogueliteChest* Box, int32 Slot)
 {
-    if (Slot) Box->Preview(Hero);
+    Box->ResetPreview();
+    for (int32 I = 0; I < Slot; ++I) Box->Preview(Hero);
+    if (Box->NeedsReplacement(Hero)) Box->SelectReplacement(0);
     Box->Interact(Hero);
     Box->Tick(.45f);
     Check(Box->IsRewardGranted(), TEXT("opening commits at hinge"));
@@ -110,15 +112,16 @@ void ARogueliteRouteVerification::TestEconomy()
     Hero->SetRole(ERogueliteRole::Gunner); Hero->SetRunActive(true);
     Hero->MagazineAmmo = 4;
     Open(Chest(2),0);
-    Check(Hero->Route == ERogueRoute::Precision && Hero->WeaponIndex == 3 && Hero->IsWeaponUnlocked(5) && Hero->MagazineAmmo == 4 && Hero->bChestTechnique && Hero->bChestMastery, TEXT("first gold awards technique plus mastery, keeps pistol magazine"));
+    Check(Hero->Route == ERogueRoute::Precision && Hero->WeaponIndex == 3 && Hero->IsWeaponUnlocked(5) && Hero->MagazineAmmo == 4 && Hero->bChestTechnique && !Hero->bChestMastery, TEXT("normal gold grants route without premature guardian mastery, keeps pistol magazine"));
     auto* Saved = Chest(1,9);
     Saved->Preview(Hero);
     Open(Chest(2,10),0);
     Check(Hero->IsWeaponUnlocked(4) && Hero->WeaponIndex == 3 && Hero->MagazineAmmo == 4, TEXT("second chest grants missing weapon without forced equip or refill"));
     const auto Before = Hero->QuoteChest(1,441,1,9,false);
-    Check(Before.Count == 2 && Before.Choices[0] != Before.Choices[1] && Before.Matches(Hero->QuoteChest(1,441,1,9,false)), TEXT("stable distinct room options"));
+    Check(Before.Count == 3 && Before.Choices[0] != Before.Choices[1] && Before.Matches(Hero->QuoteChest(1,441,1,9,false)), TEXT("stable distinct room options"));
     Saved->Describe(Hero);
     Check(Saved->GetPrice() == 0, TEXT("old chest reprices and resets after progress"));
+    Saved->Preview(Hero);
     Saved->Preview(Hero);
     Saved->Interact(Hero);
     Check(Saved->CanInteract() && Hero->Gold == 0, TEXT("zero coins leaves chest closed"));
@@ -131,22 +134,23 @@ void ARogueliteRouteVerification::TestEconomy()
     Check(Hero->Gold == 40 && !Saved->IsRewardGranted(), TEXT("no charge before commit"));
     Hero->SpendGold(1); Saved->Tick(.02f);
     Check(Saved->CanInteract() && !Saved->IsRewardGranted() && Hero->PaidPurchases == 0, TEXT("lost affordability aborts without partial reward"));
-    Hero->AddGold(1); Open(Saved,1);
+    Hero->AddGold(1); Open(Saved,2);
     Check(Hero->Gold == 0 && Hero->PaidPurchases == 1, TEXT("exactly 40 charged once"));
     Hero->AddGold(400);
-    Open(Other,1); Open(Chest(0,12),1); Open(Chest(0,13),1);
+    Open(Other,2); Open(Chest(0,12),2); Open(Chest(0,13),2);
     Check(Hero->PaidPurchases == 4 && Hero->Gold == 80, TEXT("floor ladder charges 40 80 120 120"));
     const int32 Wallet = Hero->Gold;
     Open(Chest(2,4,1,true),1);
-    Check(Hero->Gold == Wallet && Hero->PaidPurchases == 4, TEXT("boss alternate supply free"));
+    Check(Hero->Gold == Wallet && Hero->PaidPurchases == 4 && Hero->bChestMastery, TEXT("guardian grants mastery with a free circuit"));
     Hero->ResetFloorRewards();
-    Check(Hero->PaidPurchases == 0 && Hero->Gold == Wallet && Hero->QuoteChest(0,441,2,1,false).Prices[1] == 40, TEXT("floor keeps wallet and resets price"));
+    Check(Hero->PaidPurchases == 0 && Hero->Gold == Wallet && Hero->QuoteChest(0,441,2,1,false).Prices[2] == 40, TEXT("floor keeps wallet and resets price"));
     auto* Final = Chest(2,4,3,true);
     const int32 BeforeRank = Hero->Advance;
     int32 Calls = 0;
     Final->OnLootCollected.AddLambda([&Calls](){ ++Calls; });
+    if (Final->NeedsReplacement(Hero)) Final->SelectReplacement(0);
     Final->Interact(Hero); Final->Tick(.44f);
-    Check(Calls == 0 && Hero->Advance == BeforeRank && Hero->Gold == Wallet, TEXT("final reward commits settlement without extra supply"));
+    Check(Calls == 0 && Hero->Advance == BeforeRank && Hero->Gold == Wallet && Final->IsRewardGranted(), TEXT("third guardian grants a free circuit before the independent final arena"));
     Final->Tick(1.05f);
     Check(Calls == 1, TEXT("boss advances exactly once after animation"));
     auto* AtDoor = Chest(0,19);
@@ -170,7 +174,7 @@ void ARogueliteRouteVerification::TestBlades()
         const float Expected = Rank == 1 ? 8 : 4;
         Check(Hero->RouteTriggers == 1 && Hero->Stamina == 5+Expected, TEXT("two direct contacts refund once at recovery"));
         auto* Boss = Foe(ERogueliteEnemyType::Guard,{140,0,0}); Swing();
-        Check(Hero->RouteTriggers == 2 && Hero->Stamina == 5+2*Expected && Boss->GetSlowFraction()==0, TEXT("third foe does not multiply refund or slow boss"));
+        Check(Hero->RouteTriggers == 2 && Hero->Stamina == 5+2*Expected && FMath::IsNearlyEqual(Boss->GetSlowFraction(),Rank==2?.10f:0.f), TEXT("third foe does not multiply refund; guardians take forty percent slow"));
         Check(Rank != 2 || (A->GetSlowFraction()==.25f && B->GetSlowFraction()==.25f && FMath::IsNearlyEqual(A->SlowUntil-float(GetWorld()->GetTimeSeconds()),.8f,.001f)), TEXT("suppression slows surviving ordinary contacts"));
         ClearFoes();
     }
@@ -242,9 +246,10 @@ void ARogueliteRouteVerification::TestBlades()
     Light->Configure(ERogueliteEnemyType::RuinsMite,1.f);
     Swing(); Swing(); Swing();
     Check(!Light->IsAlive() && Hero->GetRouteDashCost()==42,TEXT("third killing contact on 14 HP grants the discount"));
-    Hero->DamageBonus=24; Hero->AttackRateMultiplier=2;
+    Hero->GrantCircuit(12,2); Hero->GrantCircuit(13,2);
     const auto Filtered=Hero->QuoteChest(0,441,1,6,false);
-    Check(Filtered.Count==2 && Filtered.Choices[0]>=2 && Filtered.Choices[1]>=2,TEXT("capped knife damage and speed filtered from effective supply"));
+    Check(Filtered.Count==3 && !Hero->GetCircuitRank(Filtered.Choices[0]) && !Hero->GetCircuitRank(Filtered.Choices[1]) &&
+        !Hero->GetCircuitRank(Filtered.Choices[2]),TEXT("capped damage and speed circuits filtered from effective supply"));
     ClearFoes();
 }
 void ARogueliteRouteVerification::TestGuns()
@@ -281,6 +286,7 @@ void ARogueliteRouteVerification::TestGuns()
         ClearFoes();
     }
     Build(ERogueRoute::Precision,0);
+    Hero->GrantVariant(5,1);
     auto* Front=Foe(ERogueliteEnemyType::Bulwark,{340,0,0});
     auto* Back=Foe(ERogueliteEnemyType::Bulwark,{670,0,0});
     Hero->bChestMastery=true; Hero->BeginManualAim();
@@ -327,7 +333,7 @@ void ARogueliteRouteVerification::TestGuns()
     for(int32 I=0;I<3;++I) Hero->OnDirectShot(Boss,false,700.f);
     Check(!Hero->RouteTriggers && Hero->NearShotTimes.Num()==3,TEXT("expired first shot cannot complete the rolling window"));
     Hero->OnDirectShot(Boss,false,700.f);
-    Check(Hero->RouteTriggers==1 && Boss->GetSlowFraction()==0,TEXT("exact boundary qualifies and boss remains immune"));
+    Check(Hero->RouteTriggers==1 && FMath::IsNearlyEqual(Boss->GetSlowFraction(),.1f),TEXT("exact boundary qualifies with reduced boss slow"));
     ClearFoes();
 }
 #if WITH_EDITOR
@@ -460,7 +466,7 @@ void ARogueliteRouteVerification::Tick(float DeltaSeconds)
         // Keep currency dropped by the physical kill fixture outside pickup range.
         Origin += FVector(0,4000,0);
         Build(ERogueRoute::Sweep,1);
-        Hero->Gold=40; Waiting=Chest(0); Waiting->Preview(Hero); Waiting->Interact(Hero);
+        Hero->Gold=40; Waiting=Chest(0); Waiting->Preview(Hero); Waiting->Preview(Hero); Waiting->Interact(Hero);
         Waiting->Tick(.40f); PC->ShowPauseMenu();
         Wake=FPlatformTime::Seconds()+.6; Stage=1; return;
     }
@@ -472,7 +478,7 @@ void ARogueliteRouteVerification::Tick(float DeltaSeconds)
     if(Stage==2 && Waiting.IsValid() && Waiting->IsRewardGranted())
     {
         Check(Hero->Gold==0 && Hero->PaidPurchases==1,TEXT("resume commits the paused purchase once"));
-        Waiting->Destroy(); Waiting=Chest(0,13); Hero->AddGold(80); Waiting->Preview(Hero); Waiting->Interact(Hero);
+        Waiting->Destroy(); Waiting=Chest(0,13); Hero->AddGold(80); Waiting->Preview(Hero); Waiting->Preview(Hero); Waiting->Interact(Hero);
         ReturningToMenu=true; PC->ShowMainMenu();
         if (Waiting.IsValid()) Waiting->Tick(.46f);
         Check(Hero->Gold==80 && (!Waiting.IsValid() || !Waiting->IsRewardGranted()),TEXT("old-world transaction cannot charge after choosing main menu"));

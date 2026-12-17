@@ -23,7 +23,7 @@ public class TP_ThirdPerson : ModuleRules
 			"SlateCore"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RHI", "RenderCore" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"TP_ThirdPerson",

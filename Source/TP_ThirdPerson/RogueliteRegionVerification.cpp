@@ -1,6 +1,8 @@
 #include "RogueliteCampaignVerification.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteMVP.h"
+#include "RogueliteRegionPlans.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -19,6 +21,8 @@ namespace
         {
             Key += FString::Printf(TEXT("%d@%d,%d:%d:%d:%d:%.0f,%.0f["), Room.Id, Room.Grid.X, Room.Grid.Y,
                 int32(Room.Type), Room.bMainRoute, Room.TemplateIndex, Room.HalfExtent.X, Room.HalfExtent.Y);
+            Key += FString::Printf(TEXT("e%d-w%d"),Room.EventId,Room.WaveCount);
+            for (uint8 Kind : Room.EnemyTypes) Key += FString::Printf(TEXT("/%d"),Kind);
             TArray<int32> Links = Room.Neighbors;
             Links.Sort();
             for (int32 Next : Links) Key += FString::Printf(TEXT("%d,"), Next);
@@ -29,10 +33,11 @@ namespace
 
     bool JoinedLoop(const TArray<FRogueliteRoom>& Rooms)
     {
-        if (Rooms.Num() < 7 || Rooms.Num() > 9) return false;
+        if (Rooms.Num() < 10 || Rooms.Num() > 12) return false;
         TSet<FIntPoint> Cells;
         TArray<int32> Main, Work{0};
-        int32 EdgeEnds = 0, Bosses = 0, Passages = 0;
+        int32 EdgeEnds = 0, Bosses = 0, Passages = 0, Markets = 0, Elites = 0;
+        TSet<int32> Events;
         for (int32 Id = 0; Id < Rooms.Num(); ++Id)
         {
             const auto& R = Rooms[Id];
@@ -55,35 +60,44 @@ namespace
             }
             if (R.Type == ERogueliteRoomType::Passage)
             {
-                if (R.bMainRoute || R.WaveCount != 0 || !R.EnemyTypes.IsEmpty()) return false;
+                if (!R.bMainRoute || R.WaveCount || !R.EnemyTypes.IsEmpty() || R.Neighbors.Num()!=2) return false;
                 ++Passages;
             }
+            if (R.Type == ERogueliteRoomType::Shop && R.bMainRoute) ++Markets;
+            if (R.Type == ERogueliteRoomType::Event && !R.bMainRoute && R.EventId>=0) Events.Add(R.EventId);
+            if (R.Type == ERogueliteRoomType::Combat && !R.bMainRoute && R.bElite) ++Elites;
         }
         for (int32 I = 0; I < Work.Num(); ++I)
             for (int32 N : Rooms[Work[I]].Neighbors) Work.AddUnique(N);
-        if (Work.Num() != Rooms.Num() || Main.Num() != 3 || Bosses != 1 || Passages != 1 || EdgeEnds != 2 * Rooms.Num()) return false;
-        // Remove every main-to-main edge. A playable side path must still join two different
-        // main encounters via both a quiet passage and at least one optional encounter.
-        for (int32 Start : Main)
+        if (Work.Num()!=Rooms.Num() || Main.Num()!=3 || Bosses!=1 || Passages!=Rooms.Num()-10 ||
+            Markets!=1 || Elites!=1 || Events.Num()!=2 || EdgeEnds!=2*(Rooms.Num()+1)) return false;
+        // Each connected component of optional rooms rejoins two adjacent points
+        // on the main trail. The first carries ordinary combat, the second an elite.
+        TSet<int32> Visited;
+        int32 Loops = 0;
+        for (const auto& Start : Rooms)
         {
-            Work = {Start};
-            bool SawEncounter = false, SawPassage = false, Returned = false;
-            for (int32 I = 0; I < Work.Num(); ++I)
-                for (int32 N : Rooms[Work[I]].Neighbors)
+            if (Start.bMainRoute || Visited.Contains(Start.Id)) continue;
+            Work = {Start.Id};
+            TSet<int32> Exits;
+            int32 Encounters = 0, Stops = 0;
+            for (int32 I=0; I<Work.Num(); ++I)
+            {
+                const auto& Node = Rooms[Work[I]];
+                Visited.Add(Node.Id);
+                Encounters += Node.Type==ERogueliteRoomType::Combat;
+                Stops += Node.Type==ERogueliteRoomType::Event;
+                for (int32 N : Node.Neighbors)
                 {
-                    if (N == Start) continue;
-                    if (Rooms[N].bMainRoute)
-                    {
-                        Returned |= Work[I] != Start && Main.Contains(N);
-                        continue;
-                    }
-                    Work.AddUnique(N);
-                    SawEncounter |= Rooms[N].Type == ERogueliteRoomType::Combat;
-                    SawPassage |= Rooms[N].Type == ERogueliteRoomType::Passage;
+                    if (Rooms[N].bMainRoute) Exits.Add(N);
+                    else Work.AddUnique(N);
                 }
-            if (Returned && SawEncounter && SawPassage) return true;
+            }
+            const auto Pair = Exits.Array();
+            if (Encounters!=1 || Stops!=1 || Pair.Num()!=2 || !Rooms[Pair[0]].Neighbors.Contains(Pair[1])) return false;
+            ++Loops;
         }
-        return false;
+        return Loops==2;
     }
 
     bool FlankingPaths(UWorld* World, const FRogueliteRoom& Room)
@@ -131,29 +145,186 @@ void ARogueliteCampaignVerification::AuditSeeds()
 {
     int32 Passed = 0, UsedFallback = 0, FallbackPassed = 0;
     TSet<FString> Distinct;
-    for (uint32 Seed = 0; Seed < 100; ++Seed)
-        for (uint32 Level = 0; Level < 3; ++Level)
+    for (int32 Level=1; Level<=3; ++Level)
+    {
+        TSet<int32> Shapes, DistrictEvents;
+        TArray<uint32> Templates;
+        auto TemplateMask = [](const TArray<FRogueliteRoom>& Plan)
         {
-            const int32 FloorSeed = int32(Seed + Level * 2246822519u);
-            TArray<FRogueliteRoom> A, B;
-            bool AF = false, BF = false;
-            const bool ValidA = ARogueliteDungeon::PreviewLayout(FloorSeed, A, AF);
-            const bool ValidB = ARogueliteDungeon::PreviewLayout(FloorSeed, B, BF);
+            uint32 Mask = 0;
+            for (const auto& Room : Plan)
+            {
+                if (Room.Type == ERogueliteRoomType::Combat)
+                    Mask |= 1u << (Room.TemplateIndex+(Room.bElite ? 8 : 0));
+                if (Room.Type == ERogueliteRoomType::Event)
+                    Mask |= 1u << (10+Room.EventId%3);
+            }
+            return Mask;
+        };
+        uint32 Covered = 0;
+        for (int32 Seed=0; Seed<100; ++Seed)
+        {
+            TArray<FRogueliteRoom> A,B;
+            bool AF=false, BF=false;
+            const bool ValidA = ARogueliteDungeon::PreviewLayout(Seed,A,AF,false,Level);
+            const bool ValidB = ARogueliteDungeon::PreviewLayout(Seed,B,BF,false,Level);
             const FString Key = LayoutKey(A);
-            const bool OK = ValidA && ValidB && AF == BF && Key == LayoutKey(B) && JoinedLoop(A);
-            if (!OK) UE_LOG(LogTemp, Warning,TEXT("REGION_V7 sampled_seed=%u floor=%u invalid layout=%s"), Seed, Level+1, *Key);
+            const bool OK = ValidA && ValidB && AF==BF && Key==LayoutKey(B) && JoinedLoop(A);
+            if (!OK) UE_LOG(LogTemp,Warning,TEXT("REGION_V7 sampled_seed=%d floor=%d invalid layout=%s"),Seed,Level,*Key);
             Passed += OK; UsedFallback += AF; Distinct.Add(Key);
+            for (const auto& Room : A)
+            {
+                if (Room.Type == ERogueliteRoomType::Combat)
+                    Shapes.Add(FMath::Sign(int32(Room.HalfExtent.X-Room.HalfExtent.Y)));
+                if (Room.Type == ERogueliteRoomType::Event) DistrictEvents.Add(Room.EventId);
+            }
+            Templates.Add(TemplateMask(A));
             bool Forced = false;
-            FallbackPassed += ARogueliteDungeon::PreviewLayout(FloorSeed,B,Forced,true) && Forced && JoinedLoop(B);
+            FallbackPassed += ARogueliteDungeon::PreviewLayout(Seed,B,Forced,true,Level) && Forced && JoinedLoop(B);
+            if (Seed==0)
+            {
+                Surveys.Add(FIntVector(Seed,Level,1));
+                Covered = TemplateMask(B);
+            }
         }
-    Check(Passed == 300 && FallbackPassed == 300 && Distinct.Num() > 1,
-        FString::Printf(TEXT("REGION_V7 seeds=100 levels=3 deterministic_loops=%d distinct=%d fallback_uses=%d forced_loops=%d"), Passed, Distinct.Num(), UsedFallback, FallbackPassed));
+        // Choose a small live sample which, including the fixed fallback, spans
+        // all eight ordinary rooms and both elite arenas in this region.
+        while (Covered != 0x1fffu)
+        {
+            int32 Picked = INDEX_NONE, Best = 0;
+            for (int32 Seed=0; Seed<Templates.Num(); ++Seed)
+            {
+                const int32 Count = FPlatformMath::CountBits(Templates[Seed] & ~Covered);
+                if (Count > Best) { Best = Count; Picked = Seed; }
+            }
+            if (Picked == INDEX_NONE) break;
+            Covered |= Templates[Picked];
+            Surveys.Add(FIntVector(Picked,Level,0));
+        }
+        Check(Shapes.Num()==3 && DistrictEvents.Num()==3 && Covered==0x1fffu,
+            FString::Printf(TEXT("REGION_V7 level=%d square/wide/deep footprints, three events and ten distinct arenas"),Level));
+    }
+    Check(Passed==300 && FallbackPassed==300 && Distinct.Num()>1,
+        FString::Printf(TEXT("REGION_V7 seeds=100 levels=3 deterministic_loops=%d distinct=%d fallback_uses=%d forced_loops=%d"),Passed,Distinct.Num(),UsedFallback,FallbackPassed));
+}
+
+void ARogueliteCampaignVerification::NextSurvey()
+{
+    RoomId = 0;
+    Place(FVector::ZeroVector);
+    if (Surveys.IsEmpty())
+    {
+        Check(TraversedTemplates.Num()==30 && TraversedDoors>0 && TraversedSlopes>0,
+            FString::Printf(TEXT("REGION_V7 live maps ordinary_and_elite=%d links=%d slopes=%d"),
+                TraversedTemplates.Num(),TraversedDoors,TraversedSlopes));
+        if (bEventAudit)
+        {
+            Check(SurveyedEvents.Num()==9 && Stations==3,TEXT("all nine event spaces and all station tiers exercised"));
+            UE_LOG(LogTemp,Display,TEXT("EVENT_VERIFY COMPLETE cases=%d failures=%d events=%d stations=%d"),
+                Cases,Failures,SurveyedEvents.Num(),Stations);
+            Finish();
+            return;
+        }
+        Dungeon->Generate(Mode,OriginalSeed);
+        Dungeon->StartRun();
+        Next(EStep::Floor);
+        return;
+    }
+    const FIntVector Choice = Surveys[0];
+    Surveys.RemoveAt(0);
+    Dungeon->DestroyFloor();
+    Floor = Dungeon->FloorNumber = Choice.Y;
+    Dungeon->RunSeed = Choice.X;
+    Dungeon->bForgeEligible = true;
+    Dungeon->GenerateFloor(Choice.Z != 0);
+    Check(Dungeon->ValidateLayout() && Dungeon->HasUsedFallback()==(Choice.Z != 0),
+        FString::Printf(TEXT("REGION_V7 built live survey seed=%d level=%d fallback=%d"),Choice.X,Choice.Y,Choice.Z));
+    Next(EStep::Survey);
+}
+
+bool ARogueliteCampaignVerification::SweepLane(FVector Start, FVector End, float Rise)
+{
+    // Exercise the possessed character's actual walking solver including floor
+    // detection, step-up, slope limits and capsule collisions at fixed 40 Hz.
+    auto* Movement = Player->GetCharacterMovement();
+    Place(Start);
+    Movement->SetMovementMode(MOVE_Walking);
+    Movement->FindFloor(Player->GetActorLocation(),Movement->CurrentFloor,false);
+    if (!Movement->CurrentFloor.IsWalkableFloor()) return false;
+    Movement->AdjustFloorHeight();
+    const FVector Axis = (End-Start).GetSafeNormal2D();
+    const float Ground = Player->GetActorLocation().Z;
+    const int32 Limit = 8 + FMath::CeilToInt(FVector::Dist2D(Start,End)/4.);
+    for (int32 I=0; I<Limit; ++I)
+    {
+        const FVector Prior = Player->GetActorLocation();
+        Movement->Velocity = Axis*465.;
+        Movement->StartNewPhysics(.025f,0);
+        const FVector Position = Player->GetActorLocation();
+        if (!Movement->IsMovingOnGround() || FVector::DotProduct(Position-Prior,Axis)<.1) return false;
+        if (FVector::DotProduct(End-Position,Axis)<=5.)
+        {
+            Movement->StopMovementImmediately();
+            return FVector::Dist2D(Position,End)<26. && FMath::Abs(Position.Z-Ground-Rise)<14.;
+        }
+    }
+    return false;
+}
+
+void ARogueliteCampaignVerification::AuditCrossings()
+{
+    int32 Links = 0, Slopes = 0, Wanted = 0;
+    const auto& Rooms = Dungeon->GetRooms();
+    for (auto& Door : Dungeon->GetDoors())
+    {
+        const auto& A = Rooms[Door->RoomA];
+        const auto& B = Rooms[Door->RoomB];
+        const FVector Dir = (B.Center-A.Center).GetSafeNormal2D();
+        const bool AlongX = FMath::Abs(Dir.X)>.5;
+        const FVector Entry = A.Center + Dir*((AlongX ? A.HalfExtent.X : A.HalfExtent.Y)-85);
+        const FVector Exit = B.Center - Dir*((AlongX ? B.HalfExtent.X : B.HalfExtent.Y)-85);
+        const bool Locked = Door->IsSealed();
+        if (Locked) Door->SetSealed(false,true);
+        if (SweepLane(Entry,Exit,0)) ++Links;
+        else UE_LOG(LogTemp,Warning,TEXT("REGION_V7 blocked crossing seed=%d floor=%d a=%d b=%d at=%s"),
+            Dungeon->RunSeed,Floor,A.Id,B.Id,*Player->GetActorLocation().ToCompactString());
+        if (Locked) Door->SetSealed(true,true);
+    }
+    for (const auto& Room : Rooms)
+    {
+        if (Room.Type!=ERogueliteRoomType::Combat) continue;
+        TraversedTemplates.Add(10*(Floor-1)+Room.TemplateIndex+(Room.bElite ? 8 : 0));
+        for (const auto& Shape : RogueRegion::Features(Floor,Room))
+        {
+            if (Shape.Ramp<=0) continue;
+            for (int32 Sign : {-1,1})
+            {
+                ++Wanted;
+                bool Climbed = false;
+                for (double Offset : {0., .24, -.24})
+                {
+                    const FVector Boundary = Room.Center+Shape.Base+FVector(Sign*Shape.Size.X*.5,Offset*Shape.Size.Y,0);
+                    const FVector Start = Boundary+FVector(Sign*(Shape.Ramp+50),0,Floor==2 ? 10 : 0);
+                    const FVector End = Boundary-FVector(Sign*60,0,0);
+                    if (SweepLane(Start,End,Shape.Size.Z)) { Climbed=true; break; }
+                }
+                if (Climbed) ++Slopes;
+                else UE_LOG(LogTemp,Warning,TEXT("REGION_V7 blocked climb seed=%d floor=%d room=%d template=%d side=%d at=%s"),
+                    Dungeon->RunSeed,Floor,Room.Id,Room.TemplateIndex,Sign,*Player->GetActorLocation().ToCompactString());
+            }
+        }
+    }
+    Check(Links==Dungeon->GetDoors().Num() && Slopes==Wanted,
+        FString::Printf(TEXT("REGION_V7 movement solver seed=%d links=%d/%d slopes=%d/%d"),
+            Dungeon->RunSeed,Links,Dungeon->GetDoors().Num(),Slopes,Wanted));
+    TraversedDoors += Links;
+    TraversedSlopes += Slopes;
 }
 
 void ARogueliteCampaignVerification::AuditFloor()
 {
     const auto& Rooms = Dungeon->GetRooms();
-    Check(JoinedLoop(Rooms), TEXT("REGION_V7 runtime optional encounter and passage return to another main encounter"));
+    Check(JoinedLoop(Rooms),TEXT("REGION_V7 both optional combat and event loops rejoin the main trail"));
     int32 Count = 0, Good = 0, LockedBoss = 0, OpenConnections = 0;
     for (const auto& Room : Rooms)
         if (Room.Type == ERogueliteRoomType::Combat)
@@ -291,7 +462,8 @@ bool ARogueliteCampaignVerification::ObserveAir(const FRogueliteRoom& Room, cons
             }
         }
         if (Now - PhotoStart < 1.40 || (Body.Z < 120 && Now - PhotoStart < 3.25)) return true;
-        Shot(Flier->GetEnemyType() == ERogueliteEnemyType::WindDiver ? TEXT("wind-diver") : TEXT("hover-archer"));
+        Shot(Flier->GetEnemyType()==ERogueliteEnemyType::WindAlpha ? TEXT("wind-alpha") :
+            Flier->GetEnemyType()==ERogueliteEnemyType::WindDiver ? TEXT("wind-diver") : TEXT("hover-archer"));
         CapturedFliers.Add(Kind);
         Delay = StepAge + .2f;
         PhotoTarget.Reset(); PhotoStart = 0;

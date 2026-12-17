@@ -3,6 +3,7 @@
 #include "RogueliteJourney.h"
 #include "RoguelitePresentation.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/RootMotionSource.h"
 
 float URogueliteDashMovement::GetMaxSpeed() const
@@ -33,7 +34,8 @@ bool ARoguelitePlayerCharacter::IsDashing() const
 
 void ARoguelitePlayerCharacter::Dash()
 {
-	if (!CanAcceptGameplayInput() || !GetWorld() || IsDashing()) return;
+	if (!CanAcceptGameplayInput() || !GetWorld() || IsDashing() || Combat.bBurstPrimed || Combat.SkillLockUntil > CombatTime()) return;
+	if (bSwordSwinging && (GetSwordCyclePhase() < ActiveEnd || (IsForm(0, 1) && !Combat.Strike.bReturn))) return;
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	const float Now = GetWorld()->GetTimeSeconds();
 	const bool bOnGround = Movement->IsMovingOnGround();
@@ -58,10 +60,17 @@ void ARoguelitePlayerCharacter::Dash()
 	DashRootMotionId = Movement->ApplyRootMotionSource(Source);
 	if (!IsDashing()) return;
 
+	CancelReload();
+	if (bSwordSwinging) FinishSwing();
+	// One attack can outlive a dash. Its warning is retired on release
+	// or cancellation and another dash must not earn a second dodge.
+	for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
+		if (It->IsAlive() && It->IsPlayerThreatened(GetActorLocation())) Combat.Threats.Add(*It);
 	DashElapsed = 0.0f;
 	DashStartLocation = GetActorLocation();
 	DashStartTime = Now;
-	bDiscountDash = Cost < DashCost;
+	bDiscountDash = Route == ERogueRoute::Stab && ReadyUntil > Now && ActiveRoute() && Cost < DashCost;
+	Combat.bClaspReady = false;
 	if (bDiscountDash) ReadyUntil = -1;
 	StaminaSpent += Cost;
 	Stamina = FMath::Max(0.0f, Stamina - Cost);
@@ -103,6 +112,8 @@ void ARoguelitePlayerCharacter::FinishDashMovement(float DeltaSeconds)
 
 	LastDashEndLocation = GetActorLocation();
 	++CompletedDashCount;
+	Combat.ShadowUntil = CombatTime() + 1.5f;
+	if (GetCircuitRank(5) && CombatTime() >= Combat.TidalAt && Combat.TidalCheckAt < 0) Combat.TidalCheckAt = CombatTime() + 1.f;
 	RogueJourney::Complete(this, ERogueLesson::Dash);
 	if (bDiscountDash)
 		if (const auto* Row = ActiveRoute(); Row && Row->Reach > 0) FollowUntil = GetWorld()->GetTimeSeconds() + Row->FollowTime;

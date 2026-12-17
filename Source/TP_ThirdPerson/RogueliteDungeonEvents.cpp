@@ -1,0 +1,391 @@
+#include "RogueliteDungeon.h"
+#include "RogueliteMVP.h"
+#include "RogueliteExpedition.h"
+#include "RogueliteRegionPlans.h"
+#include "RoguelitePresentation.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+
+namespace RogueRegion
+{
+    const TCHAR* EventName(int32 EventId)
+    {
+        static const TCHAR* Names[] = {
+            TEXT("失落武器架"),TEXT("断桥机关"),TEXT("迷途记录员"),
+            TEXT("闸门分流"),TEXT("沉箱打捞"),TEXT("旧船航图"),
+            TEXT("过载锻台"),TEXT("冷却阀"),TEXT("最后一班工匠")
+        };
+        return EventId >= 0 && EventId < 9 ? Names[EventId] : TEXT("未知事件");
+    }
+
+    const TCHAR* EventBrief(int32 EventId)
+    {
+        static const TCHAR* Hints[] = {
+            TEXT("试用两把武器，任选一件免费带走"),TEXT("30 秒内跳过三段短台 · 失败扣 1 生命"),
+            TEXT("护送换回路，或标路得 20 金"),TEXT("左闸回复 2 生命，右闸领取 I 阶回路"),
+            TEXT("修复费 40 金，或限时守住绞盘"),TEXT("查看三个地标，标记精英或下一站"),
+            TEXT("升阶一片回路 · 100 金或迎战护卫"),TEXT("回复 3 生命，或冒险坚持 20 秒"),
+            TEXT("交换遗物或领取 30 金")
+        };
+        return EventId >= 0 && EventId < 9 ? Hints[EventId] : TEXT("");
+    }
+
+    FVector BridgePoint(const FRogueliteRoom& Room, int32 Step)
+    {
+        return Room.Center + FVector((Step-2)*538,420+(Step%2)*130,132+(Step%2)*25);
+    }
+
+    FVector ServicePoint(const FRogueliteRoom& Room)
+    {
+        if (Room.Type == ERogueliteRoomType::Boss) return Room.Center+FVector(Room.Id == 0 ? -1480 : 1370,0,0);
+        if (Room.Type == ERogueliteRoomType::Shop) return Room.Center+FVector(295,0,0);
+        if (Room.EventId == 1) return BridgePoint(Room,0);
+        if (Room.EventId == 2) return Room.Center+FVector(-850,0,0);
+        if (Room.EventId == 4) return Room.Center;
+        return Room.Center+FVector(240,0,0);
+    }
+
+    static bool AtWinch(const FRogueliteRoom& Room, const ARoguelitePlayerCharacter& Hero, int32 Step)
+    {
+        return Step == 3 && Hero.GetCharacterMovement()->IsMovingOnGround() &&
+            FVector::Dist2D(Hero.GetActorLocation(),BridgePoint(Room,4)) <= 201 &&
+            Hero.GetActorLocation().Z > Room.Center.Z+180;
+    }
+}
+
+bool ARogueliteDungeon::IsNearService(const FRogueliteRoom& Room, const FVector& Position) const
+{
+    const double Radius = Room.Type == ERogueliteRoomType::Shop ? 510 : 345;
+    return FVector::Dist2D(Position,RogueRegion::ServicePoint(Room)) <= Radius;
+}
+
+FString ARogueliteDungeon::GetInteractionHint() const
+{
+    const auto* Player = HeroInRoom(CurrentRoomId);
+    if (!Player || bAwaitingRegionChoice) return {};
+    const auto& Room = Rooms[CurrentRoomId];
+    if (IsEventRunning())
+    {
+        if (Room.EventId == 1 && RogueRegion::AtWinch(Room,*Player,EventStep)) return TEXT("拉下绞盘");
+        return TEXT("查看挑战或放弃");
+    }
+    if (TrialRoom != INDEX_NONE) return TEXT("归还试用武器");
+    if (ActiveRoomId != INDEX_NONE || !IsNearService(Room,Player->GetActorLocation())) return {};
+    if (IsFinalArena()) return bFinalConfirmed ? FString() : FString(TEXT("启动归零机枢"));
+    if (Room.Type == ERogueliteRoomType::Shop) return TEXT("补给、整备与存档");
+    if (Room.Type == ERogueliteRoomType::Event)
+    {
+        if (Room.EventState == ERogueEventState::Prize) return TEXT("领取事件奖励");
+        return Room.EventState == ERogueEventState::Available ? FString(RogueRegion::EventName(Room.EventId)) : FString(TEXT("查看事件结果"));
+    }
+    if (Room.Type == ERogueliteRoomType::Boss && bRegionExitReady)
+        return FloorNumber == 3 ? TEXT("嵌入三楔，进入中庭") : TEXT("进入下一区域");
+    return {};
+}
+
+FString ARogueliteDungeon::GetObjectiveText() const
+{
+    if (!bStarted || !Rooms.IsValidIndex(CurrentRoomId)) return {};
+    const FRogueliteRoom& Room = Rooms[CurrentRoomId];
+    const auto* Player = HeroInRoom(CurrentRoomId);
+    if (TrialRoom != INDEX_NONE) return TEXT("试用中 · 可攻击木靶，离开时归还");
+    if (IsEventRunning())
+    {
+        switch (Room.EventId)
+        {
+        case 1: return FString::Printf(TEXT("踏上短台 %d / 3 · %.1f 秒 · 到对岸拉绞盘"),EventStep,FMath::Max(0.f,30-EventTime));
+        case 2: return EscortHealth <= 0 ? FString(TEXT("记录员已撤离 · 清除伏击")) :
+            FString::Printf(TEXT("护送耐久 %d / 3 · 跟随记录员 %d%% · 清除伏击"),EscortHealth,FMath::RoundToInt(HoldTime*100/16));
+        case 4: return FString::Printf(TEXT("圈内 %.1f / 25 秒 · 剩余 %.1f 秒 · 清除护卫"),HoldTime,FMath::Max(0.f,45-EventTime));
+        case 6: return TEXT("击败锻台护卫，升阶一片回路");
+        case 7: return FString::Printf(TEXT("留在黄铜环内，避开喷气 · 剩余 %.1f 秒"),FMath::Max(0.f,20-EventTime));
+        default: return {};
+        }
+    }
+    if (ActiveRoomId != INDEX_NONE) return {};
+    if (Room.Type == ERogueliteRoomType::Event)
+    {
+        if (Room.EventState == ERogueEventState::Complete) return TEXT("事件已完成 · 可沿双纹回到主路");
+        if (Room.EventState == ERogueEventState::Abandoned) return TEXT("已放弃 · 通路开放");
+        if (Room.EventState == ERogueEventState::Failed) return TEXT("挑战失败 · 通路开放");
+        if (Room.EventState == ERogueEventState::Prize) return TEXT("奖励待领取 · 靠近标记选择");
+        return RogueRegion::EventBrief(Room.EventId);
+    }
+    if (Room.Type == ERogueliteRoomType::Shop)
+        return Station.bFreeHeal ? TEXT("整备后沿金纹前进 · 右侧可试武器") : TEXT("中央补给台 · 本区免费治疗尚未领取");
+    if (IsFinalArena()) return TEXT("三楔已归位 · 可先观察场地，返回起点确认开战");
+    if (Room.Type == ERogueliteRoomType::Boss && bRegionExitReady)
+        return FloorNumber == 3 ? TEXT("前往三色楔座，开启界轴中庭") : TEXT("前往金纹出口，继续勘探");
+    if (Room.bRewardGranted && !IsRewardClaimed(CurrentRoomId)) return TEXT("前往中央领取宝箱");
+    if (Player && (Room.Id == 1 || Room.Id == 2))
+        return Room.Id == 1 ? TEXT("金纹直达主路 · 双纹通往支房和事件") : TEXT("金纹通往驿站 · 锯齿门内有精英与遗物");
+    return {};
+}
+
+bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
+{
+    if (!Player || Player != HeroInRoom(CurrentRoomId) || bAwaitingRegionChoice) return false;
+    FRogueliteRoom& Room = Rooms[CurrentRoomId];
+    const TWeakObjectPtr<ARogueliteDungeon> Weak(this);
+    if (IsEventRunning())
+    {
+        if (Room.EventId == 1 && RogueRegion::AtWinch(Room,*Player,EventStep))
+        {
+            Player->AddGold(50);
+            ResolveEvent(Room,ERogueEventState::Complete,TEXT("断桥复位 · 获得 50 金与桥梁档案"));
+        }
+        else
+        {
+            const int32 Id = Room.Id;
+            RogueExpedition::Choose(this,GetPlaceName(Room),GetObjectiveText(),
+                {{TEXT("继续挑战"),TEXT("恢复计时与战斗。"),TEXT("继续")},
+                 {TEXT("放弃这次事件"),TEXT("立即开启出口，本局不再获得这次事件的奖励。"),TEXT("放弃")}},
+                [Weak,Id](int32 I)
+                {
+                    if (Weak.IsValid() && I==1 && Weak->ActiveRoomId == Id && Weak->IsEventRunning())
+                        Weak->ResolveEvent(Weak->Rooms[Id],ERogueEventState::Abandoned,TEXT("已放弃挑战，出口开放"));
+                });
+        }
+        return true;
+    }
+    if (TrialRoom != INDEX_NONE)
+    {
+        ReturnTrialWeapon(*Player);
+        if (IsNearService(Room,Player->GetActorLocation())) OpenEvent(Room);
+        return true;
+    }
+    if (ActiveRoomId != INDEX_NONE || !IsNearService(Room,Player->GetActorLocation())) return false;
+    if (IsFinalArena())
+    {
+        if (!IsBossUnlocked() || bFinalConfirmed) return false;
+        RogueExpedition::Choose(this,TEXT("界轴中庭"),TEXT("机枢装甲会在 70% 和 35% 锁定。跟随指引，长按交互 1 秒固定三座楔台。"),
+            {{TEXT("启动机枢"),TEXT("战斗中退出将从准备区重新开始。"),TEXT("开战")},
+             {TEXT("继续观察"),TEXT("可以先查看构筑，熟悉三座楔台的位置。"),TEXT("返回")}},
+            [Weak](int32 I)
+            {
+                if (I || !Weak.IsValid() || !Weak->IsFinalArena() || Weak->bFinalConfirmed) return;
+                if (auto* Hero = Weak->HeroInRoom(0))
+                {
+                    RogueExpedition::Checkpoint(Weak.Get());
+                    Weak->bFinalConfirmed = true;
+                    Weak->SetEventMarker(Weak->Rooms[0]);
+                    Weak->ActivateRoom(0,Hero);
+                }
+            });
+        return true;
+    }
+    if (Room.Type == ERogueliteRoomType::Shop) { OpenStation(); return true; }
+    if (Room.Type == ERogueliteRoomType::Event) { OpenEvent(Room); return true; }
+    if (Room.Type != ERogueliteRoomType::Boss || !bRegionExitReady) return false;
+    const int32 Floor = FloorNumber;
+    int32 Unclaimed = 0;
+    for (const auto& Other : Rooms) if (Other.bRewardGranted && !IsRewardClaimed(Other.Id)) ++Unclaimed;
+    RogueExpedition::Choose(this,Floor==3 ? TEXT("定界楔座") : TEXT("区域出口"),
+        FString::Printf(TEXT("本区尚有 %d 个未领宝箱。离开后无法返回本区。"),Unclaimed),
+        {{Floor == 3 ? TEXT("嵌入三枚定界楔") : TEXT("前往下一地区"),
+            Floor == 3 ? TEXT("抵达中庭后可先检查构筑，确认后才开战。") : TEXT("携带本局钱包与装备通过出口。"),TEXT("继续")},
+         {TEXT("留在本区"),TEXT("可以继续探索支线与领取宝箱。"),TEXT("返回")}},
+        [Weak,Floor](int32 I)
+        {
+            if (I || !Weak.IsValid() || Weak->FloorNumber != Floor) return;
+            if (auto* Hero = Weak->HeroInRoom(4)) Weak->AdvanceFloor(Hero);
+        });
+    return true;
+}
+
+void ARogueliteDungeon::ReturnTrialWeapon(ARoguelitePlayerCharacter& Player)
+{
+    if (TrialRoom == INDEX_NONE) return;
+    Player.EndVariantTrial();
+    TrialRoom = INDEX_NONE;
+}
+
+void ARogueliteDungeon::StartEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player)
+{
+    using E = ERogueliteEnemyType;
+    if (Room.EventState != ERogueEventState::Available || ActiveRoomId != INDEX_NONE) return;
+    const int32 Id = Room.EventId;
+    if (Id != 1 && Id != 2 && Id != 4 && Id != 6 && Id != 7) return;
+    RogueExpedition::Checkpoint(this);
+    ResetHazards();
+    Room.EventState = ERogueEventState::Running;
+    Room.State = ERogueliteRoomState::Combat;
+    ActiveRoomId = Room.Id;
+    EventTime = HoldTime = StateElapsed = RecoveryTimer = 0;
+    bEventWon = false;
+    EventStep = 0;
+    HazardClock = .65f;
+    Room.EnemyTypes.Reset();
+    if (Id == 1)
+    {
+        Player.GetCharacterMovement()->StopMovementImmediately();
+        Player.SetActorLocation(RogueRegion::BridgePoint(Room,0)+FVector(0,0,Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+3),
+            false,nullptr,ETeleportType::TeleportPhysics);
+        if (auto* PC = Player.GetController()) PC->SetControlRotation(FRotator(-24,0,0));
+    }
+    if (Id == 2)
+    {
+        EscortHealth = 3;
+        EscortDamagedAt = -1;
+        Room.EnemyTypes = {uint8(E::Grunt),uint8(E::Runner),uint8(E::Shooter),uint8(E::Grunt)};
+    }
+    if (Id == 4)
+        Room.EnemyTypes = {uint8(E::Grunt),uint8(E::Runner),uint8(E::TideCaster),uint8(E::GateRoller),uint8(E::Grunt)};
+    if (Id == 6)
+        Room.EnemyTypes = {uint8(E::MoltenRam),uint8(E::Riveter),uint8(E::Grunt)};
+    if (!Room.EnemyTypes.IsEmpty())
+    {
+        Player.BeginCombatRoom(false);
+        Room.State = ERogueliteRoomState::Sealing;
+        Room.NextSpawnIndex = 0;
+        Room.ReinforcementBlockedSince = -1;
+        Room.AnnouncedSpawns.Reset();
+        Room.EnemyCount = Room.PendingEnemies = Room.EnemyTypes.Num();
+        Room.WaveNumber = Room.WaveCount = 1;
+        Room.FirstPocket = int32(uint32(RunSeed)%4);
+        Room.bDeploymentComplete = false;
+    }
+    UpdateDoors();
+    SetEventMarker(Room);
+    Player.SetStatusMessage(GetObjectiveText());
+}
+
+bool ARogueliteDungeon::GetEscortLocation(FVector& OutLocation) const
+{
+    if (!IsEventRunning() || EscortHealth <= 0 || Rooms[ActiveRoomId].EventId != 2) return false;
+    const auto& Room = Rooms[ActiveRoomId];
+    OutLocation = Room.Center+FVector(-850+1700*HoldTime/16.,0,80);
+    return true;
+}
+
+void ARogueliteDungeon::DamageEscort(ARogueliteEnemy* Source)
+{
+    FVector Target;
+    if (!GetEscortLocation(Target) || !IsEnemyActiveForPlayer(Source)) return;
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (Now - EscortDamagedAt < .5) return;
+    EscortDamagedAt = Now;
+    --EscortHealth;
+    ARoguelitePresentation::Pulse(GetWorld(),Target,123,FLinearColor(1,.12f,.03f));
+    if (auto* Player = HeroInRoom(ActiveRoomId))
+        Player->SetStatusMessage(EscortHealth>0 ? FString::Printf(TEXT("记录员受击 · 耐久 %d / 3"),EscortHealth) :
+            FString(TEXT("记录员已撤离 · 清理余敌")));
+    auto& Room = Rooms[ActiveRoomId];
+    if (EscortHealth == 0 && Room.EventActor.IsValid()) Room.EventActor->SetActorHiddenInGame(true);
+}
+
+void ARogueliteDungeon::TickEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player, float DeltaSeconds)
+{
+    const FVector Pos = Player.GetActorLocation();
+    EventTime += DeltaSeconds;
+    switch (Room.EventId)
+    {
+    case 1:
+    {
+        const bool bGrounded = Player.GetCharacterMovement()->IsMovingOnGround();
+        const double Feet = Pos.Z - Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        if (EventTime >= 30 || Feet < 58)
+        {
+            // Transition before damage. A single fall cannot be processed again on the next tick.
+            StopEvent(Room);
+            Room.EventState = ERogueEventState::Available;
+            Player.GetCharacterMovement()->StopMovementImmediately();
+            Player.SetActorLocation(RogueRegion::BridgePoint(Room,0)+FVector(0,0,Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+3),
+                false,nullptr,ETeleportType::TeleportPhysics);
+            RogueExpedition::Threat(this,RogueRegion::BridgePoint(Room,0),TEXT("断桥机关"),TEXT("坠落或超时"));
+            Player.LoseEventHealth(1);
+            Player.SetStatusMessage(TEXT("未能过桥 · 失去 1 生命，可重试或放弃"));
+            SetEventMarker(Room);
+            if (!Player.IsDead()) RogueExpedition::Checkpoint(this);
+            return;
+        }
+        if (bGrounded && EventStep < 3 && FVector::Dist2D(Pos,RogueRegion::BridgePoint(Room,EventStep+1)) < 207)
+        {
+            ++EventStep;
+            RogueExpedition::Sound(this,TEXT("Upgrade"),Pos);
+            ARoguelitePresentation::Pulse(GetWorld(),RogueRegion::BridgePoint(Room,EventStep),172,FLinearColor(.2f,.96f,.53f));
+        }
+        break;
+    }
+    case 2:
+    {
+        FVector Target;
+        if (GetEscortLocation(Target) && Room.State == ERogueliteRoomState::Combat &&
+            FVector::Dist2D(Pos,Target) < 650)
+        {
+            HoldTime = FMath::Min(16.f,HoldTime+DeltaSeconds);
+            bEventWon = HoldTime >= 16;
+            if (Room.EventActor.IsValid()) Room.EventActor->SetActorLocation(Target+FVector(0,0,3*FMath::Sin(HoldTime*11)));
+        }
+        break;
+    }
+    case 4:
+        if (FVector::DistSquared2D(Pos,Room.Center) <= 300.*300.)
+            HoldTime = FMath::Min(25.f,HoldTime+DeltaSeconds);
+        bEventWon = HoldTime >= 25;
+        if (EventTime >= 45 && (!bEventWon || GetAliveEnemyCount(Room.Id)>0 || Room.PendingEnemies>0))
+            ResolveEvent(Room,ERogueEventState::Failed,TEXT("打捞超时 · 绞盘损坏，出口开放"));
+        break;
+    case 7:
+        if (FVector::DistSquared2D(Pos,Room.Center) > 980.*980.)
+        {
+            ResolveEvent(Room,ERogueEventState::Failed,TEXT("离开黄铜环 · 压力已泄尽"));
+            return;
+        }
+        TickHazards(Room,Player,DeltaSeconds);
+        if (EventTime >= 20 && !Player.IsDead()) EventPrize(Room,Player);
+        break;
+    default: break;
+    }
+}
+
+void ARogueliteDungeon::StopEvent(FRogueliteRoom& Room)
+{
+    if (Pressure.Start >= 0) FinishPressureSample(Room,TEXT("Event"));
+    if (!Room.EnemyTypes.IsEmpty())
+        if (auto* Hero = HeroInRoom(Room.Id)) Hero->CollectRoomLoot();
+    for (auto& Enemy : Room.Enemies)
+    {
+        LastEnemyPositions.Remove(Enemy);
+        EnemyStuckTime.Remove(Enemy);
+        if (Enemy.IsValid()) Enemy->Destroy();
+    }
+    Room.Enemies.Reset();
+    Room.EnemyTypes.Reset();
+    Room.AnnouncedSpawns.Reset();
+    Room.WaveCount = Room.WaveNumber = Room.EnemyCount = Room.NextSpawnIndex = Room.PendingEnemies = 0;
+    Room.State = ERogueliteRoomState::Cleared;
+    ActiveRoomId = INDEX_NONE;
+    EscortHealth = 0;
+    ResetHazards();
+    UpdateDoors();
+}
+
+void ARogueliteDungeon::EventPrize(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player)
+{
+    if (Room.EventState != ERogueEventState::Running && Room.EventState != ERogueEventState::Available) return;
+    if (Room.EventState == ERogueEventState::Running) StopEvent(Room);
+    Room.EventState = ERogueEventState::Prize;
+    if (Room.EventId == 7) Player.AddGold(80);
+    SetEventMarker(Room);
+    RogueExpedition::Checkpoint(this);
+    OpenEvent(Room);
+}
+
+void ARogueliteDungeon::ResolveEvent(FRogueliteRoom& Room, ERogueEventState Result, const FString& Outcome, uint8 Choice)
+{
+    if (Room.EventState >= ERogueEventState::Complete || Result < ERogueEventState::Complete) return;
+    if (Room.EventState == ERogueEventState::Running) StopEvent(Room);
+    Room.EventState = Result;
+    Room.ResultIndex = Choice;
+    SetEventMarker(Room);
+    if (auto* Player = HeroInRoom(Room.Id)) Player->SetStatusMessage(Outcome);
+    const FString Prefix = Result == ERogueEventState::Abandoned ? TEXT("已放弃 · ") :
+        Result == ERogueEventState::Failed ? TEXT("挑战失败 · ") : TEXT("");
+    RogueExpedition::EventResolved(this,Room.EventId,Prefix+Outcome);
+    RogueExpedition::Sound(this,Result == ERogueEventState::Complete ? TEXT("Upgrade") : TEXT("Trade"),Room.Center);
+    RogueExpedition::Checkpoint(this);
+    UE_LOG(LogTemp,Display,TEXT("DUNGEON_EVENT floor=%d room=%d event=%d state=%d choice=%d outcome=%s"),
+        FloorNumber,Room.Id,Room.EventId,int32(Result),int32(Choice),*Outcome);
+}

@@ -1,0 +1,493 @@
+#include "RogueliteMVP.h"
+#include "RogueliteDungeon.h"
+#include "RogueliteEnemyTuningV8.h"
+#include "RogueliteExpedition.h"
+#include "RoguelitePresentation.h"
+#include "AIController.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "TimerManager.h"
+
+namespace RogueDanger
+{
+	constexpr float RootRadius = 69.f;
+	static bool InStrip(const FVector& P, const FVector& A, const FVector& B, float Radius)
+	{
+		const FVector Foot(P.X,P.Y,A.Z);
+		return FMath::PointDistToSegmentSquared(Foot, A, B) <= FMath::Square(Radius);
+	}
+}
+
+bool ARogueliteEnemy::BeginPattern(EPattern NewPattern, float Warning, const FVector& Point, float ActiveTime)
+{
+	if (IsTelegraphing() || bDead || IsStaggered() || Pattern != EPattern::None) return false;
+	const float Duration = WarningTime(Warning);
+	FVector Ground = GetActorLocation() - FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	FindGround(GetActorLocation(), Ground);
+	FVector Goal = Point;
+	if (NewPattern == EPattern::Seed || NewPattern == EPattern::Spikes || NewPattern == EPattern::Emerge || NewPattern == EPattern::Step)
+	{
+		if (!FindGround(Point, Goal)) Goal = FVector(Point.X, Point.Y, Ground.Z);
+	}
+	if (!ReserveAttack(Duration, ActiveTime)) return false;
+	if (auto* AI = Cast<AAIController>(GetController())) AI->StopMovement();
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+	ClearTelegraph();
+	AttackStarted = GetWorld()->GetTimeSeconds();
+	SlamOrigin = GetActorLocation();
+	AttackDirection = (Point - SlamOrigin).GetSafeNormal2D();
+	if (AttackDirection.IsNearlyZero()) AttackDirection = GetActorForwardVector();
+	SetActorRotation(AttackDirection.Rotation());
+	Pattern = NewPattern;
+	PatternStart = Ground;
+	PatternEnd = Goal;
+	PatternDuration = ActiveTime;
+	PatternUntil = AttackStarted + Duration;
+	WindupDuration = Duration;
+	GroundTelegraphLocation = Goal;
+	bAttackHitPlayer = bEscortHit = false;
+	bMeleeTelegraph = true;
+	bSubmerged = false;
+	NextAttackTime = AttackStarted + RogueEnemyV8::Attack(EnemyType).StartPeriod;
+	BuildPatternWarning();
+	if (Pattern == EPattern::None) return false;
+	const FName Cue = Pattern == EPattern::Vent ? TEXT("Vent") :
+		Pattern == EPattern::Leg || Pattern == EPattern::Roll ? TEXT("Charge") :
+		Pattern == EPattern::Seed || Pattern == EPattern::Beam ? TEXT("Bow") :
+		Pattern == EPattern::Emerge ? TEXT("Dive") :
+		Pattern == EPattern::Roots || Pattern == EPattern::Spikes ? TEXT("Hammer") : TEXT("Pulse");
+	RogueExpedition::Sound(this, Cue, Pattern == EPattern::Arc || Pattern == EPattern::Vent ? PatternStart : SlamOrigin);
+	GetWorldTimerManager().SetTimer(PatternTimer, this, &ARogueliteEnemy::ReleasePattern, Duration, false);
+	return true;
+}
+
+void ARogueliteEnemy::BuildPatternWarning()
+{
+	PatternRadius = 0;
+	const bool bCore = EnemyType == ERogueliteEnemyType::ZeroCore;
+	switch (Pattern)
+	{
+	case EPattern::Roots:
+	{
+		RootMarks.Reset();
+		const float Distance = FMath::Clamp(float(FVector::Dist2D(PatternStart, PatternEnd)), 80.f, 925.f);
+		// Align a spike to the original target but leave full traversable gaps on each side.
+		for (float D = Distance; D > 60.f; D -= 228.f)
+		{
+			const FVector Probe = SlamOrigin + AttackDirection * D;
+			FVector Mark;
+			if (!FindGround(Probe, Mark)) Mark = FVector(Probe.X, Probe.Y, PatternStart.Z);
+			RootMarks.Add(Mark);
+			AddWarning(ARoguelitePresentation::Telegraph(GetWorld(), Mark, AttackDirection, RogueDanger::RootRadius, 180, WindupDuration));
+		}
+		return;
+	}
+	case EPattern::Seed: PatternRadius = 151.f; break;
+	case EPattern::Spikes:
+		PatternRadius = 176.f;
+		if (!bPreviewSpecies && !PlaceDevice(EDevice::Spikes, PatternEnd)) { CancelCommittedAttack(); return; }
+		break;
+	case EPattern::Emerge:
+		PatternRadius = 152.f;
+		NextPulse = AttackStarted + .19f;
+		break;
+	case EPattern::Ward: case EPattern::Repair:
+		PatternRadius = 72.f;
+		if (AllyTarget.IsValid()) FindGround(AllyTarget->GetActorLocation(), PatternEnd);
+		break;
+	case EPattern::Fog: case EPattern::Banner: PatternRadius = 88.f; break;
+	case EPattern::Step: PatternRadius = bCore ? 255.f : 74.f; break;
+	case EPattern::Arc:
+		PatternStart = PatternEnd + FVector(-1500, 1100 * SideSign, 5);
+		PatternEnd = PatternStart + FVector(3000,0,0);
+		PatternRadius = 182.f;
+		break;
+	case EPattern::Vent:
+		PatternStart = PatternEnd + FVector(0, 615 * SideSign, 5);
+		PatternEnd = PatternStart - FVector(0, 1230 * SideSign, 0);
+		PatternRadius = 210.f;
+		break;
+	case EPattern::Beam: case EPattern::Leg:
+		PatternRadius = Pattern == EPattern::Leg ? 158.f : 82.f;
+		PatternEnd = PatternStart + AttackDirection * (bPreviewSpecies ? 520.f : 2750.f);
+		break;
+	case EPattern::Roll:
+		if (bPreviewSpecies)
+		{
+			PatternStart += FVector(-AttackDirection.Y,AttackDirection.X,0) * (SideSign * 150.f);
+			PatternEnd = PatternStart + AttackDirection * 510.f;
+		}
+		else
+		{
+			PatternStart = RoomGround() + FVector(-1380 * SideSign, 820 * SideSign, 5);
+			PatternEnd = PatternStart + FVector(2760 * SideSign,0,0);
+		}
+		PatternRadius = 158.f;
+		break;
+	default: return;
+	}
+	GroundTelegraphLocation = PatternEnd;
+	if (Pattern == EPattern::Beam || Pattern == EPattern::Leg || Pattern == EPattern::Arc || Pattern == EPattern::Vent || Pattern == EPattern::Roll)
+	{
+		AttackDirection = (PatternEnd - PatternStart).GetSafeNormal2D();
+		PatternTravel = FVector::Dist2D(PatternStart, PatternEnd);
+		ActiveTelegraph = ARoguelitePresentation::ChargeLane(GetWorld(), PatternStart, AttackDirection,
+			PatternTravel, PatternRadius, PatternTravel + PatternRadius, WindupDuration);
+		if (Pattern == EPattern::Roll || Pattern == EPattern::Leg)
+			AddWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(), PatternStart + AttackDirection * 285,
+				AttackDirection, 65.f, WindupDuration, false));
+	}
+	else
+	{
+		ActiveTelegraph = ARoguelitePresentation::Telegraph(GetWorld(), PatternEnd, AttackDirection, PatternRadius, 180, WindupDuration);
+		if (Pattern == EPattern::Spikes)
+			for (int32 I = 0; I < 6; ++I)
+			{
+				const FVector Dir = FRotator(0, I*60, 0).Vector();
+				AddWarning(ARoguelitePresentation::ChargeLane(GetWorld(), PatternEnd + Dir*66, Dir, 85, 9, 95, WindupDuration));
+			}
+	}
+}
+
+bool ARogueliteEnemy::PatternContains(const FVector& Position) const
+{
+	switch (Pattern)
+	{
+	case EPattern::Roots:
+		for (const FVector& Mark : RootMarks)
+			if (FMath::Abs(Position.Z - Mark.Z) <= 127.f && FVector::DistSquared2D(Position, Mark) <= FMath::Square(RogueDanger::RootRadius)) return true;
+		return false;
+	case EPattern::Step:
+		if (EnemyType != ERogueliteEnemyType::ZeroCore) return false;
+		[[fallthrough]];
+	case EPattern::Seed: case EPattern::Spikes: case EPattern::Emerge:
+		return FMath::Abs(Position.Z - PatternEnd.Z) < (Pattern == EPattern::Emerge ? 157.f : 132.f) &&
+			FVector::DistSquared2D(Position, PatternEnd) <= FMath::Square(PatternRadius);
+	case EPattern::Arc: case EPattern::Vent: case EPattern::Beam:
+		return FMath::Abs(Position.Z - PatternStart.Z) < (Pattern == EPattern::Beam ? 210.f : 145.f) &&
+			RogueDanger::InStrip(Position, PatternStart, PatternEnd, PatternRadius);
+	case EPattern::Leg: case EPattern::Roll:
+		return FMath::Abs(Position.Z - PatternStart.Z) < 166.f && RogueDanger::InStrip(Position, PatternStart, PatternEnd, PatternRadius);
+	default: return false;
+	}
+}
+
+bool ARogueliteEnemy::IsPlayerThreatened(const FVector& Position) const
+{
+	if (!bAttackReserved || bReleaseRecorded || bDead || bTrainingDummy) return false;
+	const auto* Hero = UGameplayStatics::GetPlayerCharacter(this, 0);
+	if (Pattern != EPattern::None)
+	{
+		if (!PatternContains(Position)) return false;
+		if (Pattern == EPattern::Seed || Pattern == EPattern::Spikes || Pattern == EPattern::Emerge || Pattern == EPattern::Step)
+			return HasLine(PatternEnd + FVector(0,0,39), Position, Hero);
+		if (Pattern == EPattern::Arc || Pattern == EPattern::Vent || Pattern == EPattern::Roll) return true;
+		return HasLine(SlamOrigin, Position, Hero);
+	}
+	if (IsAirborneFoe() && EnemyType != ERogueliteEnemyType::HoverArcher)
+		return FVector::DistSquared2D(Position, AirEndpoint) <= FMath::Square(104.f) && HasLine(AirEndpoint, Position, Hero);
+	if (!HasLine(GetActorLocation(), Position, Hero)) return false;
+	if (IsRay())
+	{
+		const int32 Count = ProjectileCount();
+		const float Spacing = IsVolleyRing() ? 30.f : Count == 3 ? 20.f : 15.f;
+		const FVector From = GetActorLocation();
+		for (int32 I=0; I<Count; ++I)
+		{
+			const float Angle = IsVolleyRing() ? I*Spacing : (I - (Count-1)*.5f)*Spacing;
+			const FVector Dir = ShotDirection.RotateAngleAxis(Angle, FVector::UpVector);
+			const FVector Hit = FMath::ClosestPointOnSegment(Position, From, From + Dir*2950.f);
+			if (FVector::Dist2D(Position, Hit) <= 58 && FMath::Abs(Hit.Z - Position.Z) < 103) return true;
+		}
+		return false;
+	}
+	if (FMath::Abs(Position.Z - SlamOrigin.Z) > 140.f) return false;
+	if (CommittedChargeTravel > 0.f && !bGuardCleave)
+	{
+		const float Radius = EnemyType == ERogueliteEnemyType::RuinsMite ? 100.f :
+			EnemyType == ERogueliteEnemyType::GateRoller ? 128.f : EnemyType == ERogueliteEnemyType::MoltenRam ? 151.f : 145.f;
+		return RogueDanger::InStrip(Position, SlamOrigin, SlamOrigin + AttackDirection * CommittedChargeTravel, Radius);
+	}
+	return FVector::DistSquared2D(Position, SlamOrigin) <= FMath::Square(WindupRadius) &&
+		(WindupAngle >= 179.f || FVector::DotProduct((Position - SlamOrigin).GetSafeNormal2D(), AttackDirection) >=
+			FMath::Cos(FMath::DegreesToRadians(WindupAngle)));
+}
+
+void ARogueliteEnemy::ClearPattern()
+{
+	if (ActionVisual) ActionVisual->SetVisibility(false, true);
+	if (Pattern == EPattern::Spikes) ClearDevice();
+	RootMarks.Reset();
+	Pattern = EPattern::None;
+	PatternUntil = 0.f;
+}
+
+void ARogueliteEnemy::ReleasePattern()
+{
+	if (!CombatTargetActive() || Pattern == EPattern::None) { CancelCommittedAttack(); return; }
+	if ((Pattern == EPattern::Ward || Pattern == EPattern::Repair) && !IsValidSupport(AllyTarget.Get()))
+	{ CancelCommittedAttack(); return; }
+	if (DelayRelease(&ARogueliteEnemy::ReleasePattern)) return;
+	if (Pattern == EPattern::Seed)
+	{
+		// Validate the remaining arc even if the timer fires between two movement ticks.
+		UpdatePatternVisuals(GetWorld()->GetTimeSeconds());
+		if (Pattern == EPattern::None) return;
+	}
+	auto* Hero = CastChecked<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+	const auto& Row = RogueEnemyV8::Attack(EnemyType);
+	RecordRelease();
+	ClearTelegraph();
+	bMeleeTelegraph = false;
+	StrikeStarted = GetWorld()->GetTimeSeconds();
+	RecoveryUntil = StrikeStarted + Row.HitRecovery;
+	PatternUntil = StrikeStarted + PatternDuration;
+	switch (Pattern)
+	{
+	case EPattern::Ward:
+		AllyTarget->Barrier = FMath::Max(AllyTarget->GetBarrier(), 17.f);
+		AllyTarget->BarrierUntil = StrikeStarted + 4.f;
+		ARoguelitePresentation::Pulse(GetWorld(), AllyTarget->GetActorLocation(), 90.f, FLinearColor(2.1f,1.55f,.18f));
+		NextSupport = StrikeStarted + 4.25f;
+		LastAlly = AllyTarget;
+		StopSupport();
+		PatternDuration = 0.f;
+		break;
+	case EPattern::Repair:
+		RecoveryUntil = PatternUntil;
+		NextSupport = PatternUntil + (EnemyType == ERogueliteEnemyType::MasterMender ? .35f : 1.08f);
+		LastAlly = AllyTarget;
+		break;
+	case EPattern::Fog: case EPattern::Banner:
+		bDevicePlaced = PlaceDevice(Pattern == EPattern::Fog ? EDevice::Lamp : EDevice::Flag, PatternEnd);
+		NextDevice = StrikeStarted + (Pattern == EPattern::Fog ? 3.25f : 0.f);
+		break;
+	case EPattern::Step:
+		if (EnemyType == ERogueliteEnemyType::ZeroCore) TriggerPattern(*Hero);
+		else
+		{
+			const float Travel = FVector::Dist2D(SlamOrigin, PatternEnd);
+			if (Travel > 2.f && HasLungeFloor(Travel)) StartLunge(Travel / .22f, .22f);
+			NextAttackTime = RecoveryUntil = StrikeStarted + .26f;
+		}
+		break;
+	case EPattern::Arc: case EPattern::Vent:
+		RecoveryUntil = NextAttackTime = PatternUntil;
+		TriggerPattern(*Hero);
+		SideSign *= -1;
+		break;
+	case EPattern::Roll:
+		++CombatCycle;
+		SideSign *= -1;
+		RecoveryUntil = PatternUntil + .7f;
+		break;
+	case EPattern::Leg:
+		RecoveryUntil = PatternUntil + 1.15f;
+		break;
+	default:
+		if (Pattern == EPattern::Spikes) ClearDevice();
+		TriggerPattern(*Hero);
+		break;
+	}
+	if (PatternDuration <= 0.f) ClearPattern();
+}
+
+void ARogueliteEnemy::TriggerPattern(ARoguelitePlayerCharacter& Hero)
+{
+	const FVector Here = Hero.GetActorLocation();
+	const bool bRolling = Pattern == EPattern::Roll || Pattern == EPattern::Leg;
+	const bool bStrip = Pattern == EPattern::Beam || Pattern == EPattern::Arc || Pattern == EPattern::Vent;
+	FVector ImpactOrigin = PatternEnd;
+	if (bStrip) ImpactOrigin = FMath::ClosestPointOnSegment(Here, PatternStart, PatternEnd);
+	if (Pattern == EPattern::Beam) ImpactOrigin = PatternStart;
+	if (Pattern == EPattern::Roots)
+	{
+		for (const auto& Mark : RootMarks)
+		{
+			ARoguelitePresentation::Pulse(GetWorld(), Mark, RogueDanger::RootRadius, FLinearColor(1.3f,.51f,.1f), .2f);
+			ARoguelitePresentation::Tracer(GetWorld(), Mark, Mark + FVector(0,0,114), FLinearColor(2.f,.67f,.12f), .21f);
+			if (FVector::DistSquared2D(Mark, Here) < FVector::DistSquared2D(ImpactOrigin, Here)) ImpactOrigin = Mark;
+		}
+	}
+	else if (Pattern == EPattern::Beam)
+	{
+		for (int32 I = -1; I <= 1; ++I)
+			ARoguelitePresentation::Tracer(GetWorld(), PatternStart + FVector(0,0,70 + I*22),
+				PatternEnd + FVector(0,0,70 + I*22), FLinearColor(2.65f,.26f,.065f), .27f);
+	}
+	else if (bRolling)
+	{
+		const float D = FMath::Clamp((GetWorld()->GetTimeSeconds()-StrikeStarted) / PatternDuration, 0.f, 1.f);
+		const float Prior = FMath::Clamp((LastLinkAt-StrikeStarted) / PatternDuration, 0.f, D);
+		ImpactOrigin = FMath::Lerp(PatternStart, PatternEnd, D);
+		LastLinkAt = GetWorld()->GetTimeSeconds();
+		if (!RogueDanger::InStrip(Here, FMath::Lerp(PatternStart, PatternEnd, Prior), ImpactOrigin, PatternRadius)) return;
+	}
+	else if (!bStrip)
+	{
+		ARoguelitePresentation::Pulse(GetWorld(), PatternEnd + FVector(0,0,8), PatternRadius, FLinearColor(2.f,.44f,.08f), .29f);
+		if (Pattern == EPattern::Spikes)
+			for (int32 I=0; I<8; ++I)
+			{
+				const FVector Base = PatternEnd + FRotator(0,I*45,0).Vector()*108.f;
+				ARoguelitePresentation::Tracer(GetWorld(), Base, Base + FVector(0,0,134), FLinearColor(2.4f,.5f,.11f), .23f);
+			}
+		if (Pattern == EPattern::Seed) TryHitEscort(ImpactOrigin + FVector(0,0,35), PatternRadius, 180.f);
+	}
+	if (bAttackHitPlayer || !PatternContains(Here) || !HasLine(ImpactOrigin + FVector(0,0,42), Here, &Hero)) return;
+	if (Pattern == EPattern::Roots && !HasLine(SlamOrigin, Here, &Hero)) return;
+	bAttackHitPlayer = true;
+	HitHero(Hero, Pattern == EPattern::Leg || Pattern == EPattern::Step ? 5.f : TouchDamage,
+		ImpactOrigin, false, Pattern == EPattern::Beam);
+}
+
+void ARogueliteEnemy::UpdatePatternVisuals(float Now)
+{
+	if (Pattern == EPattern::Emerge && IsTelegraphing())
+	{
+		const float TravelPhase = FMath::Clamp((GetAttackProgress() - .54f) / .46f, 0.f, 1.f);
+		if (TravelPhase > 0.f)
+		{
+			const float Reach = FMath::Max(0.f, float(FVector::Dist2D(SlamOrigin, PatternEnd)) - 72.f);
+			const FVector Next = SlamOrigin + AttackDirection * (Reach * TravelPhase);
+			FHitResult Stop;
+			SetActorLocation(Next, true, &Stop);
+			if (Stop.bBlockingHit && Stop.GetActor() != UGameplayStatics::GetPlayerCharacter(this,0) &&
+				!HasLine(GetActorLocation(), PatternEnd + FVector(0,0,48), UGameplayStatics::GetPlayerCharacter(this,0)))
+				CancelCommittedAttack();
+		}
+		return;
+	}
+	const bool bSeed = Pattern == EPattern::Seed;
+	const bool bRolling = Pattern == EPattern::Leg || Pattern == EPattern::Roll;
+	const bool bArea = Pattern == EPattern::Arc || Pattern == EPattern::Vent;
+	if (!bSeed && !bRolling && !bArea) return;
+	if (bSeed != IsTelegraphing()) return;
+	if (!ActionVisual)
+	{
+		ActionVisual = AddModelBlock(RootComponent, FVector::ZeroVector, FVector(25), FLinearColor(1.f,.42f,.12f), FRotator::ZeroRotator, true);
+		ActionVisual->SetAbsolute(true,true,true);
+	}
+	if (!ActionVisual->IsVisible()) ActionVisual->SetVisibility(true, true);
+	auto* Mat = Cast<UMaterialInstanceDynamic>(ActionVisual->GetMaterial(0));
+	if (bSeed)
+	{
+		const float T = GetAttackProgress();
+		const FVector Start = SlamOrigin + FVector(0,0,36);
+		const FVector Next = FMath::Lerp(Start, PatternEnd + FVector(0,0,16), T) + FVector(0, 0, 4 * 285 * T * (1-T));
+		const FVector Previous = LastLinkAt <= AttackStarted ? Start : ActionVisual->GetComponentLocation();
+		FCollisionObjectQueryParams Terrain(ECC_WorldStatic);
+		Terrain.AddObjectTypesToQuery(ECC_WorldDynamic);
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(RogueLob), false, this);
+		FHitResult Hit;
+		if (!bPreviewSpecies && GetWorld()->SweepSingleByObjectType(Hit, Previous, Next, FQuat::Identity, Terrain, FCollisionShape::MakeSphere(11), Query))
+		{
+			ARoguelitePresentation::Impact(GetWorld(), Hit.ImpactPoint, Hit.ImpactNormal);
+			CancelCommittedAttack();
+			return;
+		}
+		LastLinkAt = Now;
+		ActionVisual->SetWorldLocationAndRotation(Next, FRotator(T*530,T*290,0));
+		ActionVisual->SetWorldScale3D(FVector(.29f));
+	}
+	else if (bRolling)
+	{
+		const float T = FMath::Clamp((Now-StrikeStarted)/PatternDuration, 0.f, 1.f);
+		const bool bWheel = Pattern == EPattern::Roll;
+		const FVector At = FMath::Lerp(PatternStart, PatternEnd, T) + FVector(0,0,85);
+		const float Pitch = bWheel ? -FMath::RadiansToDegrees(PatternTravel * T / 85.f) : 0.f;
+		ActionVisual->SetWorldLocationAndRotation(At, FRotator(Pitch, AttackDirection.Rotation().Yaw, 0));
+		ActionVisual->SetWorldScale3D(FVector(1.31f, PatternRadius * .017f, 1.31f));
+		if (Mat) Mat->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.12f,.23f,.06f));
+		if (ActionVisual->GetNumChildrenComponents() == 0)
+		{
+			// The luminous core sits inside a toothed drum or a piston claw. Bind
+			// these parts once, then propagate the actual swept pose from its hub.
+			const FLinearColor Steel(.13f,.18f,.22f), Brass(.81f,.48f,.13f), Edge(.9f,.88f,.74f);
+			if (bWheel)
+			{
+				for (float Side : {-1.f,1.f})
+				{
+					AddModelBlock(ActionVisual, {0,Side*48,0}, {106,9,106}, Steel);
+					AddModelBlock(ActionVisual, {0,Side*48,0}, {106,10,106}, Steel, FRotator(45,0,0));
+					AddModelBlock(ActionVisual, {0,Side*55,0}, {48,10,48}, Brass, FRotator(45,0,0));
+				}
+				for (int32 I=0; I<8; ++I)
+				{
+					const FRotator Around(I*45,0,0);
+					AddModelBlock(ActionVisual, Around.Vector()*56, {16,82,24}, I%2 ? Steel : Brass, Around);
+				}
+			}
+			else
+			{
+				AddModelBlock(ActionVisual, {-33,0,0}, {52,106,112}, Steel);
+				for (float Side : {-1.f,1.f})
+				{
+					AddModelBlock(ActionVisual, {1,Side*41,0}, {117,26,122}, Brass);
+					AddModelBlock(ActionVisual, {50,Side*36,0}, {44,17,104}, Edge, FRotator(0,-Side*29,0));
+				}
+				for (int32 I=0; I<3; ++I)
+				{
+					auto* Rod = AddModelBlock(ActionVisual, FVector::ZeroVector, FVector(30), I == 1 ? Edge : Steel);
+					Rod->SetAbsolute(true,true,true);
+				}
+			}
+		}
+		if (!bWheel)
+		{
+			const FVector Base = PatternStart + FVector(0,0,155);
+			const FVector Neck = At - AttackDirection * 48.f;
+			for (int32 I=0; I<3; ++I)
+			{
+				const FVector A = FMath::Lerp(Base,Neck,I/3.);
+				const FVector B = FMath::Lerp(Base,Neck,(I+1)/3.);
+				auto* Rod = ActionVisual->GetChildComponent(5+I);
+				Rod->SetWorldLocationAndRotation((A+B)*.5,(B-A).Rotation());
+				Rod->SetWorldScale3D(FVector((FVector::Distance(A,B)+12.)*.01, .52-.09*I, .52-.09*I));
+			}
+		}
+	}
+	else
+	{
+		ActionVisual->SetWorldLocationAndRotation((PatternStart + PatternEnd) * .5 + FVector(0,0,8), AttackDirection.Rotation());
+		ActionVisual->SetWorldScale3D(FVector(PatternTravel * .01f, PatternRadius * .02f, .08f));
+		if (Mat)
+		{
+			Mat->SetVectorParameterValue(TEXT("Tint"), Pattern == EPattern::Arc ? FLinearColor(.35f,.6f,2.2f) : FLinearColor(2.f,.42f,.06f));
+			Mat->SetScalarParameterValue(TEXT("Opacity"), .23f);
+		}
+		if (ActionVisual->GetNumChildrenComponents() == 0)
+		{
+			const FLinearColor Color = Pattern == EPattern::Arc ? FLinearColor(.35f,1.5f,2.7f) : FLinearColor(2.f,.63f,.12f);
+			for (int32 I=0; I<14; ++I)
+			{
+				auto* Jet = AddModelBlock(ActionVisual, FVector::ZeroVector, FVector(1), Color, FRotator::ZeroRotator, true);
+				Jet->SetAbsolute(true,true,true);
+			}
+		}
+		if (Now >= NextPulse)
+		{
+			NextPulse = Now + .058f;
+			for (int32 I=0; I<7; ++I)
+			{
+				const FVector Base = FMath::Lerp(PatternStart, PatternEnd, (I+.5f)/7.f);
+				const FVector Side = FVector(-AttackDirection.Y,AttackDirection.X,0) * (PatternRadius*.85f);
+				const float Flicker = FMath::Sin((Now - StrikeStarted) * 22.f + I*1.7f);
+				const float Height = Pattern == EPattern::Arc ? 55.f + 26.f*Flicker : 137.f + 33.f*Flicker;
+				const FVector Top = Base + FVector(0,0,Height) + Side * (.19f*Flicker);
+				for (int32 N=0; N<2; ++N)
+				{
+					const FVector Edge = N ? Base + Side : Base - Side;
+					auto* Jet = ActionVisual->GetChildComponent(2*I+N);
+					const float Width = Pattern == EPattern::Arc ? .062f : .16f;
+					Jet->SetWorldLocationAndRotation((Top+Edge)*.5,(Top-Edge).Rotation());
+					Jet->SetWorldScale3D(FVector(FVector::Dist(Top,Edge)*.01, Width, Width));
+				}
+			}
+		}
+	}
+}

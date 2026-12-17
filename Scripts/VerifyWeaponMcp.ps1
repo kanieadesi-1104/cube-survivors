@@ -1,5 +1,5 @@
 param([string]$Report = 'WeaponV5Published', [switch]$WithRoutes, [switch]$WithFlightMeshes,
-    [ValidateRange(1,65535)][int]$Port = 8000, [switch]$WithBalance, [switch]$WithJourney)
+    [ValidateRange(1,65535)][int]$Port = 8000, [switch]$WithBalance, [switch]$WithJourney, [switch]$AllRoguelite)
 if ($WithRoutes -and !$PSBoundParameters.ContainsKey('Report')) { $Report = 'BuildV6' }
 
 if ($WithFlightMeshes -and !$PSBoundParameters.ContainsKey('Report')) { $Report = 'MapV7' }
@@ -60,6 +60,10 @@ if ($WithBalance) {
     $balanceTests = @($available.tests | Where-Object { $_ -like 'Roguelite.V8.*' })
     if (!$balanceTests.Count) { throw 'No v8 editor automation tests registered.' }
     $tests += $balanceTests
+}
+if ($AllRoguelite) {
+    $tests = @($available.tests | Where-Object { $_ -like 'Roguelite.*' } | Sort-Object -Unique)
+    if (!$tests.Count -or !($tests -like 'Roguelite.Expedition.*')) { throw 'Expedition automation was not discovered.' }
 }
 foreach ($test in $tests) { if ($test -notin $available.tests) { throw "Editor test missing: $test" } }
 $run = (Invoke-UeTool $automation 'RunTests' @{ testNames = $tests }) | ConvertFrom-Json

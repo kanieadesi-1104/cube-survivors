@@ -1,4 +1,6 @@
 #include "RogueliteDungeon.h"
+#include "RogueliteExpedition.h"
+#include "RogueliteRegionPlans.h"
 #include "RogueliteBalanceV8.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteRegionSky.h"
@@ -22,17 +24,19 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "NavigationSystem.h"
+#include "NavigationData.h"
 #include "NavigationPath.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "TimerManager.h"
 
 namespace
 {
-    constexpr float Spacing = 4700;
+    using RogueRegion::Spacing;
     constexpr float DoorHalfWidth = 260;
     constexpr float WallHeight = 800;
-    constexpr int32 SitesPerPocket = 5;
+    using RogueRegion::SitesPerPocket;
     constexpr float SpawnWarningSeconds = .85f;
     const FIntPoint Directions[] = { FIntPoint(1,0), FIntPoint(0,1), FIntPoint(-1,0), FIntPoint(0,-1) };
     void Tint(UStaticMeshComponent* Mesh, const FLinearColor& Color)
@@ -44,123 +48,12 @@ namespace
     {
         return Rooms.IndexOfByPredicate([&](const FRogueliteRoom& Room) { return Room.Grid == Grid; });
     }
-    void AddRoom(TArray<FRogueliteRoom>& Rooms, const FIntPoint& Grid, ERogueliteRoomType Type, int32 Parent, bool Main)
-    {
-        FRogueliteRoom Room;
-        Room.Id = Rooms.Num(); Room.Grid = Grid; Room.Center = FVector(Grid.X * Spacing, Grid.Y * Spacing, 0);
-        Room.Type = Type; Room.bMainRoute = Main;
-        if (Parent != INDEX_NONE) { Room.Neighbors.Add(Parent); Rooms[Parent].Neighbors.Add(Room.Id); }
-        Rooms.Add(Room);
-    }
     ERogueliteEnemyType BossType(int32 Floor)
     {
-        return Floor == 1 ? ERogueliteEnemyType::Guard : Floor == 2 ? ERogueliteEnemyType::Stormcaller : ERogueliteEnemyType::IronRam;
-    }
-
-    int32 ThreatCost(ERogueliteEnemyType Type)
-    {
-        switch (Type)
-        {
-        case ERogueliteEnemyType::Bulwark:
-        case ERogueliteEnemyType::TideCaster: return 3;
-        case ERogueliteEnemyType::Runner:
-        case ERogueliteEnemyType::ForgeCharger:
-        case ERogueliteEnemyType::WindDiver:
-        case ERogueliteEnemyType::HoverArcher:
-        case ERogueliteEnemyType::Shooter: return 2;
-        default: return 1;
-        }
-    }
-
-    void PlanWave(FRogueliteRoom& Room, int32 Seed, int32 Floor, int32 Wave)
-    {
-        const bool bBossRoom = Room.Type == ERogueliteRoomType::Boss;
-        Room.WaveNumber = Wave;
-        Room.WaveCount = (Room.Type == ERogueliteRoomType::Start || Room.Type == ERogueliteRoomType::Passage) ? 0 : bBossRoom ? 2
-            : !Room.bMainRoute && Floor >= 2 ? 4 : Room.TemplateIndex == 1 && Room.Id != 1 ? 2 : 3;
-        Room.EnemyTypes.Reset();
-        Room.AnnouncedSpawns.Reset();
-        Room.NextSpawnIndex = 0;
-        Room.ReinforcementBlockedSince = -1;
-        Room.SpawnAt = 0;
-        if (Room.WaveCount == 0) { Room.WaveNumber = 0; Room.EnemyCount = Room.PendingEnemies = 0; return; }
-        if (bBossRoom && Wave == Room.WaveCount)
-            Room.EnemyTypes.Add(uint8(BossType(Floor)));
-        else
-        {
-            const int32 FormationSize[] = {5, 8, Room.WaveCount == 4 ? 9 : 5, 5};
-            const int32 Count = bBossRoom ? 3 + Floor : FormationSize[Wave-1] + Floor + (Room.bMainRoute ? 0 : 1);
-            FRandomStream Stream(uint32(Seed) ^ (uint32(Room.Id) * 982451653u) ^ uint32(Floor * 97 + Wave));
-            Room.FirstPocket = (Room.Id + Floor + Wave + (uint32(Seed) % 4)) % 4;
-            const int32 Ranged = Floor == 1 && Wave == 1 && Room.Id != 1 ? 0 : (Wave == 3 && Floor > 1 ? 2 : 1);
-            // The first room introduces a single marked dive after the ground-only opening.
-            // Later ordinary rooms mix a single flying foe into an existing slot.
-            const bool bFlightWave = !bBossRoom && (Wave == Room.WaveCount || Wave == 2);
-            const int32 FlightSlot = Ranged + (Floor >= 2 ? 2 : 1);
-            const int32 SupportPremium = (bFlightWave ? 1 : 0) + Ranged + (Floor == 2 && Ranged > 0 ? 1 : 0)
-                + (Floor == 3 ? 1 : 0) + (Wave >= 2 && Floor >= 2 ? 2 : 0);
-            Room.ThreatBudget = Count + SupportPremium + Stream.RandRange(1,2);
-            int32 Remaining = Room.ThreatBudget;
-            while (Remaining > 0 && Room.EnemyTypes.Num() < Count + 1)
-            {
-                const int32 Index = Room.EnemyTypes.Num();
-                ERogueliteEnemyType Type = ERogueliteEnemyType::Grunt;
-                if (bFlightWave && Index == FlightSlot)
-                    Type = Floor >= 2 && Wave == 2 ? ERogueliteEnemyType::HoverArcher : ERogueliteEnemyType::WindDiver;
-                else if (Index < Ranged) Type = Floor == 2 && Index == 0 ? ERogueliteEnemyType::TideCaster : ERogueliteEnemyType::Shooter;
-                else if (Index == Ranged && Floor == 3) Type = ERogueliteEnemyType::ForgeCharger;
-                else if (Index == Ranged + 1 && Wave >= 2 && Floor >= 2) Type = ERogueliteEnemyType::Bulwark;
-                else if (Floor == 1 && (Index == Ranged || Stream.FRand() < .42f)) Type = ERogueliteEnemyType::RuinsMite;
-                else if (Stream.FRand() < .35f) Type = ERogueliteEnemyType::Runner;
-                // Reserve one point for each remaining basic foe. Prefer a rusher if cheap picks
-                // would leave unused points in the final slots.
-                const int32 ReservedBasics = FMath::Max(0, Count - Index - 1) + (bFlightWave && Index < FlightSlot ? 1 : 0);
-                if (Type == ERogueliteEnemyType::Grunt && Remaining > Count + 1 - Index && Index > Ranged + 1)
-                    Type = ERogueliteEnemyType::Runner;
-                if (ThreatCost(Type) + ReservedBasics > Remaining) Type = ERogueliteEnemyType::Grunt;
-                Remaining -= ThreatCost(Type);
-                Room.EnemyTypes.Add(uint8(Type));
-            }
-        }
-        Room.EnemyCount = Room.PendingEnemies = Room.EnemyTypes.Num();
-    }
-
-    bool ValidGraph(const TArray<FRogueliteRoom>& Rooms)
-    {
-        if (Rooms.Num() < 7 || Rooms.Num() > 9) return false;
-        TSet<int32> Seen; TArray<int32> Pending = {0};
-        int32 MainCombat = 0, Bosses = 0; bool Fork = false;
-        while (Pending.Num())
-        {
-            const int32 Id = Pending.Pop(EAllowShrinking::No);
-            if (!Rooms.IsValidIndex(Id)) return false;
-            if (Seen.Contains(Id)) continue;
-            Seen.Add(Id);
-            for (int32 Next : Rooms[Id].Neighbors)
-            {
-                if (!Rooms.IsValidIndex(Next) || !Rooms[Next].Neighbors.Contains(Id)) return false;
-                const FIntPoint Delta = Rooms[Id].Grid - Rooms[Next].Grid;
-                if (FMath::Abs(Delta.X) + FMath::Abs(Delta.Y) != 1) return false;
-                Pending.Add(Next);
-            }
-        }
-        for (int32 Index = 0; Index < Rooms.Num(); ++Index)
-        {
-            const FRogueliteRoom& Room = Rooms[Index];
-            if (Room.Id != Index || Room.Neighbors.Num() > 4) return false;
-            if (Room.bMainRoute && Room.Type == ERogueliteRoomType::Combat) ++MainCombat;
-            if (Room.Type == ERogueliteRoomType::Boss) ++Bosses;
-            if (Room.Type == ERogueliteRoomType::Combat && Room.Neighbors.Num() >= 3) Fork = true;
-            for (int32 Other = Index + 1; Other < Rooms.Num(); ++Other) if (Room.Grid == Rooms[Other].Grid) return false;
-        }
-        const FRogueliteRoom* Boss = Rooms.FindByPredicate([](const auto& R) { return R.Type == ERogueliteRoomType::Boss; });
-        int32 EdgeEnds = 0;
-        for (const auto& Room : Rooms) EdgeEnds += Room.Neighbors.Num();
-        return Seen.Num() == Rooms.Num() && MainCombat == 3 && Bosses == 1 && Fork
-            && Boss->Neighbors.Num() == 1 && EdgeEnds == 2 * Rooms.Num();
+        using E = ERogueliteEnemyType;
+        return Floor == 1 ? E::Guard : Floor == 2 ? E::Stormcaller : Floor == 3 ? E::IronRam : E::ZeroCore;
     }
 }
-
 ARogueliteRoomDoor::ARogueliteRoomDoor()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -202,111 +95,32 @@ ARogueliteDungeon::ARogueliteDungeon()
     PrimaryActorTick.TickGroup = TG_PrePhysics;
 }
 
-bool ARogueliteDungeon::PreviewLayout(int32 Seed, TArray<FRogueliteRoom>& OutRooms, bool& bFallback, bool bForceFallback)
-{
-    FRandomStream Random(Seed);
-    bool Valid = false;
-    for (int32 Attempt = 0; Attempt < 32 && !Valid && !bForceFallback; ++Attempt)
-    {
-        OutRooms.Reset();
-        AddRoom(OutRooms, FIntPoint::ZeroValue, ERogueliteRoomType::Start, INDEX_NONE, true);
-        for (int32 Main = 1; Main <= 4; ++Main)
-        {
-            TArray<FIntPoint> Choices;
-            for (const FIntPoint& Direction : Directions)
-            {
-                FIntPoint Grid = OutRooms.Last().Grid + Direction;
-                if (AtGrid(OutRooms, Grid) == INDEX_NONE) Choices.Add(Grid);
-            }
-            if (Choices.IsEmpty()) break;
-            AddRoom(OutRooms, Choices[Random.RandRange(0, Choices.Num()-1)], Main == 4 ? ERogueliteRoomType::Boss : ERogueliteRoomType::Combat, Main-1, true);
-        }
-        if (OutRooms.Num() != 5) continue;
-        // The trail visits one extra encounter, then a quiet landmark, before rejoining the main road.
-        // Place the loop at the first fork so new players can choose it after their first reward.
-        const FIntPoint Spine = OutRooms[2].Grid - OutRooms[1].Grid;
-        const FIntPoint Side(-Spine.Y, Spine.X);
-        const int32 Preferred = Random.RandRange(0, 1) ? 1 : -1;
-        for (int32 Sign : {Preferred, -Preferred})
-        {
-            const FIntPoint Turn = Side * Sign;
-            const FIntPoint First = OutRooms[1].Grid + Turn;
-            const FIntPoint Second = OutRooms[2].Grid + Turn;
-            if (AtGrid(OutRooms, First) != INDEX_NONE || AtGrid(OutRooms, Second) != INDEX_NONE) continue;
-            AddRoom(OutRooms, First, ERogueliteRoomType::Combat, 1, false);
-            AddRoom(OutRooms, Second, ERogueliteRoomType::Passage, 5, false);
-            OutRooms[6].Neighbors.Add(2);
-            OutRooms[2].Neighbors.Add(6);
-            break;
-        }
-        if (OutRooms.Num() != 7) continue;
-        const int32 Total = Random.RandRange(7, 9);
-        while (OutRooms.Num() < Total)
-        {
-            TArray<TPair<int32,FIntPoint>> Choices;
-            // Attach all optional branches before the boss; no branch can bypass main-route combat.
-            for (int32 Parent = 1; Parent <= 3; ++Parent)
-                for (const FIntPoint& Direction : Directions)
-                {
-                    const FIntPoint Grid = OutRooms[Parent].Grid + Direction;
-                    if (AtGrid(OutRooms, Grid) == INDEX_NONE) Choices.Emplace(Parent, Grid);
-                }
-            if (Choices.IsEmpty()) break;
-            const auto Choice = Choices[Random.RandRange(0, Choices.Num()-1)];
-            AddRoom(OutRooms, Choice.Value, ERogueliteRoomType::Combat, Choice.Key, false);
-        }
-        Valid = ValidGraph(OutRooms);
-    }
-    bFallback = !Valid;
-    if (bFallback)
-    {
-        OutRooms.Reset();
-        AddRoom(OutRooms, FIntPoint(0,0), ERogueliteRoomType::Start, INDEX_NONE, true);
-        AddRoom(OutRooms, FIntPoint(1,0), ERogueliteRoomType::Combat, 0, true);
-        AddRoom(OutRooms, FIntPoint(2,0), ERogueliteRoomType::Combat, 1, true);
-        AddRoom(OutRooms, FIntPoint(3,0), ERogueliteRoomType::Combat, 2, true);
-        AddRoom(OutRooms, FIntPoint(4,0), ERogueliteRoomType::Boss, 3, true);
-        AddRoom(OutRooms, FIntPoint(1,1), ERogueliteRoomType::Combat, 1, false);
-        AddRoom(OutRooms, FIntPoint(2,1), ERogueliteRoomType::Passage, 5, false);
-        OutRooms[6].Neighbors.Add(2);
-        OutRooms[2].Neighbors.Add(6);
-    }
-    const int32 Rotation = Random.RandRange(0, 2);
-    for (FRogueliteRoom& Room : OutRooms)
-    {
-        Room.TemplateIndex = Room.Type == ERogueliteRoomType::Combat ? (Rotation + Room.Id) % 3 : 0;
-        if (Room.TemplateIndex == 1) Room.HalfExtent = FVector2D(2180, 1610);
-        if (Room.TemplateIndex == 2) Room.HalfExtent = FVector2D(1610, 2180);
-        PlanWave(Room, Seed, 1, 1);
-        // Four groups of ground sites. Melee can spawn on the inside edge and shooters behind them.
-        for (int32 Pocket = 0; Pocket < 4; ++Pocket)
-        {
-            const double X = (Pocket & 1 ? 1 : -1) * Room.HalfExtent.X;
-            const double Y = (Pocket & 2 ? 1 : -1) * Room.HalfExtent.Y;
-            for (FVector2D P : {FVector2D(.34,.12), FVector2D(.28,.61), FVector2D(.72,.48), FVector2D(.48,.83), FVector2D(.82,.82)})
-            {
-                // The deep footprint turns its terrain through 90 degrees. Keep the same safe
-                // clearances from parapets and furnace bodies in these room-local coordinates.
-                if (Room.TemplateIndex == 2) Swap(P.X, P.Y);
-                Room.SpawnPoints.Add(Room.Center + FVector(X * P.X, Y * P.Y, 70));
-            }
-        }
-    }
-    OutRooms[0].State = ERogueliteRoomState::Cleared; OutRooms[0].bDiscovered = true;
-    return ValidGraph(OutRooms);
-}
-
 void ARogueliteDungeon::Generate(ARogueliteGameMode* OwnerMode, int32 Seed)
 {
-    Mode = OwnerMode; RunSeed = Seed;
-    const int32 FloorSeed = int32(uint32(Seed) + uint32(FloorNumber - 1) * 2246822519u);
-    PreviewLayout(FloorSeed, Rooms, bUsedFallback, FParse::Param(FCommandLine::Get(), TEXT("fallbackmap")));
-    for (auto& Room : Rooms) PrepareWave(Room, 1);
-    BuildGeometry();
-    UpdateDoors();
-    UE_LOG(LogTemp, Display, TEXT("DUNGEON_LAYOUT version=7 floor=%d seed=%d rooms=%d fallback=%d signature=%s"), FloorNumber, FloorSeed, Rooms.Num(), bUsedFallback, *GetGenerationSignature());
+    if (!Rooms.IsEmpty() || !Geometry.IsEmpty()) DestroyFloor();
+    WedgeCount = 0;
+    bChartNextStation = bForgeEligible = false;
+    Mode = OwnerMode;
+    RunSeed = Seed;
+    FloorNumber = FMath::Clamp(RogueExpedition::StartRegion(this), 1, GetTotalFloors());
+    Depth = FMath::Clamp(RogueExpedition::Depth(this), 0, 5);
+    GenerateFloor(FParse::Param(FCommandLine::Get(), TEXT("fallbackmap")));
 }
 
+void ARogueliteDungeon::GenerateFloor(bool bForceFallback)
+{
+    if (!PreviewLayout(RunSeed, Rooms, bUsedFallback, bForceFallback, FloorNumber, bForgeEligible, Depth))
+    {
+        LastFailure = TEXT("区域结构验证失败");
+        UE_LOG(LogTemp, Error, TEXT("DUNGEON_LAYOUT invalid floor=%d seed=%d"), FloorNumber, RunSeed);
+        return;
+    }
+    if (bChartNextStation && FloorNumber == 3) Rooms[7].bCharted = true;
+    BuildGeometry();
+    UpdateDoors();
+    UE_LOG(LogTemp, Display, TEXT("DUNGEON_LAYOUT version=9 floor=%d seed=%d rooms=%d fallback=%d signature=%s"),
+        FloorNumber, RunSeed, Rooms.Num(), bUsedFallback, *GetGenerationSignature());
+}
 AActor* ARogueliteDungeon::MakeBox(const FVector& Location, const FVector& Size, float Yaw, const FLinearColor& Color)
 {
     return MakeBox(Location, Size, FRotator(0, Yaw, 0), Color);
@@ -329,13 +143,14 @@ AActor* ARogueliteDungeon::MakeBox(const FVector& Location, const FVector& Size,
 void ARogueliteDungeon::BuildGeometry()
 {
     if (AActor* SkyBackdrop = SpawnRogueliteRegionSky(*GetWorld(), FloorNumber)) Geometry.Add(SkyBackdrop);
-    const FLinearColor Wall = FloorNumber == 2 ? FLinearColor(.12f,.28f,.32f) : FloorNumber == 3 ? FLinearColor(.28f,.16f,.16f) : FLinearColor(FColor(105,112,91));
+    const FLinearColor Wall = IsFinalArena() ? FLinearColor(.075f,.115f,.18f) :
+        FloorNumber == 2 ? FLinearColor(.12f,.28f,.32f) : FloorNumber == 3 ? FLinearColor(.28f,.16f,.16f) : FLinearColor(FColor(105,112,91));
     const FLinearColor Trim = FloorNumber == 2 ? FLinearColor(.25f,.52f,.49f) : FloorNumber == 3 ? FLinearColor(.53f,.32f,.21f) : FLinearColor(FColor(159,143,106));
     // The five-metre forest rim clears jumps from the terrace and the full flight envelope.
-    const float RimHeight = FloorNumber == 1 ? 500.f : WallHeight;
+    const float RimHeight = IsFinalArena() ? 425.f : FloorNumber == 1 ? 500.f : WallHeight;
     for (FRogueliteRoom& Room : Rooms)
     {
-        const FLinearColor Floor = FloorNumber == 1 ? FLinearColor(.15f,.30f,.145f) :
+        const FLinearColor Floor = IsFinalArena() ? FLinearColor(.12f,.17f,.21f) : FloorNumber == 1 ? FLinearColor(.15f,.30f,.145f) :
             FloorNumber == 2 ? FLinearColor(.16f,.27f,.295f) : FLinearColor(.245f,.175f,.14f);
         MakeBox(Room.Center + FVector(0,0,-20), FVector(2 * Room.HalfExtent.X, 2 * Room.HalfExtent.Y,40), 0, Floor);
         for (const FIntPoint& Direction : Directions)
@@ -354,6 +169,7 @@ void ARogueliteDungeon::BuildGeometry()
             else MakeBox(Room.Center+Out*Edge+FVector(0,0,RimHeight*.5f), FVector(60,2 * Span + 60,RimHeight), Out.Rotation().Yaw, Wall);
         }
         BuildRegion(Room);
+        BuildServiceProps(Room);
     }
     for (FRogueliteRoom& Room : Rooms)
         for (int32 Next : Room.Neighbors)
@@ -367,6 +183,7 @@ void ARogueliteDungeon::BuildGeometry()
             const float CorridorLength = FVector::Dist2D(A, B) + 80;
             MakeBox(Mid+FVector(0,0,-20),FVector(CorridorLength,520,40),Out.Rotation().Yaw,Trim);
             for (int32 Sign : {-1,1}) MakeBox(Mid+Side*(Sign*290)+FVector(0,0,RimHeight*.5f),FVector(CorridorLength,60,RimHeight),Out.Rotation().Yaw,Wall);
+            BuildConnector(Room,Rooms[Next],Mid,CorridorLength);
             if (ARogueliteRoomDoor* Door = GetWorld()->SpawnActor<ARogueliteRoomDoor>())
             {
                 Door->Initialize(Doors.Num(),Room.Id,Next,Mid,Out.Rotation().Yaw,RimHeight,Trim);
@@ -384,13 +201,58 @@ void ARogueliteDungeon::BuildGeometry()
         UBoxComponent* Box = NewObject<UBoxComponent>(Bounds); Bounds->AddInstanceComponent(Box);
         Box->SetupAttachment(Bounds->GetRootComponent()); Box->SetBoxExtent(Extents.GetExtent());
         Box->SetCollisionEnabled(ECollisionEnabled::NoCollision); Box->SetCanEverAffectNavigation(false); Box->RegisterComponent(); Geometry.Add(Bounds);
-        if (UNavigationSystemV1* Nav=FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld())) Nav->OnNavigationBoundsUpdated(Bounds);
+        if (UNavigationSystemV1* Nav=FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
+        {
+            Nav->OnNavigationBoundsUpdated(Bounds);
+            const FBox Actual = Bounds->GetComponentsBoundingBox(true);
+            UE_LOG(LogTemp,Display,TEXT("REGION_NAV floor=%d seed=%d planned=%s volume=%s"),
+                FloorNumber,RunSeed,*Extents.ToCompactString(),*Actual.ToCompactString());
+            // An empty arena can finish world initialization before its first
+            // runtime bounds exist. Let queued geometry register before checking
+            // the default agent. Leave normal asynchronous builds untouched.
+            if (GetWorld()->IsGameWorld() && Mode)
+            {
+                FTimerHandle Probe;
+                GetWorld()->GetTimerManager().SetTimer(Probe,FTimerDelegate::CreateWeakLambda(this,
+                    [this,Volume=TWeakObjectPtr<ANavMeshBoundsVolume>(Bounds)]()
+                    {
+                        if (!Volume.IsValid() || Rooms.IsEmpty()) return;
+                        auto* System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+                        if (!System || System->IsNavigationBuildingLocked() || System->IsNavigationBuildInProgress()) return;
+                        FNavLocation At;
+                        if (System->ProjectPointToNavigation(Rooms[0].Center,At,FVector(90,90,160))) return;
+                        auto* Agent = System->GetDefaultNavDataInstance(FNavigationSystem::Create);
+                        UE_LOG(LogTemp,Display,TEXT("REGION_NAV initial rebuild floor=%d agent=%s registered=%d"),
+                            FloorNumber,*GetNameSafe(Agent),System->GetNavigationBounds().Num());
+                        if (Agent && Agent->SupportsRuntimeGeneration()) System->Build();
+                    }),.35f,false);
+            }
+        }
     }
 }
 
 void ARogueliteDungeon::StartRun()
 {
-    bStarted = true; CurrentRoomId = 0; ActiveRoomId = INDEX_NONE;
+    if (bStarted || Rooms.IsEmpty()) return;
+    const int32 RequestedFloor = FMath::Clamp(RogueExpedition::StartRegion(this),1,GetTotalFloors());
+    if (!IsFinalArena() && WedgeCount == 0 && FloorNumber != RequestedFloor)
+    {
+        DestroyFloor();
+        FloorNumber = RequestedFloor;
+        GenerateFloor(FParse::Param(FCommandLine::Get(),TEXT("fallbackmap")));
+    }
+    Depth = FMath::Clamp(RogueExpedition::Depth(this),0,5);
+    bStarted = true;
+    CurrentRoomId = 0;
+    ActiveRoomId = INDEX_NONE;
+    if (auto* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0)))
+    {
+        const FVector Forward = IsFinalArena() ? FVector::ForwardVector : Rooms[1].Center.GetSafeNormal2D();
+        if (auto* Controller = Player->GetController()) Controller->SetControlRotation(FRotator(-22.,Forward.Rotation().Yaw,0));
+        Player->SetActorRotation(Forward.Rotation());
+        if (IsFinalArena())
+            Player->SetActorLocation(Rooms[0].Center + FVector(-1500,0,100),false,nullptr,ETeleportType::TeleportPhysics);
+    }
 }
 
 int32 ARogueliteDungeon::FindRoom(const FVector& Position, float Margin) const
@@ -414,21 +276,36 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
             FinishPressureSample(Rooms[ActiveRoomId], TEXT("RunEnded"));
         return;
     }
-    if (bBossLootCollected)
+    TickScenery(DeltaSeconds);
+    if (bBossLootCollected && ActiveRoomId == INDEX_NONE)
     {
         bBossLootCollected = false;
-        if (FloorNumber == GetTotalFloors()) Mode->EndRun(true);
-        else if (FloorNumber == 1 && Mode->UsesJourneyFlow())
+        WedgeCount = FMath::Max(WedgeCount,FloorNumber);
+        bRegionExitReady = true;
+        SetEventMarker(Rooms[4]);
+        if (RogueExpedition::Challenge(this) == EExpeditionChallenge::Region)
+        {
+            Mode->EndRun(true);
+            return;
+        }
+        RogueExpedition::Checkpoint(this);
+        if (FloorNumber == 1 && Mode->UsesJourneyFlow())
         {
             bAwaitingRegionChoice = true;
             if (auto* PC = Cast<ARoguelitePlayerController>(Player->GetController())) PC->ShowRegionComplete();
         }
-        else AdvanceFloor(Player);
+        else Player->SetStatusMessage(FloorNumber == 3 ? TEXT("三枚定界楔已齐 · 前往中庭装置") : TEXT("定界楔已取得 · 前往金纹出口"));
         return;
     }
     if (bAwaitingRegionChoice) return;
-    const int32 Inside=FindRoom(Player->GetActorLocation());
-    if (Inside!=INDEX_NONE) CurrentRoomId=Inside;
+    const int32 Inside = FindRoom(Player->GetActorLocation());
+    if (Inside != TrialRoom && TrialRoom != INDEX_NONE) ReturnTrialWeapon(*Player);
+    if (Inside != CurrentRoomId && CurrentRoomId == 7 && !Station.bFreeHeal && !bStationReminder)
+    {
+        bStationReminder = true;
+        Player->SetStatusMessage(TEXT("驿站还有一次免费治疗，随时可折返"));
+    }
+    if (Inside != INDEX_NONE) CurrentRoomId = Inside;
     for (FRogueliteRoom& Room:Rooms) if (Room.bRetryNeedsExit && Inside!=Room.Id) Room.bRetryNeedsExit=false;
     if (ActiveRoomId==INDEX_NONE)
     {
@@ -445,11 +322,22 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
         if (Rooms.IsValidIndex(SafeInside))
         {
             FRogueliteRoom& Room=Rooms[SafeInside]; Room.bDiscovered=true;
-            if (Room.State==ERogueliteRoomState::Unvisited && !Room.bRetryNeedsExit) ActivateRoom(SafeInside,Player);
+            if (Room.State == ERogueliteRoomState::Unvisited && !Room.bRetryNeedsExit && !IsFinalArena())
+                ActivateRoom(SafeInside,Player);
+            if (bNeedsCheckpoint && IsSafeToSave())
+            {
+                bNeedsCheckpoint = false;
+                RogueExpedition::Checkpoint(this);
+            }
         }
         return;
     }
     FRogueliteRoom& Room=Rooms[ActiveRoomId]; StateElapsed+=DeltaSeconds;
+    if (Room.Type == ERogueliteRoomType::Event)
+    {
+        TickEvent(Room,*Player,DeltaSeconds);
+        if (!IsEventRunning() || Room.EventId == 1 || Room.EventId == 7 || Player->IsDead()) return;
+    }
     if (Room.State==ERogueliteRoomState::Sealing)
     {
         // The interior trigger is capsule-safe. Hold only the admission boundary until all gates finish.
@@ -466,7 +354,11 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
     }
     else if (Room.State==ERogueliteRoomState::Combat)
     {
+        CancelInvalidEscorts(Room);
         TickPressureSample(Room, Player, DeltaSeconds);
+        if (Room.Type == ERogueliteRoomType::Combat && !Room.bElite && Room.TemplateIndex == 6)
+            TickHazards(Room,*Player,DeltaSeconds);
+        if (Player->IsDead()) return;
         if (Room.PendingEnemies > 0 && GetAliveEnemyCount(Room.Id) < LivingEnemyLimit(Room))
             DeployRoom(Room);
         if (Room.State != ERogueliteRoomState::Combat) return;
@@ -478,7 +370,15 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
         if(Missing) { AbortDeployment(Room,TEXT("遭遇对象异常丢失，已开放重试通路")); return; }
         if (Room.bDeploymentComplete && Room.PendingEnemies==0 && GetAliveEnemyCount(Room.Id)==0 && StateElapsed>.42f)
         {
+            if (Room.Type == ERogueliteRoomType::Event)
+            {
+                if (Room.EventId == 2 && EscortHealth <= 0)
+                    ResolveEvent(Room,ERogueEventState::Failed,TEXT("记录员已撤离，伏击已清除"));
+                else if (Room.EventId == 6 || bEventWon) EventPrize(Room,*Player);
+                return;
+            }
             FinishPressureSample(Room, TEXT("Cleared"));
+            ResetHazards();
             if (Room.WaveNumber < Room.WaveCount)
             {
                 PrepareWave(Room, Room.WaveNumber + 1);
@@ -494,22 +394,39 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
     else if(Room.State==ERogueliteRoomState::Opening)
     {
         bool Ready=true; for(int32 Id:Room.DoorIds) Ready &= !Doors[Id]->IsMoving();
-        if(Ready)
-		{
-			Room.State=Room.bDeploymentComplete?ERogueliteRoomState::Cleared:ERogueliteRoomState::Unvisited;
-			ActiveRoomId=INDEX_NONE;
-
-		}
+        if (Ready)
+        {
+            Room.State = Room.bDeploymentComplete ? ERogueliteRoomState::Cleared : ERogueliteRoomState::Unvisited;
+            ActiveRoomId = INDEX_NONE;
+            if (Room.bRewardGranted && !Mode->IsRunOver()) RogueExpedition::Checkpoint(this);
+        }
     }
 }
 
 void ARogueliteDungeon::ActivateRoom(int32 RoomId, ARoguelitePlayerCharacter* Player)
 {
     FRogueliteRoom& Room=Rooms[RoomId];
-    if(Room.Type==ERogueliteRoomType::Start || Room.Type==ERogueliteRoomType::Passage) { Room.State=ERogueliteRoomState::Cleared; return; }
+    if (Room.Type != ERogueliteRoomType::Combat && Room.Type != ERogueliteRoomType::Boss)
+    {
+        Room.State = ERogueliteRoomState::Cleared;
+        if (auto* Target = RogueRegion::SpawnPracticeTarget(GetWorld(),Room)) Geometry.Add(Target);
+        if (Room.Type == ERogueliteRoomType::Shop)
+        {
+            Restock(*Player);
+            bNeedsCheckpoint = true;
+        }
+        if (Room.Type == ERogueliteRoomType::Event)
+        {
+            PrepareEventChoices(Room,*Player);
+            bNeedsCheckpoint = true;
+        }
+        return;
+    }
     PrepareWave(Room, 1);
     if(Room.Type==ERogueliteRoomType::Boss && !IsBossUnlocked()) { Player->SetStatusMessage(TEXT("先清理三个主路战斗房，再挑战守卫")); return; }
 
+    ResetHazards();
+    Player->BeginCombatRoom(Room.Type == ERogueliteRoomType::Combat && !Room.bElite);
     ActiveRoomId=RoomId; Room.State=ERogueliteRoomState::Sealing; Room.PendingEnemies=Room.EnemyCount;
     Room.bDeploymentComplete=false; Room.FailureReason.Empty(); StateElapsed=0;
     UpdateDoors(); Player->SetStatusMessage(TEXT("房门正在升起 · 准备战斗"));
@@ -523,27 +440,69 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
     if(!Nav || !Player) return false;
     FNavLocation PlayerFloor;
     if (!Nav->ProjectPointToNavigation(bStaging ? Room.Center : Player->GetActorLocation(), PlayerFloor, FVector(180,180,650))) return false;
-    const int32 Pockets = Room.EnemyCount > 8 ? 3 : 2;
-    const int32 SectorOrder[] = {0, 3, 1};
-    const int32 Pocket = (Room.FirstPocket + SectorOrder[Index % Pockets]) % 4;
+    const int32 Pockets = Depth >= 1 && Room.WaveNumber > 1 ? 4 : Room.EnemyCount > 8 ? 3 : 2;
+    const int32 SectorOrder[] = {0, 3, 1, 2};
+    const int32 Pocket = Room.FirstPocket ^ SectorOrder[Index % Pockets];
     const auto Type = Room.EnemyTypes.IsValidIndex(Index) ? ERogueliteEnemyType(Room.EnemyTypes[Index]) : ERogueliteEnemyType::Grunt;
-    const bool bRear = Type == ERogueliteEnemyType::Shooter || Type == ERogueliteEnemyType::TideCaster;
-    const int32 Slot = bRear ? SitesPerPocket - 1 : (Index / Pockets) % SitesPerPocket;
-    for(int32 Offset=0;Offset<Room.SpawnPoints.Num();++Offset)
+    if (Type == ERogueliteEnemyType::ZeroCore)
     {
-        const int32 CandidatePocket = (Pocket + Offset / SitesPerPocket) % 4;
-        const int32 CandidateSlot = (Slot + Offset) % SitesPerPocket;
-        const FVector Candidate=Room.SpawnPoints[CandidatePocket * SitesPerPocket + CandidateSlot]; FNavLocation Projected;
-        if(!Nav->ProjectPointToNavigation(Candidate,Projected,FVector(80,80,160))) continue;
-        if(FindRoom(Projected.Location)!=Room.Id || FVector::Dist2D(Projected.Location,Player->GetActorLocation())<440) continue;
-        const FVector Position=Projected.Location+FVector(0,0,70);
-        if (Reserved.ContainsByPredicate([&](const FVector& Other){return FVector::DistSquared2D(Other, Position) < FMath::Square(140.0);})) continue;
-        FCollisionQueryParams Query(SCENE_QUERY_STAT(DungeonSpawn),false);
-        Query.AddIgnoredActor(Player);
-        if(GetWorld()->OverlapBlockingTestByChannel(Position,FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(43,61),Query)) continue;
-        UNavigationPath* Path=Nav->FindPathToLocationSynchronously(GetWorld(),Projected.Location,PlayerFloor.Location);
-        if(!Path || !Path->IsValid() || Path->IsPartial()) continue;
-        OutLocation=Position; return true;
+        OutLocation = Room.Center + FVector(0,0,70);
+        return true;
+    }
+    using E = ERogueliteEnemyType;
+    auto Valid = [&](const FVector& Where)
+    {
+        FNavLocation Projected;
+        if (!Nav->ProjectPointToNavigation(Where,Projected,FVector(80,80,160)) ||
+            FindRoom(Projected.Location)!=Room.Id || FVector::Dist2D(Projected.Location,Player->GetActorLocation())<440) return false;
+        const FVector Position = Projected.Location+FVector(0,0,70);
+        if (Reserved.ContainsByPredicate([&](const FVector& Other){return FVector::DistSquared2D(Other,Position)<FMath::Square(140.0);})) return false;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(DungeonSpawn),false,Player);
+        if (GetWorld()->OverlapBlockingTestByChannel(Position,FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(43,61),Query)) return false;
+        auto* Path = Nav->FindPathToLocationSynchronously(GetWorld(),Projected.Location,PlayerFloor.Location);
+        if (!Path || !Path->IsValid() || Path->IsPartial()) return false;
+        OutLocation = Position;
+        return true;
+    };
+    // Regional roles prefer actual terrain. A blocked ledge, a moving hero or a
+    // missing nav link falls through to the same tested sites as the front line.
+    if (Room.Type == ERogueliteRoomType::Combat)
+    {
+        const double Bank = (Pocket & 2) ? 1. : -1.;
+        using F = RogueRegion::EFeature;
+        if (Type == E::SeedLobber || Type == E::TideCaster)
+        {
+            for (const auto& Shape : RogueRegion::Features(FloorNumber,Room))
+            {
+                if ((Shape.Type == F::Terrace && Type == E::SeedLobber) ||
+                    (Shape.Type == F::Quay && Type == E::TideCaster && Shape.Base.Y*Bank>0))
+                    if (Valid(Room.Center+Shape.Base+FVector(0,0,Shape.Size.Z))) return true;
+            }
+        }
+        else if (Type == E::Riveter || Type == E::RuinsMite)
+        {
+            for (const auto& Shape : RogueRegion::Features(FloorNumber,Room))
+            {
+                if (Shape.Base.Y*Bank<0 || (Type == E::Riveter ? Shape.Type!=F::Bench : Shape.Type!=F::Root)) continue;
+                const double Inward = Shape.Base.X>0 ? -1. : 1.;
+                if (Valid(Room.Center+Shape.Base+FVector(Inward*(Shape.Size.X*.5+149),0,0))) return true;
+            }
+        }
+        else if (Type == E::WaterAmbusher)
+        {
+            for (const double X : {.45,-.45,.17,-.17})
+                if (Valid(Room.Center+FVector(X*Room.HalfExtent.X,Bank*Room.HalfExtent.Y*.37,0)) &&
+                    OutLocation.Z<108.) return true;
+        }
+    }
+    const bool Rear = Type == E::Shooter || Type == E::TideCaster || Type == E::SeedLobber ||
+        Type == E::CoreMender || Type == E::BellKeeper || Type == E::MistMage;
+    const int32 Slot = Rear ? SitesPerPocket-1 : (Index/Pockets)%SitesPerPocket;
+    for (int32 Offset=0; Offset<Room.SpawnPoints.Num(); ++Offset)
+    {
+        const int32 CandidatePocket = (Pocket+Offset/SitesPerPocket)%4;
+        const int32 CandidateSlot = (Slot+Offset)%SitesPerPocket;
+        if (Valid(Room.SpawnPoints[CandidatePocket*SitesPerPocket+CandidateSlot])) return true;
     }
     return false;
 }
@@ -551,13 +510,15 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
 bool ARogueliteDungeon::FindFormationPoint(const FRogueliteRoom& Room, int32 Index, FVector& OutLocation, TConstArrayView<FVector> Reserved, bool bStaging) const
 {
     const bool bOriginal = FindSpawnPoint(Room, Index, OutLocation, Reserved, bStaging);
-    if (!RogueV8::UseBehavior() || Room.Type != ERogueliteRoomType::Combat) return bOriginal;
+    if (!RogueV8::UseBehavior() || Room.Type != ERogueliteRoomType::Combat || (Depth >= 1 && Room.WaveNumber > 1))
+        return bOriginal;
     // All first-floor main entrances need a readable approach, including the mixed
     // rooms reached after opening the first chest. Keep the existing enemy roster.
-    const bool bVanguard = Index == 0 && (!bStaging || (FloorNumber == 1 && Room.bMainRoute));
+    const bool bVanguard = Index == 0 && !Room.bElite && (!bStaging || (FloorNumber == 1 && Room.bMainRoute));
     const auto Type = ERogueliteEnemyType(Room.EnemyTypes[Index]);
     const bool bGroundMelee = Type == ERogueliteEnemyType::Grunt || Type == ERogueliteEnemyType::Runner ||
         Type == ERogueliteEnemyType::RuinsMite || Type == ERogueliteEnemyType::ForgeCharger || Type == ERogueliteEnemyType::Bulwark;
+    if (!bGroundMelee && Type != ERogueliteEnemyType::Shooter && Type != ERogueliteEnemyType::TideCaster) return bOriginal;
     if (!bVanguard && (!bGroundMelee || !bOriginal)) return bOriginal;
     return FindPressurePoint(Room, Index, OutLocation, Reserved, bStaging, bVanguard) || bOriginal;
 }
@@ -751,9 +712,10 @@ void ARogueliteDungeon::DeployRoom(FRogueliteRoom& Room)
         }
         Room.ReinforcementBlockedSince = -1;
         Room.AnnouncedSpawns = MoveTemp(Points);
-        Room.SpawnAt = GetWorld()->GetTimeSeconds() + SpawnWarningSeconds;
+        const float Notice = SpawnWarningSeconds * FMath::Max(1.f,RogueExpedition::WarningScale(this));
+        Room.SpawnAt = GetWorld()->GetTimeSeconds() + Notice;
         for (const FVector& P : Room.AnnouncedSpawns)
-            ARoguelitePresentation::SpawnWarning(GetWorld(), P - FVector(0,0,66), SpawnWarningSeconds);
+            ARoguelitePresentation::SpawnWarning(GetWorld(), P - FVector(0,0,66), Notice);
         return;
     }
     if (GetWorld()->GetTimeSeconds() < Room.SpawnAt) return;
@@ -768,7 +730,10 @@ void ARogueliteDungeon::DeployRoom(FRogueliteRoom& Room)
     for (const FVector& Location : Locations)
     {
         ARogueliteEnemy* Enemy=nullptr;
-        if(Room.Type==ERogueliteRoomType::Boss && Room.WaveNumber == Room.WaveCount) { if(Mode->SpawnBossAt(Location-FVector(0,0,70))) Enemy=Mode->GetBoss(); }
+        if (Room.Type == ERogueliteRoomType::Boss && Room.EnemyTypes[Room.NextSpawnIndex] == uint8(GetBossTypeForFloor()))
+        {
+            if (Mode->SpawnBossAt(Location-FVector(0,0,70))) Enemy = Mode->GetBoss();
+        }
         else
         {
             FActorSpawnParameters Params; Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
@@ -798,6 +763,20 @@ void ARogueliteDungeon::DeployRoom(FRogueliteRoom& Room)
 
 void ARogueliteDungeon::AbortDeployment(FRogueliteRoom& Room,const FString& Reason)
 {
+    ResetHazards();
+    if (Room.Type == ERogueliteRoomType::Event)
+    {
+        LastFailure = Reason;
+        StopEvent(Room);
+        Room.EventState = ERogueEventState::Available;
+        if (auto* Hero = HeroInRoom(Room.Id)) Hero->SetStatusMessage(TEXT("护卫部署中断 · 可重新尝试"));
+        return;
+    }
+    if (IsFinalArena())
+    {
+        bFinalConfirmed = false;
+        SetEventMarker(Room);
+    }
     FinishPressureSample(Room, TEXT("Retry"));
     for(const auto& Enemy:Room.Enemies)
 	{
@@ -805,7 +784,7 @@ void ARogueliteDungeon::AbortDeployment(FRogueliteRoom& Room,const FString& Reas
 		if(Enemy.IsValid()) Enemy->Destroy();
 	}
     Room.Enemies.Reset(); Room.PendingEnemies=Room.EnemyCount; Room.bDeploymentComplete=false;
-    Room.FailureReason=LastFailure=Reason; Room.bRetryNeedsExit=true; Room.State=ERogueliteRoomState::Opening;
+    Room.FailureReason=LastFailure=Reason; Room.bRetryNeedsExit=!IsFinalArena(); Room.State=ERogueliteRoomState::Opening;
     StateElapsed=0; UpdateDoors();
     if(auto* Player=Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0))) Player->SetStatusMessage(TEXT("遭遇暂不可用 · 房门已开放，请退出后重新进入"));
     UE_LOG(LogTemp,Warning,TEXT("DUNGEON_RECOVERY room=%d reason=%s reward=0"),Room.Id,*Reason);
@@ -816,49 +795,91 @@ bool ARogueliteDungeon::NotifyEnemyDefeated(ARogueliteEnemy* Enemy)
 	if (!Enemy || Enemy->IsAlive()) return false;
     const int32 Id=GetEnemyRoomId(Enemy);
     if(!Rooms.IsValidIndex(Id) || Id!=ActiveRoomId || DefeatedEnemies.Contains(Enemy)) return false;
+    if (Enemy->GetEnemyType() == ERogueliteEnemyType::ZeroCore)
+        bFinalDefeated = IsFinalArena() && bFinalConfirmed && Enemy->GetLockedWedges() == 3;
     DefeatedEnemies.Add(Enemy); StateElapsed=0; // Resolve on a later tick; player death wins simultaneous outcomes.
     CancelEnemyAttack(Enemy);
 	LastEnemyPositions.Remove(Enemy); EnemyStuckTime.Remove(Enemy);
     return true;
 }
 
-void ARogueliteDungeon::ClearRoom(FRogueliteRoom& Room,ARoguelitePlayerCharacter* Player)
+bool ARogueliteDungeon::SpawnReward(FRogueliteRoom& Room)
 {
-    if(!Player || Player->IsDead() || Mode->IsRunOver() || Room.State!=ERogueliteRoomState::Combat) return;
-    if (!Room.bRewardGranted)
-    {
-        FActorSpawnParameters Params;
-        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        const FVector ChestGround = Room.Center;
-        auto* Chest = GetWorld()->SpawnActor<ARogueliteChest>(ChestGround, FRotator::ZeroRotator, Params);
-        if (!Chest) return; // Keep state consistent; retry next tick.
-        const bool bBoss = Room.Type == ERogueliteRoomType::Boss;
-        FRandomStream Loot(uint32(RunSeed) ^ uint32(Room.Id * 15991 + FloorNumber * 7177));
-        const int32 Roll = Loot.RandRange(0,99);
-        int32 Tier = bBoss || Roll < 8 + FloorNumber * 2 ? 2 : Roll < 35 + FloorNumber * 6 ? 1 : 0;
-        if (FloorNumber == 1 && !bBoss) Tier = FMath::Min(Tier, 1); // First mastery belongs to the guardian.
-        if (FloorNumber == 1 && Room.Id == 1) RogueJourney::Complete(Player, ERogueLesson::Observe);
-        if (FloorNumber == 1 && Room.bMainRoute && !bBoss)
-        {
-            if (Room.Id == 1) Tier = 1;
-            if (Room.Id == 2) Tier = FMath::Max(1, Tier);
-        }
-        Chest->Configure(Tier, RunSeed, FloorNumber, Room.Id, bBoss);
-        Room.RewardChest = Chest;
-        if (bBoss) Chest->OnLootCollected.AddUObject(this, &ARogueliteDungeon::OnBossLootCollected);
-        Geometry.Add(Chest);
-        Room.bRewardGranted = true;
-        ++Room.RewardCount;
-        for (TActorIterator<ARogueliteHostileProjectile> Bolt(GetWorld()); Bolt; ++Bolt) Bolt->Destroy();
-        Player->AddExperience(6);
-        Player->SetStatusMessage(bBoss ? TEXT("首领已败 · 开启中央金箱完成本层") : TEXT("房间清空 · 中央宝箱已掉落，门已开启"));
-        ARoguelitePresentation::Sound(GetWorld(),TEXT("Upgrade"),ChestGround,.45f);
-        UE_LOG(LogTemp, Display, TEXT("DUNGEON_CLEAR floor=%d room=%d waves=%d tier=%d rewards=%d"), FloorNumber, Room.Id, Room.WaveCount, Tier, Room.RewardCount);
-    }
-    Room.State=ERogueliteRoomState::Opening; StateElapsed=0;
-    UpdateDoors();
+    if (Room.RewardChest.IsValid() || Room.bRewardClaimed || IsFinalArena()) return false;
+    FActorSpawnParameters Params;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    const bool bBoss = Room.Type == ERogueliteRoomType::Boss;
+    const FVector ChestGround = Room.Center + (FloorNumber == 2 ? FVector(0,0,12) : FVector::ZeroVector);
+    auto* Chest = GetWorld()->SpawnActor<ARogueliteChest>(ChestGround, FRotator::ZeroRotator, Params);
+    if (!Chest) return false;
+    FRandomStream Loot(int32(uint32(RunSeed) ^ uint32(Room.Id * 15991 + FloorNumber * 7177)));
+    const int32 Roll = Loot.RandRange(0,99);
+    int32 Tier = bBoss || Room.bElite || Roll < 8 + FloorNumber * 2 ? 2 : Roll < 35 + FloorNumber * 6 ? 1 : 0;
+    if (FloorNumber == 1 && !bBoss && !Room.bElite) Tier = FMath::Min(Tier, 1);
+    if (Room.Id == 1) Tier = 1;
+    if (Room.Id == 2) Tier = FMath::Max(1,Tier);
+    Chest->Configure(Tier, RunSeed, FloorNumber, Room.Id, bBoss, Room.bElite);
+    Room.RewardChest = Chest;
+    Chest->OnLootCollected.AddUObject(this, &ARogueliteDungeon::MarkLootClaimed, Room.Id);
+    Geometry.Add(Chest);
+    return true;
 }
 
+void ARogueliteDungeon::MarkLootClaimed(int32 RoomId)
+{
+    if (!Rooms.IsValidIndex(RoomId) || Rooms[RoomId].bRewardClaimed) return;
+    FRogueliteRoom& Room = Rooms[RoomId];
+    Room.bRewardClaimed = true;
+    if (Room.Type == ERogueliteRoomType::Boss) OnBossLootCollected();
+}
+
+bool ARogueliteDungeon::IsRewardClaimed(int32 RoomId) const
+{
+    if (!Rooms.IsValidIndex(RoomId)) return false;
+    const FRogueliteRoom& Room = Rooms[RoomId];
+    // The chest checkpoints the grant before its lid animation has finished.
+    return Room.bRewardClaimed || (Room.RewardChest.IsValid() && Room.RewardChest->IsRewardGranted());
+}
+
+int32 ARogueliteDungeon::GetWedgeCount() const
+{
+    return !IsFinalArena() && IsRewardClaimed(4) ? FloorNumber : WedgeCount;
+}
+
+void ARogueliteDungeon::ClearRoom(FRogueliteRoom& Room, ARoguelitePlayerCharacter* Player)
+{
+    if (!Player || Player->IsDead() || Mode->IsRunOver() || Room.State != ERogueliteRoomState::Combat ||
+        Room.bRewardGranted || Room.PendingEnemies > 0 || !Room.bDeploymentComplete || GetAliveEnemyCount(Room.Id) != 0) return;
+    if (IsFinalArena())
+    {
+        if (!bFinalDefeated)
+        {
+            AbortDeployment(Room,TEXT("界轴装甲尚未解除"));
+            return;
+        }
+        Room.State = ERogueliteRoomState::Cleared;
+        ActiveRoomId = INDEX_NONE;
+        Mode->EndRun(true);
+        return;
+    }
+    if (!SpawnReward(Room)) return;
+    const bool bBoss = Room.Type == ERogueliteRoomType::Boss;
+    Room.bRewardGranted = true;
+    ++Room.RewardCount;
+    Room.State = ERogueliteRoomState::Opening;
+    StateElapsed = 0;
+    UpdateDoors();
+    if (FloorNumber == 1 && Room.Id == 1) RogueJourney::Complete(Player, ERogueLesson::Observe);
+    Player->CollectRoomRewards(bBoss);
+    RogueExpedition::RoomCleared(this,FloorNumber,Room.Id,Room.bElite,bBoss);
+    Player->SetStatusMessage(bBoss ? TEXT("守卫已败 · 开启金箱取得定界楔") :
+        Room.bElite ? TEXT("精英已败 · 前往中央选择遗物") : TEXT("清场 · 20 金与 6 经验已入账，中央宝箱可领取"));
+    ARoguelitePresentation::Sound(GetWorld(),TEXT("Upgrade"),Room.Center,.45f);
+    UE_LOG(LogTemp, Display, TEXT("DUNGEON_CLEAR floor=%d room=%d waves=%d rewards=%d"),
+        FloorNumber, Room.Id, Room.WaveCount, Room.RewardCount);
+    if (GetClearedMainRooms() == 3 && RogueExpedition::Challenge(this) == EExpeditionChallenge::Timed)
+        Mode->EndRun(true);
+}
 void ARogueliteDungeon::UpdateDoors()
 {
     for(ARogueliteRoomDoor* Door:Doors)
@@ -875,6 +896,7 @@ void ARogueliteDungeon::RecoverEnemies(FRogueliteRoom& Room)
     for(int32 Index=0;Index<Room.Enemies.Num();++Index)
     {
         ARogueliteEnemy* Enemy=Room.Enemies[Index].Get(); if(!Enemy || !Enemy->IsAlive()) continue;
+        if (Enemy->GetEnemyType() == ERogueliteEnemyType::ZeroCore) continue;
         const FVector Position=Enemy->GetActorLocation(), Delta=Position-Room.Center;
         const bool Outside=FMath::Abs(Delta.X)>Spacing *.5 || FMath::Abs(Delta.Y)>Spacing *.5 || Delta.Z<20 || Delta.Z>450;
         float& Stuck=EnemyStuckTime.FindOrAdd(Enemy);
@@ -902,7 +924,8 @@ int32 ARogueliteDungeon::GetWaveCount() const
 }
 FString ARogueliteDungeon::GetFloorName() const
 {
-    return FloorNumber == 1 ? TEXT("石门遗迹") : FloorNumber == 2 ? TEXT("潮汐回廊") : TEXT("赤铁熔炉");
+    return FloorNumber == 1 ? TEXT("石门遗迹") : FloorNumber == 2 ? TEXT("潮汐回廊") :
+        FloorNumber == 3 ? TEXT("赤铁熔炉") : TEXT("界轴中庭");
 }
 ERogueliteEnemyType ARogueliteDungeon::GetBossTypeForFloor() const
 {
@@ -910,14 +933,15 @@ ERogueliteEnemyType ARogueliteDungeon::GetBossTypeForFloor() const
 }
 void ARogueliteDungeon::PrepareWave(FRogueliteRoom& Room, int32 Wave)
 {
-    PlanWave(Room, RunSeed, FloorNumber, Wave);
+    PreviewWave(Room, RunSeed, FloorNumber, Wave, Depth);
 }
 void ARogueliteDungeon::OnBossLootCollected()
 {
     bBossLootCollected = true;
 }
-void ARogueliteDungeon::AdvanceFloor(ARoguelitePlayerCharacter* Player)
+void ARogueliteDungeon::DestroyFloor()
 {
+    ResetHazards();
     for (const auto& Room : Rooms)
         for (const auto& Foe : Room.Enemies) if (Foe.IsValid()) Foe->Destroy();
     for (AActor* Actor : Geometry) if (IsValid(Actor)) Actor->Destroy();
@@ -931,16 +955,37 @@ void ARogueliteDungeon::AdvanceFloor(ARoguelitePlayerCharacter* Player)
     DefeatedEnemies.Reset();
     LastFailure.Empty();
     StateElapsed = RecoveryTimer = 0;
+    Rooms.Reset();
+    MovingProps.Reset();
+    AttackReservations.Reset();
+    AttackQueue.Reset();
     bStarted = false;
-    Player->ResetFloorRewards();
-    ++FloorNumber;
-    Generate(Mode, RunSeed);
-    StartRun();
-    Player->GetCharacterMovement()->StopMovementImmediately();
-    Player->SetActorLocation(Rooms[0].Center + FVector(0,0,110), false, nullptr, ETeleportType::TeleportPhysics);
-    Player->SetStatusMessage(FString::Printf(TEXT("抵达第 %d 层 · %s"), FloorNumber, *GetFloorName()));
+    bAwaitingRegionChoice = bBossLootCollected = bRegionExitReady = false;
+    bFinalConfirmed = bFinalDefeated = bStationReminder = bNeedsCheckpoint = false;
+    Station = {};
+    TrialRoom = ActiveRoomId = INDEX_NONE;
+    CurrentRoomId = 0;
+    SceneryClock = 0;
 }
 
+void ARogueliteDungeon::AdvanceFloor(ARoguelitePlayerCharacter* Player)
+{
+    if (!Player || ActiveRoomId != INDEX_NONE || !bRegionExitReady || IsFinalArena() || GetWedgeCount() < FloorNumber) return;
+    RogueExpedition::Checkpoint(this);
+    WedgeCount = FloorNumber;
+    DestroyFloor();
+    Player->ResetFloorRewards();
+    ++FloorNumber;
+    bForgeEligible = false;
+    for (int32 I=0; I<18; ++I) bForgeEligible |= Player->GetCircuitRank(I) == 1;
+    GenerateFloor(FParse::Param(FCommandLine::Get(),TEXT("fallbackmap")));
+    Player->GetCharacterMovement()->StopMovementImmediately();
+    Player->SetActorLocation(FVector(0,0,100), false, nullptr, ETeleportType::TeleportPhysics);
+    StartRun();
+    Player->SetStatusMessage(IsFinalArena() ? TEXT("界轴中庭 · 检查构筑，确认后启动机枢") :
+        FString::Printf(TEXT("抵达第 %d 区 · %s"), FloorNumber, *GetFloorName()));
+    RogueExpedition::Checkpoint(this);
+}
 int32 ARogueliteDungeon::GetAliveEnemyCount(int32 RoomId) const
 {
     int32 Count=0; if(Rooms.IsValidIndex(RoomId)) for(const auto& Enemy:Rooms[RoomId].Enemies) if(Enemy.IsValid() && Enemy->IsAlive()) ++Count; return Count;
@@ -953,7 +998,14 @@ int32 ARogueliteDungeon::GetEnemyRoomId(const ARogueliteEnemy* Enemy) const
 }
 bool ARogueliteDungeon::IsEnemyActiveForPlayer(const ARogueliteEnemy* Enemy) const
 {
-    return Enemy && Enemy->IsAlive() && Rooms.IsValidIndex(ActiveRoomId) && Rooms[ActiveRoomId].State==ERogueliteRoomState::Combat && GetEnemyRoomId(Enemy)==ActiveRoomId;
+    if (!IsValid(Enemy) || !Enemy->IsAlive()) return false;
+    if (Enemy->IsTrainingDummy())
+        return ActiveRoomId == INDEX_NONE && Rooms.IsValidIndex(CurrentRoomId) &&
+            (CurrentRoomId == 7 || Rooms[CurrentRoomId].EventId == 0) &&
+            FindRoom(Enemy->GetActorLocation()) == CurrentRoomId;
+    if (Enemy->GetEnemyType() == ERogueliteEnemyType::Device) return Enemy->CanTakeCombatHit();
+    return Rooms.IsValidIndex(ActiveRoomId) && Rooms[ActiveRoomId].State == ERogueliteRoomState::Combat &&
+        GetEnemyRoomId(Enemy) == ActiveRoomId;
 }
 bool ARogueliteDungeon::CanPlayerAttack() const
 {
@@ -965,60 +1017,94 @@ int32 ARogueliteDungeon::GetClearedMainRooms() const
 }
 FString ARogueliteDungeon::GetGenerationSignature() const
 {
-    FString Value = FString::Printf(TEXT("v7-f%d"), FloorNumber);
+    FString Value = FString::Printf(TEXT("v9-f%d-d%d"),FloorNumber,Depth);
     for (const auto& Room : Rooms)
     {
-        Value += FString::Printf(TEXT("|%d:%d,%d:%d:%d"), Room.Id, Room.Grid.X, Room.Grid.Y, int32(Room.Type), Room.TemplateIndex);
+        Value += FString::Printf(TEXT("|%d:%d,%d:%d:%d:%d"), Room.Id, Room.Grid.X, Room.Grid.Y,
+            int32(Room.Type), Room.TemplateIndex,Room.EventId);
         for (int32 Next : Room.Neighbors) Value += FString::Printf(TEXT("n%d"), Next);
     }
     return Value;
 }
-bool ARogueliteDungeon::ValidateLayout() const { return ValidGraph(Rooms) && Doors.Num()==Rooms.Num(); }
+bool ARogueliteDungeon::ValidateLayout() const
+{
+    if (!RogueRegion::ValidateGraph(Rooms) || Doors.Num() != (IsFinalArena() ? 0 : Rooms.Num()+1)) return false;
+    for (const FRogueliteRoom& Room : Rooms)
+    {
+        TSet<int32> Seen;
+        for (int32 Id : Room.DoorIds)
+        {
+            if (!Doors.IsValidIndex(Id) || !IsValid(Doors[Id].Get())) return false;
+            const auto* Door = Doors[Id].Get();
+            const int32 Other = Door->RoomA == Room.Id ? Door->RoomB : Door->RoomB == Room.Id ? Door->RoomA : INDEX_NONE;
+            if (!Room.Neighbors.Contains(Other) || Seen.Contains(Other) || !Rooms[Other].DoorIds.Contains(Id)) return false;
+            Seen.Add(Other);
+        }
+        if (Seen.Num() != Room.Neighbors.Num()) return false;
+    }
+    return true;
+}
 bool ARogueliteDungeon::ValidateNavigation() const
 {
-    auto* Nav=FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()); if(!Nav) return false;
-    auto NotReady = [&](const TCHAR* Check, int32 Id, const FVector& P)
+    auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+    auto NotReady = [&](const TCHAR* Reason, int32 Id, const FVector& Point, FVector From = FVector::ZeroVector)
     {
-        if (FParse::Param(FCommandLine::Get(), TEXT("v7audit")))
+        static double NextReport = 0;
+        if (FPlatformTime::Seconds() >= NextReport)
         {
-            static double NextReport = 0;
-            if (FPlatformTime::Seconds() >= NextReport)
-            {
-                UE_LOG(LogTemp, Display, TEXT("REGION_NAV waiting=%s floor=%d id=%d point=%s"),Check,FloorNumber,Id,*P.ToCompactString());
-                NextReport = FPlatformTime::Seconds() + 3;
-            }
+            const auto* Data = Nav ? Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate) : nullptr;
+            const FBox Bounds = Data ? Data->GetBounds() : FBox(ForceInit);
+            FNavLocation Closest;
+            const bool Found = Nav && Nav->ProjectPointToNavigation(Point,Closest,FVector(500,500,500));
+            UE_LOG(LogTemp,Display,TEXT("REGION_NAV waiting=%s floor=%d id=%d point=%s from=%s nearest=%s seed=%d generating=%d data=%s bounds=%s"),
+                Reason,FloorNumber,Id,*Point.ToCompactString(),*From.ToCompactString(),
+                Found ? *Closest.Location.ToCompactString() : TEXT("none"),RunSeed,
+                int32(Nav && Nav->IsNavigationBuildInProgress()),*GetNameSafe(Data),*Bounds.ToCompactString());
+            NextReport = FPlatformTime::Seconds() + 3;
         }
         return false;
     };
-    // Closed boss gates intentionally split the graph. Validate every room's walkable spawn/entry region.
-    for(const auto& Room:Rooms)
+    if (!Nav || !Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate))
+        return NotReady(TEXT("navigation-system"),INDEX_NONE,FVector::ZeroVector);
+    auto Connected = [&](FVector A,FVector B)
     {
-        FNavLocation Center; if(!Nav->ProjectPointToNavigation(Room.Center,Center,FVector(80,80,160))) return NotReady(TEXT("room-center"),Room.Id,Room.Center);
+        // Recast can return an empty path when both ends project to one point.
+        if (FVector::DistSquared(A,B)<=1.) return true;
+        const auto* Path = Nav->FindPathToLocationSynchronously(GetWorld(),A,B);
+        return Path && Path->IsValid() && !Path->IsPartial();
+    };
+    // Closed boss gates intentionally split the graph. Every other projected
+    // spawn, room centre and corridor segment must have a complete path.
+    for (const auto& Room : Rooms)
+    {
+        FNavLocation Center;
+        if (!Nav->ProjectPointToNavigation(Room.Center,Center,FVector(80,80,160)))
+            return NotReady(TEXT("room-center"),Room.Id,Room.Center);
         for (const FVector& Point : Room.SpawnPoints)
         {
             FNavLocation End;
-            if (!Nav->ProjectPointToNavigation(Point,End,FVector(100,100,160))) return NotReady(TEXT("spawn-projection"),Room.Id,Point);
-            // Both projections succeeded; an identical nav location needs no traversal.
-            // Recast may return no valid path for a zero-length request.
-            if (FVector::DistSquared(Center.Location,End.Location)<=1.0) continue;
-            UNavigationPath* Path=Nav->FindPathToLocationSynchronously(GetWorld(),Center.Location,End.Location);
-            if (!Path || !Path->IsValid() || Path->IsPartial()) return NotReady(TEXT("spawn-path"),Room.Id,Point);
+            if (!Nav->ProjectPointToNavigation(Point,End,FVector(100,100,160)))
+                return NotReady(TEXT("spawn-projection"),Room.Id,Point);
+            if (!Connected(Center.Location,End.Location))
+                return NotReady(TEXT("spawn-path"),Room.Id,End.Location,Center.Location);
         }
     }
-	for (const ARogueliteRoomDoor* Door : Doors)
-	{
-		const FVector Direction = (Rooms[Door->RoomB].Center-Rooms[Door->RoomA].Center).GetSafeNormal2D();
-		const FVector Points[] = {Rooms[Door->RoomA].Center, Door->Ground-Direction*100, Door->Ground+Direction*100, Rooms[Door->RoomB].Center};
-		for (int32 Segment=0; Segment<3; ++Segment)
-		{
-			if (Segment==1 && !Door->IsOpen()) continue; // A closed gate is an intentional navigation barrier.
-			FNavLocation Start,End;
-			if (!Nav->ProjectPointToNavigation(Points[Segment],Start,FVector(50,50,160)) || !Nav->ProjectPointToNavigation(Points[Segment+1],End,FVector(50,50,160))) return NotReady(TEXT("gate-projection"),Door->Id,Points[Segment]);
-			if (FVector::DistSquared(Start.Location,End.Location)<=1.0) continue;
-			UNavigationPath* Path=Nav->FindPathToLocationSynchronously(GetWorld(),Start.Location,End.Location);
-			if (!Path || !Path->IsValid() || Path->IsPartial()) return NotReady(TEXT("gate-path"),Door->Id,Points[Segment]);
-		}
-	}
+    for (const ARogueliteRoomDoor* Door : Doors)
+    {
+        const FVector Direction = (Rooms[Door->RoomB].Center-Rooms[Door->RoomA].Center).GetSafeNormal2D();
+        const FVector Points[] = {Rooms[Door->RoomA].Center,Door->Ground-Direction*100,
+            Door->Ground+Direction*100,Rooms[Door->RoomB].Center};
+        FNavLocation Previous;
+        for (int32 I=0; I<4; ++I)
+        {
+            FNavLocation Here;
+            if (!Nav->ProjectPointToNavigation(Points[I],Here,FVector(50,50,160)))
+                return NotReady(TEXT("gate-projection"),Door->Id,Points[I]);
+            if (I && (I!=2 || Door->IsOpen()) && !Connected(Previous.Location,Here.Location))
+                return NotReady(TEXT("gate-path"),Door->Id,Here.Location,Previous.Location);
+            Previous = Here;
+        }
+    }
     return true;
 }
 bool ARogueliteDungeon::DebugFailNextDeployment()

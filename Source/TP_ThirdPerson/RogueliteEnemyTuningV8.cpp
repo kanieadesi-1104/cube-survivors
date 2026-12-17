@@ -12,8 +12,9 @@ const FRogueEnemySpecV8& RogueEnemyV8::Spec(ERogueliteEnemyType Type)
 const FRogueEnemyAttackRowV8& RogueEnemyV8::Attack(ERogueliteEnemyType Type, bool bRamCharge, bool bCleave)
 {
     const auto& Row = Spec(Type);
-    if (bRamCharge && Type == ERogueliteEnemyType::IronRam) return Row.RamCharge;
-    if (bCleave && (Type == ERogueliteEnemyType::IronRam || Type == ERogueliteEnemyType::Guard)) return Row.GuardCleave;
+    if (bRamCharge && (Type == ERogueliteEnemyType::IronRam || Type == ERogueliteEnemyType::ZeroCore)) return Row.RamCharge;
+    if (bCleave && (Type == ERogueliteEnemyType::IronRam || Type == ERogueliteEnemyType::Guard
+        || Type == ERogueliteEnemyType::Stormcaller || Type == ERogueliteEnemyType::ZeroCore)) return Row.GuardCleave;
     return Row.NormalAttack;
 }
 

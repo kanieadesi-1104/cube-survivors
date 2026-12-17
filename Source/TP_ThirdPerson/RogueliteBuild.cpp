@@ -1,5 +1,8 @@
 #include "RogueliteMVP.h"
 #include "RogueliteJourney.h"
+#include "RogueliteExpedition.h"
+#include "RoguelitePresentation.h"
+#include "EngineUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -11,7 +14,7 @@ namespace
 
 const FRogueliteRouteRow* ARoguelitePlayerCharacter::FindRouteRow(ERogueRoute ID, int32 Rank) const
 {
-    if (!RouteTable || ID == ERogueRoute::None || Rank < 0 || Rank > 2) return nullptr;
+    if (!RouteTable || ID == ERogueRoute::None || int32(ID) > 4 || Rank < 0 || Rank > 2) return nullptr;
     const FName Key(*(FString(RouteIds[static_cast<int32>(ID)]) + RankSuffix[Rank]));
     return RouteTable->FindRow<FRogueliteRouteRow>(Key, TEXT("Chest rewards"));
 }
@@ -25,104 +28,193 @@ const FRogueliteRouteRow* ARoguelitePlayerCharacter::ActiveRoute() const
     return Row && (Row->WeaponMask & (1 << WeaponIndex)) ? Row : nullptr;
 }
 
-FRogueliteOffer ARoguelitePlayerCharacter::QuoteChest(int32 Tier, int32 Seed, int32 Floor, int32 Room, bool bBoss) const
+int32 ARoguelitePlayerCharacter::MissingWeapon(int32 Preferred) const
+{
+    const int32 First = Role == ERogueliteRole::Swordfighter ? 0 : 3;
+    if (Preferred >= First && Preferred < First + 3 && !IsWeaponUnlocked(Preferred)) return Preferred;
+    for (int32 I = First; I < First + 3; ++I) if (!IsWeaponUnlocked(I)) return I;
+    return -1;
+}
+
+FRogueliteOffer ARoguelitePlayerCharacter::QuoteChest(int32 Tier, int32 Seed, int32 Floor, int32 Room, bool bBoss, bool bElite) const
 {
     FRogueliteOffer Offer;
     Offer.Revision = RewardRevision;
+    Offer.bGuardian = bBoss;
     const bool Sword = Role == ERogueliteRole::Swordfighter;
-    if (bBoss && Floor >= 3)
+    uint32 Key = HashCombineFast(GetTypeHash(Seed), GetTypeHash(Floor));
+    Key = HashCombineFast(Key, GetTypeHash(Room));
+    Key = HashCombineFast(Key, GetTypeHash(Tier * 2 + (Sword ? 0 : 1)));
+    FRandomStream Random(int32(Key ^ 0x3a1052u));
+    if (bElite)
     {
-        Offer.Kind = ERogueOfferKind::Victory;
-        Offer.Count = 1;
-        Offer.Labels[0] = TEXT("完成冒险");
-        Offer.Extra = GetRouteReadout();
+        Offer.Kind = ERogueOfferKind::Relic;
+        TArray<int32> Choices;
+        for (int32 I = 0; I < 4; ++I) Choices.Add((FMath::Clamp(Floor, 1, 3) - 1) * 4 + I);
+        bool bCompensation = false;
+        for (int32 I = 0; I < 2; ++I)
+        {
+            const int32 Pick = Random.RandRange(0, Choices.Num() - 1);
+            const int32 Id = Choices[Pick];
+            Choices.RemoveAtSwap(Pick);
+            if (Combat.Relic == Id) { bCompensation = true; continue; }
+            const int32 Slot = Offer.Count++;
+            Offer.Choices[Slot] = Id;
+            Offer.Labels[Slot] = RelicLabel(Id);
+            Offer.Details[Slot] = RelicDescription(Id);
+        }
+        if (Combat.Relic != -1 || bCompensation)
+        {
+            const int32 Slot = Offer.Count++;
+            Offer.Choices[Slot] = FRogueliteOffer::RetainRelic;
+            Offer.Labels[Slot] = TEXT("保留旧物 · 领取 60 金");
+            Offer.Details[Slot] = FString::Printf(TEXT("继续佩戴%s。%s"), *RelicLabel(Combat.Relic), *RelicDescription(Combat.Relic));
+            Offer.Extra = FString::Printf(TEXT("当前佩戴 · %s　%s"), *RelicLabel(Combat.Relic), *RelicDescription(Combat.Relic));
+        }
         return Offer;
     }
-    if (Tier > 0 && !bChestTechnique) Offer.Extra = Sword ? TEXT("长刃击退") : TEXT("子弹穿透");
-    if (Tier == 2 && !bChestMastery)
-    {
-        if (!Offer.Extra.IsEmpty()) Offer.Extra += TEXT("  ·  ");
-        Offer.Extra += Sword ? TEXT("三击剑气／六刺回体") : TEXT("每五发弹射");
-    }
-    if (Tier > 0 && (Route == ERogueRoute::None || !Advance))
+    if (!bBoss && Tier > 0 && (Route == ERogueRoute::None || !Advance))
     {
         const bool First = Route == ERogueRoute::None;
         Offer.Kind = First ? ERogueOfferKind::Route : ERogueOfferKind::Advance;
-        if (!First)
-        {
-            if (!Offer.Extra.IsEmpty()) Offer.Extra += TEXT("  ·  ");
-            const TCHAR* NewWeapon = Route == ERogueRoute::Sweep ? TEXT("小刀") : Route == ERogueRoute::Stab ? TEXT("太刀") :
-                Route == ERogueRoute::Precision ? TEXT("冲锋枪") : TEXT("步枪");
-            Offer.Extra += FString::Printf(TEXT("%s收入武器栏"), NewWeapon);
-        }
+        Offer.Extra = First ? TEXT("本局路线固定。下一只合格宝箱可选择进阶。") : TEXT("保留基础路线，选择一项进阶。");
         for (int32 I = 0; I < 2; ++I)
         {
             const ERogueRoute ID = First ? static_cast<ERogueRoute>((Sword ? 1 : 3) + I) : Route;
             const auto* Row = FindRouteRow(ID, First ? 0 : I + 1);
             if (!Row) { Offer.Count = 0; return Offer; }
             Offer.Choices[I] = First ? static_cast<int32>(ID) : I + 1;
-            Offer.Labels[I] = FString::Printf(TEXT("%s · %s　%s"), *Row->Title, *Row->Weapons, *Row->Description);
+            Offer.Labels[I] = FString::Printf(TEXT("%s · %s"), *Row->Title, *Row->Weapons);
+            Offer.Details[I] = Row->Description;
+            const int32 Grant = MissingWeapon(Row->Unlock);
+            if (Grant >= 0) Offer.Details[I] += TEXT("\n获得 ") + WeaponLabel(Grant, 0);
+            if (First && !(Row->WeaponMask & (1 << WeaponIndex)))
+                Offer.Details[I] += TEXT(" · 自动切至 ") + WeaponLabel(Row->Unlock, Combat.Variants[Row->Unlock]);
             ++Offer.Count;
         }
         return Offer;
     }
+    if (bBoss && !bChestMastery)
+        Offer.Extra = Sword ? TEXT("同时获得精通 · 长刃三击剑气，短刃六刺回体。解锁爆发。") :
+            TEXT("同时获得精通 · 每第五发命中后弹射 50% 伤害。解锁爆发。");
+
+    // Shuffle the full catalogue before filtering. No caller-owned stream is
+    // advanced by reading a card, reopening a chest or restoring the room.
     TArray<int32> Pool;
-    for (int32 Id = 0; Id < 5; ++Id)
-        if (!SupplyLabel(Id, Tier).IsEmpty()) Pool.Add(Id);
-    uint32 Key = HashCombineFast(GetTypeHash(Seed), GetTypeHash(Floor));
-    Key = HashCombineFast(Key, GetTypeHash(Room));
-    Key = HashCombineFast(Key, GetTypeHash(Tier * 2 + (Sword ? 0 : 1)));
-    FRandomStream Random(static_cast<int32>(Key));
-    while (Pool.Num() && Offer.Count < 2)
+    for (int32 Id = 0; Id < 18; ++Id) Pool.Add(Id);
+    for (int32 I = Pool.Num() - 1; I > 0; --I) Pool.Swap(I, Random.RandRange(0, I));
+    Pool.RemoveAll([this](int32 Id)
     {
-        const int32 Pick = Random.RandRange(0, Pool.Num() - 1), Slot = Offer.Count++;
-        Offer.Choices[Slot] = Pool[Pick];
-        Offer.Labels[Slot] = SupplyLabel(Pool[Pick], Tier);
-        Offer.Prices[Slot] = Slot && !bBoss ? 40 * (1 + FMath::Min(PaidPurchases, 2)) : 0;
-        Pool.RemoveAtSwap(Pick);
+        if (GetCircuitRank(Id) >= 2) return true;
+        if ((Id == 1 || Id == 2) && !GetCircuitRank(0)) return true;
+        if (Id == 6 && !GetCircuitRank(4)) return true;
+        if ((Id == 3 || Id == 10) && Combat.Skill != 0) return true;
+        if (Id == 11 && (UnlockedWeapons & (UnlockedWeapons - 1)) == 0) return true;
+        return false;
+    });
+    const bool bFull = Combat.Board.Find(-1) == -1;
+    const bool bUpgradeable = Pool.ContainsByPredicate([this](int32 Id){ return GetCircuitRank(Id) == 1; });
+    const int32 Count = bBoss ? 2 : 3;
+    const bool bSupplies = !bBoss && ((bFull && !bUpgradeable) || Random.RandRange(0, 3) == 0);
+    for (int32 Slot = 0; Slot < Count; ++Slot)
+    {
+        const bool bPaid = !bBoss && Slot == 2;
+        if (Pool.IsEmpty() || (bSupplies && Slot == 0))
+        {
+            if (bPaid) break;
+            const int32 Heal = Tier >= 1 ? 3 : 2;
+            const bool bInjured = Health < MaxHealth;
+            Offer.Choices[Slot] = bInjured ? FRogueliteOffer::Heal : FRogueliteOffer::Coins;
+            Offer.Labels[Slot] = bInjured ? FString::Printf(TEXT("治疗 · 回复 %d 生命"), Heal) : TEXT("补给 · 获得 40 金");
+            Offer.Details[Slot] = bInjured ? TEXT("立即回复，不超过生命上限。") : TEXT("生命已满，补给自动转换为金币。");
+            ++Offer.Count;
+            continue;
+        }
+        int32 Pick = 0;
+        if (bPaid || (Tier >= 1 && !Slot))
+        {
+            const int32 Upgrade = Pool.IndexOfByPredicate([this](int32 Id) { return GetCircuitRank(Id) == 1; });
+            if (Upgrade >= 0) Pick = Upgrade;
+            else if (bPaid)
+            {
+                const int32 Best = Pool.IndexOfByPredicate([this](int32 Id)
+                {
+                    return Id == 0 || Id == 4 || Id == 8 || Id == 12 || Id == 13 ||
+                        (Id == 10 && WeaponIndex != 1) || (Id == 11 && MissingWeapon(-1) < 0);
+                });
+                if (Best >= 0) Pick = Best;
+            }
+        }
+        const int32 Id = Pool[Pick];
+        Pool.RemoveAt(Pick);
+        const bool bUpgrade = GetCircuitRank(Id) == 1;
+        const int32 Rank = (bBoss || Tier == 2 || bUpgrade) ? 2 : 1;
+        Offer.Choices[Slot] = Id;
+        Offer.Ranks[Slot] = Rank;
+        Offer.Labels[Slot] = CircuitLabel(Id, Rank);
+        if (bUpgrade) Offer.Labels[Slot] += TEXT(" · 升阶");
+        else if (bFull) Offer.Labels[Slot] += TEXT(" · 替换");
+        Offer.Details[Slot] = CircuitDescription(Id, Rank);
+        Offer.Prices[Slot] = bPaid ? 40 * (1 + FMath::Min(PaidPurchases, 2)) : 0;
+        ++Offer.Count;
     }
     return Offer;
 }
 
-bool ARoguelitePlayerCharacter::CommitOffer(const FRogueliteOffer& Offer, int32 Slot, int32 Tier)
+bool ARoguelitePlayerCharacter::CommitOffer(const FRogueliteOffer& Offer, int32 Slot, int32 Tier, int32 Replacement)
 {
-    if (bDead || !bRunActive || Offer.Revision != RewardRevision || Slot < 0 || Slot >= Offer.Count) return false;
+    if (bDead || !bRunActive || !TrialBackup.IsEmpty() || Offer.Revision != RewardRevision || Slot < 0 || Slot >= Offer.Count || Slot >= 3) return false;
     const int32 Choice = Offer.Choices[Slot], Price = Offer.Prices[Slot];
-    if (Gold < Price) return false;
+    if (Price < 0 || Gold < Price || (Price && Offer.Kind != ERogueOfferKind::Supply)) return false;
     if (Offer.Kind == ERogueOfferKind::Route)
     {
         const auto Chosen = static_cast<ERogueRoute>(Choice);
         const auto* Row = FindRouteRow(Chosen, 0);
-        if (!Row || Route != ERogueRoute::None) return false;
+        if (!Row || Route != ERogueRoute::None || (Choice <= 2) != (Role == ERogueliteRole::Swordfighter)) return false;
         Route = Chosen;
-        if (Row->WeaponMask & (1 << WeaponIndex)) UnlockOffhand(Row->Unlock);
-        else EquipWeapon(Row->Unlock);
+        const int32 Grant = MissingWeapon(Row->Unlock);
+        if (Grant >= 0) UnlockOffhand(Grant);
+        if (!(Row->WeaponMask & (1 << WeaponIndex))) EquipWeapon(Row->Unlock);
+        bChestTechnique = true;
+        RogueJourney::Complete(this, ERogueLesson::ChooseRoute);
     }
     else if (Offer.Kind == ERogueOfferKind::Advance)
     {
-        if (Advance || !FindRouteRow(Route, Choice)) return false;
+        if (Advance || Choice < 1 || Choice > 2 || !FindRouteRow(Route, Choice)) return false;
         Advance = Choice;
-        const int32 Start = Role == ERogueliteRole::Swordfighter ? 0 : 3;
-        for (int32 I = Start; I < Start + 3; ++I) UnlockOffhand(I);
+        const int32 Grant = MissingWeapon(-1);
+        if (Grant >= 0) UnlockOffhand(Grant);
+        RogueJourney::Complete(this, ERogueLesson::ChooseAdvance);
+    }
+    else if (Offer.Kind == ERogueOfferKind::Relic)
+    {
+        if (Choice == FRogueliteOffer::RetainRelic && Combat.Relic >= 0) AddGold(60);
+        else if (!GrantRelic(Choice)) return false;
     }
     else if (Offer.Kind == ERogueOfferKind::Supply)
     {
-        if (SupplyLabel(Choice, Tier).IsEmpty()) return false;
-        if (Price && !SpendGold(Price)) return false;
+        if (Choice == FRogueliteOffer::Coins && !Price) AddGold(40);
+        else if (Choice == FRogueliteOffer::Heal && !Price)
+        {
+            if (!BuyHealing(Tier >= 1 ? 3 : 2)) return false;
+        }
+        else if (!GrantCircuit(Choice, Offer.Ranks[Slot], Replacement, Price)) return false;
         if (Price) ++PaidPurchases;
-        ApplySupply(Choice, Tier);
     }
-    if (Tier > 0) bChestTechnique = true;
-    if (Tier == 2) bChestMastery = true;
-    ++RewardRevision;
-    if (Offer.Kind == ERogueOfferKind::Route) RogueJourney::Complete(this, ERogueLesson::ChooseRoute);
-    if (Offer.Kind == ERogueOfferKind::Advance) RogueJourney::Complete(this, ERogueLesson::ChooseAdvance);
+    else return false;
+    if (Offer.bGuardian)
+    {
+        if (!bChestMastery) { WideBladeSwings = 0; KnifeChainHits = 0; }
+        bChestMastery = true;
+        Combat.bBurstUnlocked = true;
+    }
+    if (RewardRevision == Offer.Revision) ++RewardRevision;
+    Combat.LootGlint = CombatTime();
     SetStatusMessage(Offer.Labels[Slot]);
     UE_LOG(LogTemp, Display, TEXT("ROUTE_REWARD kind=%d choice=%d tier=%d slot=%d price=%d wallet=%d paid=%d route=%d rank=%d revision=%d"),
         int32(Offer.Kind), Choice, Tier, Slot, Price, Gold, PaidPurchases, int32(Route), Advance, RewardRevision);
     return true;
 }
-
 void ARoguelitePlayerCharacter::ClearRouteActions()
 {
     ReadyUntil = SpeedUntil = FollowUntil = RefundFlashUntil = -1;
@@ -132,6 +224,7 @@ void ARoguelitePlayerCharacter::ClearRouteActions()
     StabTarget.Reset();
     StabContacts = 0;
     NearShotTimes.Reset();
+    Combat.CloseHits.Reset();
 }
 
 void ARoguelitePlayerCharacter::ResetFloorRewards()
@@ -173,6 +266,28 @@ void ARoguelitePlayerCharacter::OnKnifeContact(ARogueliteEnemy* Enemy)
 void ARoguelitePlayerCharacter::OnSwingFinished()
 {
     if (WeaponIndex == 1 && SwordHitTargets.IsEmpty()) { StabContacts = 0; StabTarget.Reset(); }
+    if (!DirectBladeTargets.IsEmpty())
+    {
+        ++WideBladeSwings;
+        if (WeaponIndex == 2) ++Combat.KatanaHits;
+        if (IsForm(2, 1))
+        {
+            const float Side = FVector::DotProduct(GetLastMovementInputVector(), GetActorRightVector());
+            if (FMath::Abs(Side) > .1f) AddActorWorldOffset(GetActorRightVector() * (FMath::Sign(Side) * 30.f), true);
+        }
+        if (bChestMastery && WideBladeSwings % 3 == 0) BladeWave((WeaponIndex == 0 ? 24.f : 18.f) * .65f);
+        if (IsBurstActive() && CombatTime() >= Combat.BurstWaveAt)
+        {
+            Combat.BurstWaveAt = CombatTime() + .8f;
+            BladeWave(12.f);
+        }
+        if (DirectBladeTargets.Num() >= 2)
+        {
+            TriggerClasp();
+            if (GetCircuitRank(10)) Combat.BatteryUntil = CombatTime() + 4.f;
+            if (Combat.bRoomActive) RogueExpedition::Trial(this, 0);
+        }
+    }
     const auto* Row = ActiveRoute();
     if (Route != ERogueRoute::Sweep || !Row || DirectBladeTargets.Num() < Row->Hits) return;
     LastRefund = FMath::Min(MaxStamina - Stamina, Row->Refund);
@@ -186,8 +301,19 @@ void ARoguelitePlayerCharacter::OnSwingFinished()
 void ARoguelitePlayerCharacter::OnDirectShot(ARogueliteEnemy* Enemy, bool Headshot, float Distance)
 {
     const auto* Row = ActiveRoute();
-    if (!Row) return;
     const float Now = GetWorld()->GetTimeSeconds();
+    if (WeaponIndex == 4 && Distance <= 700.f)
+    {
+        Combat.CloseHits.RemoveAll([Now](float Time) { return Now - Time > .8f + UE_KINDA_SMALL_NUMBER; });
+        Combat.CloseHits.Add(Now);
+        if (Combat.CloseHits.Num() >= 4)
+        {
+            Combat.CloseHits.Reset();
+            TriggerClasp();
+            if (Combat.bRoomActive && GetVelocity().SizeSquared2D() > 100.f) RogueExpedition::Trial(this, 4);
+        }
+    }
+    if (!Row) return;
     if (Route == ERogueRoute::Precision && bManualAiming && Headshot)
     {
         ReadyUntil = Now + Row->Duration;
@@ -206,16 +332,48 @@ void ARoguelitePlayerCharacter::OnDirectShot(ARogueliteEnemy* Enemy, bool Headsh
 
 float ARoguelitePlayerCharacter::GetRouteDashCost() const
 {
+    float Cost = Combat.bClaspReady ? DashCost - 5.f : DashCost;
     if (Route == ERogueRoute::Stab && GetWorld()->GetTimeSeconds() < ReadyUntil)
-        if (const auto* Row = ActiveRoute()) return Row->Cost;
-    return DashCost;
+        if (const auto* Row = ActiveRoute()) Cost = FMath::Min(Cost, Row->Cost);
+    return FMath::Max(25.f, Cost);
 }
 
 float ARoguelitePlayerCharacter::GetGroundSpeedBonus() const
 {
-    if (GetWorld() && Route == ERogueRoute::Skirmish && GetWorld()->GetTimeSeconds() < SpeedUntil && !IsDashing())
-        if (const auto* Row = ActiveRoute()) return Row->Speed;
-    return 0;
+    if (!GetWorld() || IsDashing()) return 0;
+    float Bonus = FMath::Min(.25f, CircuitValue(17, .05f, .08f) - (Combat.Relic == 7 ? .05f : 0.f));
+    if (Route == ERogueRoute::Skirmish && CombatTime() < SpeedUntil)
+        if (const auto* Row = ActiveRoute()) Bonus += Row->Speed;
+    if (Combat.TideSpeedUntil > CombatTime()) Bonus += CircuitValue(7, .08f, .12f);
+    if (IsForm(4, 2) && bTriggerHeld && Combat.FiringSince >= 0) Bonus -= .10f;
+    return FMath::Min(.4f, Bonus);
+}
+
+void ARoguelitePlayerCharacter::BladeWave(float Damage)
+{
+    const FVector Start = GetActorLocation();
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(RogueBladeWave), false, this);
+    for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It) Query.AddIgnoredActor(*It);
+    FHitResult Wall;
+    const float Range = GetWorld()->LineTraceSingleByChannel(Wall, Start, Start + SwordAttackDirection * 850, ECC_Visibility, Query)
+        ? Wall.Distance : 850.f;
+    ARoguelitePresentation::SweepTrail(GetWorld(), Start, SwordAttackDirection, Range, -16, 16, true);
+    ARoguelitePresentation::Tracer(GetWorld(), Start, Start + SwordAttackDirection * Range, FLinearColor(.4f, .92f, 1.f), .17f);
+    TArray<ARogueliteEnemy*> Targets;
+    for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
+    {
+        const FVector Offset = It->GetActorLocation() - Start;
+        const float Ahead = FVector::DotProduct(SwordAttackDirection, Offset);
+        if (Ahead < 0 || Ahead > Range || FMath::Abs(Offset.Z) > 135 ||
+            FVector::DistSquared2D(Offset, SwordAttackDirection * Ahead) > FMath::Square(75.f) ||
+            !IsValidCombatEnemy(*It) || It->IsDevice() || !It->CanTakeCombatHit()) continue;
+        if (!GetWorld()->LineTraceSingleByChannel(Wall, Start, It->GetActorLocation(), ECC_Visibility, Query)) Targets.Add(*It);
+    }
+    Targets.Sort([Start](const ARogueliteEnemy& A, const ARogueliteEnemy& B)
+    {
+        return FVector::DistSquared(Start, A.GetActorLocation()) < FVector::DistSquared(Start, B.GetActorLocation());
+    });
+    for (int32 I = 0; I < FMath::Min(3, Targets.Num()); ++I) SecondaryHit(Targets[I], Damage);
 }
 
 FString ARoguelitePlayerCharacter::GetRouteReadout() const
@@ -233,7 +391,7 @@ FString ARoguelitePlayerCharacter::GetRouteFeedback() const
     if (RefundFlashUntil > Now) return FString::Printf(TEXT("横扫收招　体力 +%.0f"), LastRefund);
     if (ReadyUntil > Now && Route == ERogueRoute::Stab) return FString::Printf(TEXT("下次闪避 %.0f　%.1f 秒"), GetRouteDashCost(), ReadyUntil-Now);
     if (FollowUntil > Now) return FString::Printf(TEXT("追击　下一刺 +0.20 米　%.1f 秒"), FollowUntil-Now);
-    if (ReadyUntil > Now && Route == ERogueRoute::Precision) return FString::Printf(TEXT("精准　R 快速换弹　%.1f 秒"), ReadyUntil-Now);
+    if (ReadyUntil > Now && Route == ERogueRoute::Precision) return FString::Printf(TEXT("精准　可快速换弹　%.1f 秒"), ReadyUntil-Now);
     if (bEnhancedReload) return TEXT("精准 · 加速换弹中");
     if (SpeedUntil > Now) return FString::Printf(TEXT("游击　地面移速 +15%%　%.1f 秒"), SpeedUntil-Now);
     return FString();

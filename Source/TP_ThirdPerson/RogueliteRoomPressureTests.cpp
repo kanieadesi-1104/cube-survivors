@@ -61,7 +61,7 @@ bool FRogueV8RoomPressureTest::RunTest(const FString& Parameters)
     Dungeon->CancelEnemyAttack(Heavy);
     Dungeon->CancelEnemyAttack(First);
     Room.WaveNumber = 2;
-    TestEqual(TEXT("First-floor mixed cap"), Dungeon->LivingEnemyLimit(Room), 9);
+    TestEqual(TEXT("First-floor mixed cap"), Dungeon->LivingEnemyLimit(Room), 8);
     TestTrue(TEXT("First teaching dive receives exclusive reservation"), Request(Diver, 1.21f));
     TestFalse(TEXT("Teaching dive blocks another warning"), Request(First, .3f));
     Dungeon->CancelEnemyAttack(Diver);
@@ -79,7 +79,7 @@ bool FRogueV8RoomPressureTest::RunTest(const FString& Parameters)
     World->TimeSeconds += .4;
     TestTrue(TEXT("Released attack is reclaimed after active segment"), Request(Heavy, .4f));
     Dungeon->FloorNumber = 3;
-    TestEqual(TEXT("Third-floor living cap"), Dungeon->LivingEnemyLimit(Room), 11);
+    TestEqual(TEXT("Third-floor living cap"), Dungeon->LivingEnemyLimit(Room), 12);
     Room.State = ERogueliteRoomState::Opening;
     TestFalse(TEXT("Closed encounter never admits a fresh attack"), Request(Second, .9f));
     return true;

@@ -41,9 +41,9 @@ bool FRogueEnemyConfigurationTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Reflected type has a configured row"), SeenTypes.Contains(EFoe(Types->GetValueByIndex(Index))));
 
     struct FCase { EFoe Type; int32 Floor; float Health; float Damage; };
-    const FCase Cases[] = { {EFoe::Grunt,1,37,3}, {EFoe::Grunt,2,56,4}, {EFoe::Grunt,3,56,4},
-        {EFoe::Shooter,1,37,2}, {EFoe::Shooter,2,56,3}, {EFoe::Shooter,3,56,3},
-        {EFoe::HoverArcher,2,56,3}, {EFoe::HoverArcher,3,93,3} };
+    const FCase Cases[] = { {EFoe::Grunt,1,40,2}, {EFoe::Grunt,2,48,2}, {EFoe::Grunt,3,56,3},
+        {EFoe::Shooter,1,40,2}, {EFoe::Shooter,2,48,2}, {EFoe::Shooter,3,56,3},
+        {EFoe::HoverArcher,2,65,3}, {EFoe::HoverArcher,3,75,3} };
     for (const auto& C : Cases)
     {
         float Health = 0.f, Damage = 0.f;
@@ -55,10 +55,11 @@ bool FRogueEnemyConfigurationTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Local species inherit pressure scaling"), RogueEnemyV8::ReferenceVitals(EFoe::RuinsMite, 2, Health, Damage));
     TestEqual(TEXT("Shooter starts every 1.65 s"), RogueEnemyV8::Attack(EFoe::Shooter).StartPeriod, 1.65f);
     TestEqual(TEXT("Diver commits for .75 s"), RogueEnemyV8::Attack(EFoe::WindDiver).Windup, .75f);
-    TestEqual(TEXT("Forge charge warns for .65 s"), RogueEnemyV8::Attack(EFoe::ForgeCharger, true).Windup, .65f);
+    TestEqual(TEXT("Forge charge warns for .90 s"), RogueEnemyV8::Attack(EFoe::ForgeCharger, true).Windup, .90f);
     TestEqual(TEXT("Iron ram uses its distinct charge"), RogueEnemyV8::Attack(EFoe::IronRam, true).Range, 780.f);
     TestEqual(TEXT("Iron ram preserves the sweep"), RogueEnemyV8::Attack(EFoe::IronRam, false, true).Windup, 1.f);
-    TestEqual(TEXT("Third-floor boss has 315 HP"), RogueEnemyV8::Spec(EFoe::IronRam).BaseHealth, 315.f);
+    TestEqual(TEXT("Third-floor boss has 1500 HP"), RogueEnemyV8::Spec(EFoe::IronRam).BaseHealth, 1500.f);
+    TestEqual(TEXT("The core has distinct armor gates"), RogueEnemyV8::Spec(EFoe::ZeroCore).BaseHealth, 2400.f);
     TestEqual(TEXT("Patrol moves at 360 cm/s"), RogueEnemyV8::Spec(EFoe::Grunt).MoveSpeed, 360.f);
     TestEqual(TEXT("Fan volley takes two slots"), RogueEnemyV8::AttackCost(EFoe::TideCaster), 2);
     TestEqual(TEXT("Single shot takes one slot"), RogueEnemyV8::AttackCost(EFoe::Shooter), 1);

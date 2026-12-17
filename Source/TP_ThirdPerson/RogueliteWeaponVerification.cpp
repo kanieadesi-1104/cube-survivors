@@ -250,16 +250,17 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		Hero->SetRole(ERogueliteRole::Swordfighter); Hero->SetRunActive(true);
 		Hero->ApplyChestReward(1);
 		Hero->EquipWeapon(1);
-		for (int32 Roll = 0; Roll < 500; ++Roll) Hero->ApplyChestReward(0);
-		Check(Hero->GetWeaponDamage() == 10.f && FMath::IsNearlyEqual(Hero->GetAttackIntervalSeconds(),.075f),
-			TEXT("stacked chest rewards keep the knife below light-foe health and respect its speed floor"));
+		Check(Hero->GrantCircuit(12, 2) && Hero->GrantCircuit(13, 2), TEXT("fit rank II damage and frequency circuits"));
+		Check(!Hero->GrantCircuit(12, 2) && !Hero->GrantCircuit(13, 2), TEXT("duplicates cannot stack past rank II"));
+		Check(FMath::IsNearlyEqual(Hero->GetWeaponDamage(),5.6f) && FMath::IsNearlyEqual(Hero->GetAttackIntervalSeconds(),.1f/1.1f),
+			TEXT("knife damage and frequency use percentage bonuses"));
 		Target->Configure(ERogueliteEnemyType::RuinsMite,1.f);
 		Target->SetActorLocation(FixtureOrigin+FVector(94,0,0));
 		Key(EKeys::LeftMouseButton,true); Advance(70); break;
 	case 70:
 		Key(EKeys::LeftMouseButton,false); Advance(71,.16f); break;
 	case 71:
-		Check(Target.IsValid() && Target->IsAlive() && FMath::IsNearlyEqual(Target->GetHealth(),4.f),
+		Check(Target.IsValid() && Target->IsAlive() && FMath::IsNearlyEqual(Target->GetHealth(),8.4f,.01f),
 			TEXT("a maximally sharpened knife tap leaves a fresh 14-HP mite alive"));
 		Finish(); break;
 	case 40:
@@ -353,6 +354,18 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		if (Knife) { Hero->EquipWeapon(0); Advance(51,.1f); break; }
 		for (int32 I=1; I<Crowd.Num(); ++I) Crowd[I]->Destroy();
 		Hero->ApplyChestReward(2);
+		// Isolate the six-hit mastery from weapon damage/frequency bonuses.
+		// The guardian promotes an existing rank I shield-delay circuit first.
+		Hero->GrantCircuit(16);
+		if (auto* Guardian = GetWorld()->SpawnActor<ARogueliteChest>(FixtureOrigin + FVector(0,180,0), FRotator::ZeroRotator))
+		{
+			Guardian->Configure(2, 421, 1, 4, true);
+			Guardian->Interact(Hero);
+			Guardian->Tick(.45f);
+			Check(Guardian->IsRewardGranted() && Hero->GetCircuitRank(16) == 2, TEXT("guardian mastery and neutral circuit upgrade"));
+			Guardian->Tick(1.05f);
+		}
+		else { Check(false, TEXT("guardian reward fixture")); Finish(); return; }
 		Hero->EquipWeapon(1);
 		Hero->GetCharacterMovement()->GravityScale = 0.f;
 		Hero->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
@@ -376,7 +389,7 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 	case 60:
 		PC->ShowPauseMenu();
 		Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Pause && UGameplayStatics::IsGamePaused(GetWorld())
-			&& Hero->GetWeaponReadout().Contains(TEXT("0.100")) && Hero->GetWeaponReadout().Contains(TEXT("六次命中")),
+			&& Hero->GetWeaponReadout().Contains(TEXT("0.100")) && Hero->GetWeaponReadout().Contains(TEXT("六连刺")),
 			TEXT("pause displays the live knife interval and unlocked six-contact mastery"));
 		{
 			FString Folder;

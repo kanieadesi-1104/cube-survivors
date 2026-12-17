@@ -24,6 +24,7 @@ public:
     static void ThrustTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Range);
     static void Impact(UWorld* World, const FVector& Location, const FVector& Direction, bool Lethal = false);
     static void Pulse(UWorld* World, const FVector& Location, float Radius, const FLinearColor& Color, float Duration = .36f);
+    static void Tracer(UWorld* World, const FVector& A, const FVector& B, const FLinearColor& Color, float Duration = .10f);
     static void SpawnWarning(UWorld* World, const FVector& Ground, float Duration);
     static void Sound(UWorld* World, FName Cue, const FVector& Location, float Volume = 1.0f);
     // Observes the last component actually allocated by the audio device, not a requested-play counter.

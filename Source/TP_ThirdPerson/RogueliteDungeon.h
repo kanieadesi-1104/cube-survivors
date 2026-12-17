@@ -10,8 +10,22 @@ class ARogueliteGameMode;
 class ARoguelitePlayerCharacter;
 class UStaticMeshComponent;
 
-enum class ERogueliteRoomType : uint8 { Start, Combat, Reward, Shop, Boss, Passage };
+enum class ERogueliteRoomType : uint8 { Start, Combat, Reward, Shop, Boss, Passage, Event };
 enum class ERogueliteRoomState : uint8 { Unvisited, Sealing, Combat, Opening, Cleared };
+enum class ERogueEventState : uint8 { Available, Running, Prize, Complete, Failed, Abandoned };
+
+// Stable item identities survive cancellation, travel within the region and reloading.
+struct FRogueStation
+{
+    int32 Circuit = INDEX_NONE;
+    int32 Weapon = INDEX_NONE;
+    bool bFreeHeal = false;
+    bool bPaidHeal = false;
+    bool bCircuitSold = false;
+    bool bWeaponSold = false;
+    bool bRefreshed = false;
+    void Serialize(FArchive& Ar);
+};
 
 struct FRogueliteRoom
 {
@@ -40,6 +54,15 @@ struct FRogueliteRoom
     int32 PendingEnemies = 0;
     int32 RewardCount = 0;
     int32 TemplateIndex = 0;
+    int32 EventId = INDEX_NONE;
+    ERogueEventState EventState = ERogueEventState::Available;
+    int32 Choices[2] = {INDEX_NONE, INDEX_NONE};
+    uint8 ResultIndex = 0;
+    bool bElite = false;
+    bool bCharted = false;
+    bool bRewardClaimed = false;
+    TWeakObjectPtr<AActor> EventMarker;
+    TWeakObjectPtr<AActor> EventActor;
     bool bMainRoute = false;
     bool bDiscovered = false; // Entered, not merely adjacent. HUD may show neighbors as unknown.
     bool bRewardGranted = false;
@@ -83,6 +106,18 @@ public:
     void StartRun();
     bool IsAwaitingRegionChoice() const { return bAwaitingRegionChoice; }
     void ContinueAfterRegion();
+    bool IsSafeToSave() const;
+    void SerializeExpedition(FArchive& Ar);
+    bool TryInteract(ARoguelitePlayerCharacter* Player);
+    FString GetInteractionHint() const;
+    FString GetObjectiveText() const;
+    bool IsRewardClaimed(int32 RoomId) const;
+    bool IsFinalArena() const { return FloorNumber == GetTotalFloors() + 1; }
+    bool IsEventRunning() const { return Rooms.IsValidIndex(ActiveRoomId) && Rooms[ActiveRoomId].EventState == ERogueEventState::Running; }
+    int32 GetWedgeCount() const;
+    bool SpawnEscortPair(ARogueliteEnemy* Caller);
+    bool GetEscortLocation(FVector& OutLocation) const;
+    void DamageEscort(ARogueliteEnemy* Source);
     bool NotifyEnemyDefeated(ARogueliteEnemy* Enemy);
     bool IsEnemyActiveForPlayer(const ARogueliteEnemy* Enemy) const;
     bool TryStartEnemyAttack(ARogueliteEnemy* Enemy, float WindupSeconds, float ActiveSeconds);
@@ -105,15 +140,22 @@ public:
     int32 GetAliveEnemyCount(int32 RoomId) const;
     int32 GetEnemyRoomId(const ARogueliteEnemy* Enemy) const;
     int32 GetClearedMainRooms() const;
-    bool IsBossUnlocked() const { return GetClearedMainRooms() >= 3; }
+    bool IsBossUnlocked() const { return IsFinalArena() ? GetWedgeCount() == 3 : GetClearedMainRooms() >= 3; }
     bool HasUsedFallback() const { return bUsedFallback; }
     const FString& GetLastFailure() const { return LastFailure; }
     FString GetGenerationSignature() const;
     bool ValidateLayout() const;
     bool ValidateNavigation() const;
-    static bool PreviewLayout(int32 Seed, TArray<FRogueliteRoom>& OutRooms, bool& bFallback, bool bForceFallback = false);
+    static bool PreviewLayout(int32 Seed, TArray<FRogueliteRoom>& OutRooms, bool& bFallback,
+        bool bForceFallback = false, int32 Floor = 1, bool bCanForge = true, int32 Depth = 0);
+    static void PreviewWave(FRogueliteRoom& Room, int32 Seed, int32 Floor, int32 Wave, int32 Depth = 0);
     bool DebugFailNextDeployment(); // Only -dungeonverify/-dungeonfaults.
 private:
+    friend class ARogueliteEnemy;
+    friend class ARogueliteCampaignVerification;
+    friend class ARoguelitePressureVerification;
+    friend class FRogueEncounterTest;
+    friend class FRogueDungeonExpeditionTest;
     friend class FRogueV8RoomPressureTest;
     friend class FRogueV8RangedHandoffTest;
     struct FAttackReservation
@@ -167,6 +209,30 @@ private:
     void RecordPressureDamage(float Absorbed, float Lost);
     void BuildGeometry();
     void BuildRegion(const FRogueliteRoom& Room);
+    void BuildServiceProps(FRogueliteRoom& Room);
+    void BuildConnector(const FRogueliteRoom& A, const FRogueliteRoom& B, const FVector& Mid, float Length);
+    void DestroyFloor();
+    void GenerateFloor(bool bForceFallback);
+    bool SpawnReward(FRogueliteRoom& Room);
+    void MarkLootClaimed(int32 RoomId);
+    void ResetHazards();
+    void TickHazards(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player, float DeltaSeconds);
+    void TickScenery(float DeltaSeconds);
+    void CancelInvalidEscorts(FRogueliteRoom& Room);
+    void Restock(ARoguelitePlayerCharacter& Player);
+    void OpenStation(int32 Page = 0, FString Message = {});
+    void OpenEvent(FRogueliteRoom& Room);
+    void StartEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player);
+    void EventPrize(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player);
+    void ResolveEvent(FRogueliteRoom& Room, ERogueEventState Result, const FString& Outcome, uint8 Choice = 0);
+    void StopEvent(FRogueliteRoom& Room);
+    void TickEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player, float DeltaSeconds);
+    void ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunction<void(bool)> Callback);
+    void SetEventMarker(FRogueliteRoom& Room);
+    void PrepareEventChoices(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player);
+    ARoguelitePlayerCharacter* HeroInRoom(int32 RoomId) const;
+    bool IsNearService(const FRogueliteRoom& Room, const FVector& Position) const;
+    void ReturnTrialWeapon(ARoguelitePlayerCharacter& Player);
     void PrepareWave(FRogueliteRoom& Room, int32 Wave);
     void OnBossLootCollected();
     void AdvanceFloor(ARoguelitePlayerCharacter* Player);
@@ -190,6 +256,45 @@ private:
     TSet<TWeakObjectPtr<ARogueliteEnemy>> DefeatedEnemies;
     TMap<TWeakObjectPtr<ARogueliteEnemy>, FVector> LastEnemyPositions;
     TMap<TWeakObjectPtr<ARogueliteEnemy>, float> EnemyStuckTime;
+    TWeakObjectPtr<ARogueliteEnemy> EscortCaller;
+    int32 EscortPhase = INDEX_NONE;
+    int32 EscortFirstIndex = INDEX_NONE;
+    struct FMotionProp
+    {
+        TWeakObjectPtr<AActor> Actor;
+        FVector Home;
+        int32 RoomId;
+        float Speed;
+        float Bob;
+        float Spin;
+    };
+    TArray<FMotionProp> MovingProps;
+    TArray<TWeakObjectPtr<AActor>> Warnings;
+    FRogueStation Station;
+    int32 TrialRoom = INDEX_NONE;
+    float EventTime = 0;
+    float HoldTime = 0;
+    int32 EventStep = 0;
+    int32 EscortHealth = 0;
+    double EscortDamagedAt = -1;
+    float HazardClock = 0;
+    FVector HazardPoint = FVector::ZeroVector;
+    FVector HazardAxis = FVector::ForwardVector;
+    float HazardRadius = 0;
+    float HazardSpan = 0;
+    int32 HazardIndex = 0;
+    float SceneryClock = 0;
+    bool bHazardArmed = false;
+    bool bForgeEligible = false;
+    bool bChartNextStation = false;
+    bool bRegionExitReady = false;
+    bool bFinalConfirmed = false;
+    bool bFinalDefeated = false;
+    bool bStationReminder = false;
+    bool bEventWon = false;
+    bool bNeedsCheckpoint = false;
+    int32 WedgeCount = 0;
+    int32 Depth = 0;
     int32 RunSeed = 0;
     int32 FloorNumber = 1;
     bool bBossLootCollected = false;

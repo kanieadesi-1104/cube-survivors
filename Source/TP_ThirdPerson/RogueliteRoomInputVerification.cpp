@@ -1,6 +1,7 @@
 #include "RogueliteDungeonVerification.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteMVP.h"
+#include "RogueliteRegionPlans.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerInput.h"
@@ -64,7 +65,7 @@ bool ARogueliteDungeonVerification::PlanInputDetour(int32 SourceRoom)
         if (Rooms[Candidate].bMainRoute || Rooms[Candidate].Type != ERogueliteRoomType::Combat) continue;
         for (int32 Passage : Rooms[Candidate].Neighbors)
         {
-            if (Rooms[Passage].Type != ERogueliteRoomType::Passage) continue;
+            if (Rooms[Passage].Type != ERogueliteRoomType::Event && Rooms[Passage].Type != ERogueliteRoomType::Passage) continue;
             for (int32 Main : Rooms[Passage].Neighbors)
             {
                 if (Main == SourceRoom || !Rooms[Main].bMainRoute || Rooms[Main].Type != ERogueliteRoomType::Combat ||
@@ -139,7 +140,26 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     {
         FinishRoomInput(false, Player->IsDead() ? TEXT("defeat") : TEXT("deadline")); return;
     }
-    if (Dungeon->IsAwaitingRegionChoice()) { PC->ContinueAdventure(); return; }
+    auto SlateKey=[](FKey Code)
+    {
+        auto& App=FSlateApplication::Get();
+        const FKeyEvent Event(Code,FModifierKeysState(),0,false,0,0);
+        App.ProcessKeyDownEvent(Event); App.ProcessKeyUpEvent(Event);
+    };
+    if (Mode->IsRunStarted() && !Mode->IsRunOver() && PC->Page)
+    {
+        if (Now<Deadline) return;
+        const auto Model=PC->Page;
+        if (Model->Items.IsValidIndex(Model->Focus) && !Model->Items[Model->Focus].bEnabled)
+        {
+            SlateKey(EKeys::Down);
+            return;
+        }
+        UE_LOG(LogTemp,Display,TEXT("ROOMINPUT_MENU screen=%d title=%s choice=%d"),int32(PC->GetMenuScreen()),*Model->Title,Model->Focus);
+        SlateKey(EKeys::Enter);
+        Deadline=Now+.18;
+        return;
+    }
     if (!Mode->IsRunStarted())
     {
         if (FirstFloor && (BossOnly || Detour))
@@ -154,6 +174,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
                 const FKeyEvent Event(Code,FModifierKeysState(),0,false,0,0);
                 App.ProcessKeyDownEvent(Event); App.ProcessKeyUpEvent(Event);
             };
+            if (PC->Page && !PC->Page->bTitle) Tap(EKeys::Enter);
             Tap(Gun ? EKeys::Two : EKeys::One); Tap(EKeys::Enter);
             if (Mode->IsInCamp()) PC->DepartCamp();
             if (!Mode->IsRunStarted() || (Player->GetRole()==ERogueliteRole::Gunner) != Gun)
@@ -196,6 +217,14 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     // The boss chest broadcasts on completion and the director can replace the room array
     // before this post-physics observer runs. Check the transition before touching old room IDs.
     const int32 Floor = Dungeon->GetFloorNumber();
+    if (FullRun && Floor==4 && InputFloor==4 && Mode->IsRunOver())
+    {
+        const bool Won=Mode->DidWin() && !Player->IsDead() && InputBosses==3 && Bought==(BossOnly?1:4)*3+int32(Detour) &&
+            (!Detour || DetourStep==EDetour::Finished) &&
+            (!WantedRoute || (int32(Player->GetRoute())==WantedRoute && Player->GetAdvance()==(RankB?2:1))) && (!BossOnly || !Player->GetGoldSpent());
+        FinishRoomInput(Won,Won?TEXT("three-regions-three-wedges-core-victory"):TEXT("incomplete core victory"));
+        return;
+    }
     if (FullRun && InputFloor != 0 && (Floor != InputFloor || Mode->IsRunOver()))
     {
         if (!bInputBossChest || Phase != 4 || Bought != (BossOnly ? InputFloor - 1 : (InputFloor - 1) * 4 + 3 + int32(Detour)))
@@ -205,12 +234,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
         ++Bought;
         ++InputBosses;
         UE_LOG(LogTemp, Display, TEXT("ROOMINPUT_V3 PASS cleared floor=%d chests=%d kills=%d"), InputFloor, Bought, Mode->GetKillCount());
-        if (Mode->IsRunOver())
-        {
-            const bool Won = Mode->DidWin() && !Player->IsDead() && InputBosses == Dungeon->GetTotalFloors() && Bought == (BossOnly ? 1 : 4) * InputBosses + int32(Detour) && (!Detour || DetourStep == EDetour::Finished) && (!WantedRoute || (int32(Player->GetRoute()) == WantedRoute && Player->GetAdvance() == (RankB ? 2 : 1))) && (!BossOnly || !Player->GetGoldSpent());
-            FinishRoomInput(Won, Won ? TEXT("three-floors-walk-fight-loot-victory") : TEXT("incomplete victory"));
-            return;
-        }
+        if (Mode->IsRunOver()) { FinishRoomInput(false,TEXT("run ended before the final arena"));return; }
         if (Floor != InputFloor + 1) { FinishRoomInput(false, TEXT("skipped floor")); return; }
         Chest.Reset(); Path.Reset(); Destination = INDEX_NONE; InputFloor = 0;
         bInputBossChest = false; Phase = 0; NextPathAt = NextGunnerPlan = 0;
@@ -227,7 +251,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
         {
             const auto& Passage = Dungeon->GetRooms()[DetourPassage];
             if (!WalkTo(Passage.Center,155)) return;
-            if (Here != DetourPassage || Passage.Type != ERogueliteRoomType::Passage || Passage.WaveCount ||
+            if (Here != DetourPassage || (Passage.Type!=ERogueliteRoomType::Event && Passage.Type!=ERogueliteRoomType::Passage) || Passage.WaveCount ||
                 Dungeon->GetAliveEnemyCount(DetourPassage) || Passage.RewardCount || Dungeon->GetActiveRoomId() != INDEX_NONE)
             { FinishRoomInput(false,TEXT("passage was not a quiet walkable crossing")); return; }
             DetourStep = EDetour::ToMain;
@@ -254,8 +278,20 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
         Phase = 1;
     }
     const auto& Room = Dungeon->GetRooms()[Destination];
+    if (Phase==4 && bInputBossChest && Dungeon->IsRewardClaimed(Destination))
+    {
+        if (WalkTo(RogueRegion::ServicePoint(Room),225) && Now>=Deadline && !Dungeon->GetInteractionHint().IsEmpty())
+        { Pulse(EKeys::E); Deadline=Now+.24; }
+        return;
+    }
     if (Phase == 1)
     {
+        if (Dungeon->IsFinalArena() && Dungeon->GetActiveRoomId()==INDEX_NONE)
+        {
+            if (WalkTo(RogueRegion::ServicePoint(Room),225) && Now>=Deadline && !Dungeon->GetInteractionHint().IsEmpty())
+            { Pulse(EKeys::E); Deadline=Now+.24; }
+            return;
+        }
         if (Room.State == ERogueliteRoomState::Unvisited)
         {
             WalkTo(Room.Center, 100); return;
@@ -298,6 +334,23 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
         }
         if (Room.State == ERogueliteRoomState::Combat)
         {
+            if (Dungeon->IsFinalArena() && IsValid(Mode->GetBoss()))
+            {
+                FVector Wedge;
+                if (Mode->GetBoss()->GetWedgeTarget(Wedge))
+                {
+                    Key(EKeys::RightMouseButton,false);Key(EKeys::LeftMouseButton,false);
+                    if (Mode->GetBoss()->IsWithinWedge())
+                    {
+                        Move(FVector::ZeroVector);
+                        Key(EKeys::E,true);
+                    }
+                    else { Key(EKeys::E,false);WalkTo(Wedge,75); }
+                    return;
+                }
+                Key(EKeys::E,false);
+            }
+            if (Player->IsBurstUnlocked() && Player->GetBurstCharge()>=Player->GetBurstCost() && Player->GetBurstRemaining()<=0) Pulse(EKeys::V);
             if (Player->GetRole() == ERogueliteRole::Gunner && Player->GetMagazineAmmo() == 0 && !Player->IsReloading()) Pulse(EKeys::R);
             if (WantedRoute)
             {

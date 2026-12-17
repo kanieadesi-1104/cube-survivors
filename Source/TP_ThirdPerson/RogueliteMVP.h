@@ -7,6 +7,8 @@
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "RogueliteRoute.h"
+#include "RogueliteCombatState.h"
+#include "RogueliteFrontEnd.h"
 #include "RogueliteMVP.generated.h"
 
 class UCameraComponent;
@@ -42,7 +44,10 @@ enum class ERogueliteMenuScreen : uint8
 	Pause,
 	Settings,
 	RegionComplete,
-	Result
+	Result,
+	Page,
+	Choice,
+	Credits
 };
 
 UENUM(BlueprintType)
@@ -59,7 +64,24 @@ enum class ERogueliteEnemyType : uint8
 	TideCaster,
 	ForgeCharger,
 	WindDiver,
-	HoverArcher
+	HoverArcher,
+	RootWhip,
+	BellKeeper,
+	SeedLobber,
+	GateRoller,
+	MistMage,
+	WaterAmbusher,
+	Riveter,
+	CoreMender,
+	ChainWarden,
+	BannerBulwark,
+	WindAlpha,
+	TwinRoller,
+	DeepLantern,
+	MoltenRam,
+	MasterMender,
+	ZeroCore,
+	Device
 };
 
 UCLASS()
@@ -76,7 +98,63 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	void RequestManualAttack(bool bHeldRepeat = false);
 	void BeginTrigger();
-	void EndTrigger() { bTriggerHeld = false; }
+	void EndTrigger() { bTriggerHeld = false; Combat.FiringSince = -1; }
+	void ConfigureStartingLoadout(int32 Family, int32 Variant, int32 Skill, bool bUnlockedBurst, int32 Outfit = 0);
+	void SelectWeaponSlot(int32 Slot);
+	void UseSkill();
+	void UseBurst();
+	void NotifyBossPhase(ARogueliteEnemy* Enemy, int32 Phase);
+	void NotifyThreatReleased(ARogueliteEnemy* Enemy, bool bRay);
+	void CancelThreat(ARogueliteEnemy* Enemy);
+	void BeginCombatRoom(bool bNormalRoom = true);
+	void CollectRoomRewards(bool bBoss);
+	void CollectRoomLoot();
+	void CollectDroppedGold(int32 Amount);
+	void LoseEventHealth(float Amount);
+	void SerializeExpedition(FArchive& Ar);
+	void BeginVariantTrial(int32 Family, int32 Variant);
+	void EndVariantTrial();
+	bool CanOfferVariant(int32 Family, int32 Variant) const;
+	bool GrantVariant(int32 Family, int32 Variant, int32 Price = 0);
+	bool GrantCircuit(int32 Id, int32 Rank = 1, int32 ReplaceSlot = -1, int32 Price = 0);
+	bool GrantRelic(int32 Id);
+	bool CanCombineCircuits(int32 Recipe, int32 Floor) const;
+	bool CombineCircuits(int32 Recipe, int32 Floor);
+	bool SwapCircuitSlots(int32 A, int32 B);
+	bool BuyHealing(float Amount, int32 Price = 0);
+	bool CanEquipSkill(int32 Id) const;
+	bool EquipSkill(int32 Id);
+	int32 GetSkillIndex() const { return Combat.Skill; }
+	int32 GetBurstCharge() const { return Combat.Burst; }
+	int32 GetBurstCost() const { return Combat.Relic == 10 ? 115 : 100; }
+	int32 GetWeaponVariant(int32 Family) const { return IsWeaponUnlocked(Family) ? Combat.Variants[Family] : -1; }
+	int32 GetCircuitId(int32 Slot) const { return Slot >= 0 && Slot < 3 ? Combat.Board.Slots[Slot] : -1; }
+	int32 GetCircuitRank(int32 Id) const { return Combat.Board.Rank(Id); }
+	int32 GetRelicId() const { return Combat.Relic; }
+	int32 GetCombinationId() const { return Combat.Board.Combination(); }
+	bool IsBurstUnlocked() const { return Combat.bBurstUnlocked; }
+	void UnlockBurst() { Combat.bBurstUnlocked = true; }
+	bool IsMuzzleBlocked() const;
+	float GetSkillCooldownRemaining() const;
+	float GetSkillCooldownDuration() const;
+	float GetBurstRemaining() const;
+	float GetPickupRange() const;
+	FString GetBuildReadout() const;
+	FString GetRouteRules() const;
+	FString GetInfusionOrder() const;
+	FString GetVitalReadout() const;
+	FString GetCombatLedger() const;
+	bool HasCombinedCircuits() const { return Combat.Board.bCombined; }
+	FString GetCombatFeedback() const;
+	FString GetTrainingReadout() const;
+	static FString WeaponLabel(int32 Family, int32 Variant);
+	static FString WeaponDescription(int32 Family, int32 Variant);
+	static FString CircuitLabel(int32 Id, int32 Rank = 1);
+	static FString CircuitDescription(int32 Id, int32 Rank = 1);
+	static FString RelicLabel(int32 Id);
+	static FString RelicDescription(int32 Id);
+	static FString SkillLabel(ERogueliteRole InRole, int32 Id);
+	static FString SkillDescription(ERogueliteRole InRole, int32 Id);
 	void ReloadWeapon(bool bManual = true);
 	void PreviewChest();
 	void ResetFloorRewards();
@@ -91,7 +169,7 @@ public:
 	int32 GetGoldCollected() const { return GoldCollected; }
 	int32 GetGoldSpent() const { return GoldSpent; }
 	float GetGroundSpeedBonus() const;
-	FRogueliteOffer QuoteChest(int32 Tier, int32 Seed, int32 Floor, int32 Room, bool bBoss) const;
+	FRogueliteOffer QuoteChest(int32 Tier, int32 Seed, int32 Floor, int32 Room, bool bBoss, bool bElite = false) const;
 	void ApplyChestReward(int32 Tier);
 	void EquipWeapon(int32 NewIndex);
 	void CycleWeapon();
@@ -121,7 +199,7 @@ public:
 	void ResetCombatInput();
 	bool IsManualAiming() const { return bManualAiming; }
 	int32 GetAcceptedAttackCount() const { return AttackSequence; }
-	float GetAttackCooldownRemaining() const { return FMath::Max(0.0f, GetAttackIntervalSeconds() - AttackTimer); }
+	float GetAttackCooldownRemaining() const;
 	int32 GetKnifeChainHits() const { return KnifeChainHits; }
 	FVector GetManualAimPoint() const;
 	FVector GetCurrentAimDirection() const;
@@ -130,7 +208,7 @@ public:
 	void SetRole(ERogueliteRole NewRole);
 	void SetRunActive(bool bActive);
 	void SetLockedTarget(ARogueliteEnemy* NewTarget);
-	void ReceiveEnemyHit(float Damage);
+	void ReceiveEnemyHit(float Damage, AActor* Source = nullptr, bool bParryable = false, bool bRay = false);
 	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDamageReceived, float, float);
 	FOnDamageReceived OnDamageReceived;
 	void AddExperience(int32 Amount);
@@ -179,6 +257,12 @@ public:
 
 private:
 	friend class URogueliteDashMovement;
+	friend class ARoguelitePlayerController;
+	friend class ARoguelitePressureVerification;
+	friend class FRogueArmoryTest;
+	friend class FRogueInfusionTest;
+	friend class FRogueAdventureRewardsTest;
+	friend class FRogueActiveAbilityTest;
 	friend class ARogueliteFoeVerification;
 	friend class ARogueliteChest;
 	friend class ARogueliteRouteVerification;
@@ -188,12 +272,46 @@ private:
 	bool bDisableRouteForComparison = false;
 #endif
 	void ClearRouteActions();
-	bool CommitOffer(const FRogueliteOffer& Offer, int32 Slot, int32 Tier);
+	bool CommitOffer(const FRogueliteOffer& Offer, int32 Slot, int32 Tier, int32 Replacement = -1);
 	const FRogueliteRouteRow* FindRouteRow(ERogueRoute ID, int32 Rank) const;
 	const FRogueliteRouteRow* ActiveRoute() const;
 	void UnlockOffhand(int32 Index);
-	FString SupplyLabel(int32 Id, int32 Tier) const;
-	void ApplySupply(int32 Id, int32 Tier);
+	FRogueCombatState Combat;
+	TArray<uint8> TrialBackup;
+	void SerializeCombat(FArchive& Ar);
+	bool IsForm(int32 Family, int32 Variant) const { return WeaponIndex == Family && Combat.Variants[Family] == Variant; }
+	bool IsBurstActive() const;
+	float CombatTime() const;
+	float CircuitValue(int32 Id, float First, float Second) const;
+	float DirectDamage(ARogueliteEnemy* Target) const;
+	float ShieldDelay() const;
+	void UpdateShieldDelay(float PreviousDelay);
+	void CancelReload();
+	void FinishSwing();
+	void SetCombatFeedback(const FString& Text, float Duration = 1.2f);
+	void RefreshEquipment();
+	void ResetCircuitEffects(int32 Removed);
+	void ApplyLoadoutParameters();
+	void TickAbilities(float DeltaSeconds);
+	void TickControlRound(float DeltaSeconds);
+	void ActivateSkill();
+	void ActivateBurst();
+	void TickElements();
+	void ChargeBurst(int32 Amount, bool bWeapon = false);
+	void RecordDodge(AActor* Source, bool bRay);
+	void RecordDeflection(const FVector& At, bool bProjectile = true);
+	bool Parry(const FVector& From, bool bProjectile = true);
+	void TriggerClasp();
+	void TriggerRotor();
+	void SkillStrike(const FVector& Center, bool bMelee);
+	void BladeWave(float Damage);
+	void DirectHit(ARogueliteEnemy* Enemy, float Scale = 1, bool bHeadshot = false);
+	void SecondaryHit(ARogueliteEnemy* Enemy, float Damage, int32 Element = -1, float Stagger = 0);
+	void AfterDirectHit(ARogueliteEnemy* Enemy, bool bWeapon);
+	void ResolveElements(ARogueliteEnemy* Enemy);
+	TArray<ARogueliteEnemy*> NearbyTargets(const FVector& From, const ARogueliteEnemy* Ignore, float Range) const;
+	int32 MissingWeapon(int32 Preferred) const;
+	void RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger);
 	void OnKnifeContact(ARogueliteEnemy* Enemy);
 	void OnSwingFinished();
 	void OnDirectShot(ARogueliteEnemy* Enemy, bool bHeadshot, float Distance);
@@ -292,7 +410,6 @@ private:
 	TWeakObjectPtr<ARogueliteEnemy> KnifeChainTarget;
 	int32 KnifeChainHits = 0;
 	float LastKnifeContact = -1.f;
-	bool bCycleAfterThrust = false;
 	int32 WideBladeSwings = 0;
 	uint8 UnlockedWeapons = 0;
 	int32 StoredMagazines[6] = {};
@@ -310,11 +427,9 @@ private:
 	int32 DeflectedCount = 0;
 	bool bTriggerHeld = false;
 	float BaseDamage = 20.0f;
-	float DamageBonus = 0.0f;
 	float AttackInterval = 0.9f;
 	float AttackRateMultiplier = 1.0f;
 	float AttackRangeMultiplier = 1.0f;
-	float AttackTimer = 0.0f;
 	float TargetSearchTimer = 0.0f;
 	static constexpr float DashCooldownSeconds = 0;
 	static constexpr float DashDistanceCm = 300.0f;
@@ -330,7 +445,7 @@ private:
 	int32 Gold = 0;
 	int32 Experience = 0;
 	int32 Level = 1;
-	int32 NextLevelExperience = 8;
+	int32 NextLevelExperience = 12;
 	bool bRunActive = false;
 	bool bUpgradePending = false;
 	bool bDead = false;
@@ -353,7 +468,6 @@ private:
 	float DashStartTime = -100.0f;
 	float DeathVisualElapsed = 0;
 	bool bSwingSoundPlayed = false;
-	bool bBladeWaveShown = false;
 	bool bManualAiming = false;
 	FDelegateHandle DeactivateHandle;
 	FDelegateHandle BackgroundHandle;
@@ -372,16 +486,40 @@ public:
 	void Configure(ERogueliteEnemyType NewType, float WorldPressure = 1.0f, int32 FloorNumber = INDEX_NONE);
 	void ArmSpawnProtection(float Duration);
 	void ConfigureTrainingDummy();
+	void PreviewSpecies(ERogueliteEnemyType Type);
+	static FString SpeciesName(ERogueliteEnemyType Type);
+	static FString SpeciesCounter(ERogueliteEnemyType Type);
 	bool IsTrainingDummy() const { return bTrainingDummy; }
 	void ReceiveDamage(float Damage, AActor* DamageCauser);
 	void ApplyRouteSlow(float Fraction, float Duration);
+	void SetDrenched(float Fraction, float Duration);
+	float ElementScale(int32 Element) const;
+	void AddStagger(float Amount);
+	void PushBy(const FVector& Delta);
+	bool IsStaggered() const;
+	bool IsStaggerProtected() const;
+	float GetStaggerRatio() const;
+	float GetBarrier() const;
+	bool CanTakeCombatHit() const;
+	bool IsPlayerThreatened(const FVector& Position) const;
+	bool IsElite() const { return EnemyType >= ERogueliteEnemyType::BannerBulwark && EnemyType <= ERogueliteEnemyType::MasterMender; }
+	bool IsHeavy() const;
+	bool IsDevice() const { return EnemyType == ERogueliteEnemyType::Device; }
+	bool CanSummonEscorts() const;
+	int32 GetBossPhase() const { return BossPhase; }
+	int32 GetLockedWedges() const { return LockedWedges; }
+	float GetWedgeProgress() const { return WedgeHold; }
+	bool IsWithinWedge() const;
+	bool GetWedgeTarget(FVector& OutLocation) const;
+	bool IsDamageLocked() const;
+	FString GetDamageLabel() const;
 	float GetSlowFraction() const { return SlowFraction; }
 	bool IsAlive() const { return !bDead; }
-	bool IsGuard() const { return EnemyType == ERogueliteEnemyType::Guard || EnemyType == ERogueliteEnemyType::Stormcaller || EnemyType == ERogueliteEnemyType::IronRam; }
-	bool IsAirborneFoe() const { return EnemyType == ERogueliteEnemyType::WindDiver || EnemyType == ERogueliteEnemyType::HoverArcher; }
+	bool IsGuard() const { return EnemyType == ERogueliteEnemyType::Guard || EnemyType == ERogueliteEnemyType::Stormcaller || EnemyType == ERogueliteEnemyType::IronRam || EnemyType == ERogueliteEnemyType::ZeroCore; }
+	bool IsAirborneFoe() const { return EnemyType == ERogueliteEnemyType::WindDiver || EnemyType == ERogueliteEnemyType::HoverArcher || EnemyType == ERogueliteEnemyType::WindAlpha; }
 	bool IsInAirRecovery() const { return IsAirborneFoe() && AirPhase == EAirPhase::Rest; }
 	void ResetFlightAtFloor(const FVector& Floor);
-	bool IsRanged() const { return EnemyType == ERogueliteEnemyType::HoverArcher || EnemyType == ERogueliteEnemyType::Shooter || EnemyType == ERogueliteEnemyType::TideCaster || EnemyType == ERogueliteEnemyType::Stormcaller; }
+	bool IsRanged() const;
 	FVector GetHeadAimPoint() const;
 	float GetHeadHitRadius() const;
 	bool TraceHeadZone(const FVector& Start, const FVector& End, FVector& HitPoint) const;
@@ -404,6 +542,89 @@ private:
 	enum class EAirPhase : uint8 { Cruise, Warning, Descent, Rest };
 	friend class FRogueV8RangedHandoffTest;
 	friend class ARogueliteFoeVerification;
+	friend class FRogueEncounterTest;
+	friend class ARoguelitePressureVerification;
+	enum class EPattern : uint8 { None, Roots, Seed, Spikes, Emerge, Ward, Repair, Fog, Banner, Arc, Vent, Beam, Leg, Step, Roll };
+	enum class EDevice : uint8 { None, Spikes, Lamp, Flag };
+	float StaggerLimit() const;
+	void Stagger();
+	void TickDebuffs(float Now, float DeltaSeconds);
+	void RefreshSlow(float Now);
+	bool IsCommittedHeavy() const;
+	void HitHero(ARoguelitePlayerCharacter& Hero, float Amount, const FVector& Origin, bool bParryable = false,
+		bool bRay = false, const FString& Name = FString());
+	bool HasLine(const FVector& Start, const FVector& End, const AActor* Target = nullptr) const;
+	bool GetEscortTarget(FVector& OutTarget) const;
+	FVector TargetPosition(const ARoguelitePlayerCharacter& Player) const;
+	void TryHitEscort(const FVector& Origin, float Radius, float HalfAngle);
+	bool ReadyForRelease() const;
+	bool DelayRelease(void (ARogueliteEnemy::*Callback)());
+	void TickPreview(float Now);
+	void MakeSpeciesModel();
+	void AnimateSpecies(float Now, float Windup, float Strike, float Hit);
+	UStaticMeshComponent* AddModelBlock(USceneComponent* Parent, const FVector& Offset, const FVector& Dimensions,
+		const FLinearColor& Color, FRotator Angles = FRotator::ZeroRotator, bool bGlow = false);
+	void ResetModel();
+	void UpdateBarriers();
+	bool ChooseSupportTarget();
+	bool IsValidSupport(const ARogueliteEnemy* Ally) const;
+	void StopSupport();
+	void TickSpecials(ARoguelitePlayerCharacter& Hero, float Dt);
+	bool BeginPattern(EPattern NewPattern, float WarningTime, const FVector& Point, float ActiveTime = 0.f);
+	void ReleasePattern();
+	void BuildPatternWarning();
+	void ClearPattern();
+	bool PatternContains(const FVector& Position) const;
+	void TriggerPattern(ARoguelitePlayerCharacter& Hero);
+	void UpdatePatternVisuals(float Now);
+	void ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind);
+	bool PlaceDevice(EDevice Kind, const FVector& Floor);
+	void ClearDevice();
+	void UpdateDevice(float Now);
+	void TickDeviceOwner(float Now);
+	void RemoveEncounterEffects();
+	void CancelBossHazards();
+	void UpdateBossHealth(float PreviousHealth);
+	void EnterBossPhase(int32 Phase);
+	void OpenWedge();
+	void TickWedge(float Dt, bool bHeld);
+	void InterruptWedge(float Absorbed, float Lost);
+	void BuildWedges();
+	void AnimateWedges(float Now);
+	bool ChooseBossAction(ARoguelitePlayerCharacter& Hero, float Dt);
+	bool NextCharge() const;
+	bool IsShieldBearer() const;
+	float WarningTime(float Duration) const;
+	void MakeVolleyWarning(int32 Count, bool bRing);
+	bool IsVolleyRing() const;
+	int32 ProjectileCount() const;
+	bool IsRay() const;
+	void AddWarning(AActor* Effect);
+	FVector RoomGround() const;
+	int32 EncounterSeed() const;
+	float StaggerPoints = 0, LastStaggerHit = -100.f, StunUntil = -1.f, PoiseUntil = -1.f;
+	float DrenchStrength = 0, DrenchedUntil = -1.f, RouteStrength = 0, ArmorOpenUntil = -1.f;
+	float Barrier = 0, BarrierUntil = -1.f, LastPaint = -1.f, NextAuraTick = 0, FoggedUntil = -1.f;
+	float PatternUntil = 0, PatternRadius = 0, PatternTravel = 0, PatternDuration = 0, NextSupport = 0;
+	float NextDevice = 0, NextAmbient = 0, NextPulse = 0, WedgeHold = 0, WedgeRestUntil = -1.f;
+	float NextStep = 0, NextPreview = 0, WindupRadius = 0, WindupAngle = 0, LastLinkAt = 0;
+	int32 BossPhase = 1, LockedWedges = 0, SideSign = 1, DiveNumber = 0, SupportIndex = 0, CombatCycle = 0;
+	bool bStaggerQueued = false, bHitWall = false, bWedgeLit = false, bRequireRelease = false;
+	bool bEscortsCalled = false, bPreviewSpecies = false, bDevicePlaced = false, bSubmerged = false;
+	bool bFollowThrough = false, bNextStep = false, bExtraStrike = false, bRingVolley = false, bEscortHit = false;
+	EPattern Pattern = EPattern::None;
+	EDevice DeviceKind = EDevice::None;
+	FVector PatternStart = FVector::ZeroVector, PatternEnd = FVector::ZeroVector, WedgeCenter = FVector::ZeroVector;
+	TArray<FVector, TInlineAllocator<10>> RootMarks;
+	TWeakObjectPtr<ARogueliteEnemy> Mechanism, AllyTarget, LastAlly;
+	TWeakObjectPtr<ARoguelitePlayerCharacter> WedgePlayer;
+	TArray<TWeakObjectPtr<AActor>> AdditionalWarnings;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Decorations;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> WedgeParts;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> LinkVisual;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> ActionVisual;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> StatusVisual;
+	FTimerHandle PatternTimer, DeferredReleaseTimer;
 	EAirPhase AirPhase = EAirPhase::Cruise;
 	bool bFlightMesh = false;
 	float FlightFloor = 0, AirPhaseEnd = 0, AirNextTurn = 0;
@@ -511,6 +732,7 @@ public:
 	ARoguelitePickup();
 	virtual void Tick(float DeltaSeconds) override;
 	void Initialize(bool bGoldPickup, int32 NewValue);
+	void Collect(ARoguelitePlayerCharacter* Player);
 
 private:
 	UFUNCTION()
@@ -522,7 +744,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category="Roguelite")
 	TObjectPtr<UStaticMeshComponent> Visual;
 	bool bGoldPickup = false;
-	int32 Value = 1;
+	int32 Value = 0;
 };
 
 UCLASS()
@@ -555,10 +777,16 @@ public:
 	virtual bool CanInteract() const override { return !bOpened; }
 	virtual FString GetPrompt() const override;
 	virtual void Interact(ARoguelitePlayerCharacter* Player) override;
-	void Configure(int32 NewTier, int32 Seed = 0, int32 Floor = 1, int32 Room = 0, bool bBossRoom = false);
+	void Configure(int32 NewTier, int32 Seed = 0, int32 Floor = 1, int32 Room = 0, bool bBossRoom = false, bool bEliteRoom = false);
+	void OpenChoices(ARoguelitePlayerCharacter* Player);
+	bool Confirm(ARoguelitePlayerCharacter* Player);
+	int32 GetSelected() const { return Selected; }
+	int32 GetChoiceCount(const ARoguelitePlayerCharacter* Player) const;
+	bool NeedsReplacement(const ARoguelitePlayerCharacter* Player) const;
+	void SelectReplacement(int32 Slot) { if (!bOpened) Replacement = Slot; }
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	void Preview(ARoguelitePlayerCharacter* Player);
-	void ResetPreview() { if (!bOpened) Selected = 0; }
+	void ResetPreview() { if (!bOpened) { Selected = 0; Replacement = -1; } }
 	FString Describe(const ARoguelitePlayerCharacter* Player) const;
 	int32 GetPrice() const { return Selected < Quote.Count ? Quote.Prices[Selected] : 0; }
 	int32 GetTier() const { return Tier; }
@@ -572,8 +800,10 @@ private:
 	void AbortOpening();
 	mutable FRogueliteOffer Quote;
 	mutable int32 Selected = 0;
+	mutable int32 Replacement = -1;
 	int32 LootSeed = 0, Floor = 1, Room = 0;
 	bool bBoss = false;
+	bool bElite = false;
 	float Elapsed = 0.0f;
 	int32 Tier = 0;
 	bool bOpened = false;
@@ -607,6 +837,11 @@ public:
 	virtual void BeginPlay() override;
 	void StartRun(ERogueliteRole ChosenRole);
 	void EnterCamp(ERogueliteRole Role);
+	void StageCamp();
+	void RestoreAdventure();
+	void ReplayAdventure(bool bSameSeed);
+	void BeginRecordedRun(ERogueliteRole ChosenRole, int32 Seed);
+	void StartTraining(ERogueliteEnemyType Type);
 	void LeaveCamp();
 	bool IsInCamp() const { return bInCamp; }
 	bool UsesJourneyFlow() const { return bJourneyFlow; }
@@ -635,7 +870,9 @@ public:
 
 private:
 	friend class FRogueV8RangedHandoffTest;
+	friend class FRogueEncounterTest;
 	void BuildArena();
+	friend class ARoguelitePressureVerification;
 	void BuildCombatTrialArena();
 	void BuildRoom(const FVector& Center, int32 RoomIndex, FRandomStream& Stream, bool bBossRoom, float Width);
 	AStaticMeshActor* SpawnBox(const FVector& Location, const FVector& Scale, const FRotator& Rotation,
@@ -659,7 +896,7 @@ private:
 	int32 KillCount = 0;
 	int32 GoldDropped = 0;
 	int32 KillGoal = 25;
-	float RunStartTime = 0.0f;
+	double RunStartTime = 0.0;
 	float SurgeTime = 600.0f;
 	bool bRunStarted = false;
 	bool bRunOver = false;
@@ -681,10 +918,30 @@ public:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void SetupInputComponent() override;
+	virtual void PlayerTick(float DeltaSeconds) override;
+	void ShowPage(TSharedPtr<FExpeditionPage> NewPage, ERogueliteMenuScreen Screen = ERogueliteMenuScreen::Page);
+	void ReloadBindings();
+	void AcceptPage(int32 Index);
+	void BackPage();
+	void AdjustPage(int32 Delta);
+	void FocusPage(int32 Index);
+	void FlagInputDevice(bool bPad);
+	void ShowBuild();
+	void RequestQuitToTitle();
+	void RequestRetreat();
+	void PlayRumble(float Amount);
+	FString Binding(ESurveyAction Action) const { return Controls.Label(Action,bUsingPad); }
+	bool UsingPad() const { return bUsingPad; }
+	bool HoldingInteract() const { return bHoldInteract && IsGameplayInputAllowed(); }
+	TSharedPtr<FExpeditionPage> Page;
+	FSurveyControls Controls;
+	int32 PinnedRoom = INDEX_NONE;
+	int32 MapSelection = INDEX_NONE;
+	int32 MapFloor = 0;
 	bool IsGameplayInputAllowed() const;
 	bool IsRoomMapVisible() const { return bRoomMapVisible && MenuScreen == ERogueliteMenuScreen::None; }
-	float GetMouseSensitivity() const { return MouseSensitivity; }
-	bool IsInvertLookY() const { return bInvertLookY; }
+	float GetMouseSensitivity() const;
+	bool IsInvertLookY() const { return Controls.bInvertY; }
 	ERogueliteMenuScreen GetMenuScreen() const { return MenuScreen; }
 	ERogueliteRole GetSelectedMenuRole() const { return SelectedMenuRole; }
 	void SelectMenuRole(ERogueliteRole NewRole);
@@ -719,8 +976,21 @@ private:
 	ERogueliteMenuScreen MenuScreen = ERogueliteMenuScreen::None;
 	ERogueliteMenuScreen SettingsReturnMenu = ERogueliteMenuScreen::Main;
 	ERogueliteRole SelectedMenuRole = ERogueliteRole::Swordfighter;
-	float MouseSensitivity = 1.0f;
-	bool bInvertLookY = false;
+	bool bUsingPad = false, bHoldInteract = false, bPadReloadPending = false;
+	bool bFireLatched = false, bAimLatched = false;
+	bool bSelecting = false;
+	double PadPressedAt = 0;
+	int32 LastRoom = INDEX_NONE, LastFloor = 0, LastWedge = -1;
+	float NextDiscovery = 0;
+	float NextSave = 0;
+	FDelegateHandle UnfocusHandle;
+	void LoseFocus();
+	void OnKeyAction(FKey Key);
+	void OnReleaseAction(FKey Key);
+	void ResetActions();
+	void UpdateMapSelection(int32 Delta);
+	void ToggleRoomMap();
+	void UpdateExpedition(float Dt);
 	void OnChooseSword();
 	void OnChooseGun();
 	void OnUpgradeOne();

@@ -99,25 +99,26 @@ bool FRogueV8SurvivalTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Passive counter excludes overheal"), Hero->GetPassiveShieldRestored(), 4.f);
 
 	Restart(ERogueliteRole::Gunner);
+	TestTrue(TEXT("Charge I circuit fits"), Hero->GrantCircuit(16, 1));
 	Hero->ReceiveEnemyHit(5);
-	Hero->ApplySupply(4, 0);
 	const double BuffStart = World->TimeSeconds;
-	TickAt(BuffStart + 3.99);
-	TestEqual(TEXT("Supplies preserve delay"), Hero->GetShield(), 0.f);
-	TickAt(BuffStart + 4);
-	TestEqual(TEXT("Supply bonus applies at first point"), Hero->GetShield(), 1.5f);
+	TickAt(BuffStart + 3.49);
+	TestEqual(TEXT("Charge I preserves the 3.5 second threshold"), Hero->GetShield(), 0.f);
+	TickAt(BuffStart + 3.5);
+	TestEqual(TEXT("Charge affects delay without increasing the point size"), Hero->GetShield(), 1.f);
 
 	Restart(ERogueliteRole::Swordfighter);
 	Hero->ReceiveEnemyHit(7);
 	TestEqual(TEXT("Overflow from shield reaches health"), Hero->GetHealth(), 4.f);
 	const float ExpectedHealth[] = {5, 5, 9, 9, 10, 10, 10};
 	const float ExpectedShield[] = {0, 1, 1, 2, 2, 3, 3};
+	const int32 ExpectedCosts[] = {22, 34, 46, 60, 76, 94, 114};
 	for (int32 Level = 2; Level <= 8; ++Level)
 	{
 		Hero->AddExperience(Hero->GetNextLevelExperience());
 		TestEqual(TEXT("Level reached"), Hero->GetLevel(), Level);
 		TestEqual(TEXT("Experience consumed"), Hero->GetExperience(), 0);
-		TestEqual(TEXT("Next experience threshold"), Hero->GetNextLevelExperience(), 7 + Level * 4);
+		TestEqual(TEXT("Next experience threshold"), Hero->GetNextLevelExperience(), ExpectedCosts[Level - 2]);
 		TestEqual(TEXT("Current HP after growth"), Hero->GetHealth(), ExpectedHealth[Level - 2]);
 		TestEqual(TEXT("Current shield after growth"), Hero->GetShield(), ExpectedShield[Level - 2]);
 		TestEqual(TEXT("Maximum HP milestones"), Hero->GetMaxHealth(), Level >= 4 ? 10.f : 6.f);
@@ -130,9 +131,16 @@ bool FRogueV8SurvivalTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Restart resets passive counter"), Hero->GetPassiveShieldRestored(), 0.f);
 	TestEqual(TEXT("Restart resets level shield counter"), Hero->GetLevelShieldRestored(), 0.f);
 	TestEqual(TEXT("Restart resets hit protection counter"), Hero->GetGuardedHitCount(), 0);
-	Hero->AddExperience(8 + 15);
+	Hero->AddExperience(12 + 22);
 	TestEqual(TEXT("Multiple levels in one XP grant"), Hero->GetLevel(), 3);
 	TestEqual(TEXT("Multi-level shield reward remains capped"), Hero->GetShield(), 5.f);
+	Hero->AddExperience(594 - 34 - 1);
+	TestEqual(TEXT("One short of cap"), Hero->GetLevel(), 9);
+	Hero->AddExperience(1);
+	TestEqual(TEXT("594 cumulative experience reaches cap"), Hero->GetLevel(), 10);
+	Hero->AddExperience(500);
+	TestEqual(TEXT("Cap cannot be exceeded"), Hero->GetLevel(), 10);
+	TestEqual(TEXT("No banked levels above cap"), Hero->GetExperience(), 0);
 	return true;
 }
 

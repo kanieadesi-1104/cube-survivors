@@ -1,8 +1,12 @@
 #include "RogueliteMVP.h"
 #include "RogueliteJourney.h"
 #include "RogueliteJourneyVerification.h"
+#if !UE_BUILD_SHIPPING
+#include "RoguelitePressureVerification.h"
+#endif
 #include "RogueliteBalanceV8.h"
 #include "RogueliteDashMovement.h"
+#include "RogueliteExpedition.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteVerification.h"
 #include "RoguelitePlaythrough.h"
@@ -190,17 +194,6 @@ void ARoguelitePlayerCharacter::SetupPlayerInputComponent(UInputComponent* Playe
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 	UEnhancedInputComponent* Input = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
 	MovementMappings = NewObject<UInputMappingContext>(this);
-	auto Axis = [this](FKey Positive, FKey Negative, FKey Gamepad)
-	{
-		UInputAction* Action = NewObject<UInputAction>(MovementMappings);
-		Action->ValueType = EInputActionValueType::Axis1D;
-		MovementMappings->MapKey(Action, Positive);
-		MovementMappings->MapKey(Action, Negative).Modifiers.Add(NewObject<UInputModifierNegate>(MovementMappings));
-		MovementMappings->MapKey(Action, Gamepad);
-		return Action;
-	};
-	Input->BindAction(Axis(EKeys::W, EKeys::S, EKeys::Gamepad_LeftY), ETriggerEvent::Triggered, this, &ARoguelitePlayerCharacter::InputForward);
-	Input->BindAction(Axis(EKeys::D, EKeys::A, EKeys::Gamepad_LeftX), ETriggerEvent::Triggered, this, &ARoguelitePlayerCharacter::InputRight);
 	UInputAction* Yaw = NewObject<UInputAction>(MovementMappings);
 	Yaw->ValueType = EInputActionValueType::Axis1D;
 	MovementMappings->MapKey(Yaw, EKeys::MouseX);
@@ -209,17 +202,6 @@ void ARoguelitePlayerCharacter::SetupPlayerInputComponent(UInputComponent* Playe
 	Pitch->ValueType = EInputActionValueType::Axis1D;
 	MovementMappings->MapKey(Pitch, EKeys::MouseY);
 	Input->BindAction(Pitch, ETriggerEvent::Triggered, this, &ARoguelitePlayerCharacter::InputPitch);
-	UInputAction* JumpAction = NewObject<UInputAction>(MovementMappings);
-	MovementMappings->MapKey(JumpAction, EKeys::SpaceBar);
-	MovementMappings->MapKey(JumpAction, EKeys::Gamepad_FaceButton_Bottom);
-	Input->BindAction(JumpAction, ETriggerEvent::Started, this, &ARoguelitePlayerCharacter::InputJump);
-	Input->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
-	UInputAction* SwitchAction = NewObject<UInputAction>(MovementMappings);
-	MovementMappings->MapKey(SwitchAction, EKeys::Q);
-	Input->BindAction(SwitchAction, ETriggerEvent::Started, this, &ARoguelitePlayerCharacter::CycleWeapon);
-	UInputAction* DashAction = NewObject<UInputAction>(MovementMappings);
-	MovementMappings->MapKey(DashAction, EKeys::LeftShift);
-	Input->BindAction(DashAction, ETriggerEvent::Started, this, &ARoguelitePlayerCharacter::Dash);
 	if (APlayerController* PC = Cast<APlayerController>(Controller))
 	{
 		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
@@ -246,6 +228,9 @@ void ARoguelitePlayerCharacter::SetRole(ERogueliteRole NewRole)
 	ResetCombatInput();
 	ResetSwordPose();
 	Role = NewRole;
+	Combat = FRogueCombatState();
+	TrialBackup.Reset();
+	RewardRevision = 0;
 	Route = ERogueRoute::None;
 	Advance = RouteTriggers = ReloadCount = GoldCollected = GoldSpent = 0;
 	StaminaSpent = 0;
@@ -263,13 +248,12 @@ void ARoguelitePlayerCharacter::SetRole(ERogueliteRole NewRole)
 	LastHitDamage = 0;
 	UnlockedWeapons = 0;
 	for (int32& Stored : StoredMagazines) Stored = 0;
-	DamageBonus = 0.0f;
 	AttackRateMultiplier = 1.0f;
 	AttackRangeMultiplier = 1.0f;
 	Gold = 0;
 	Experience = 0;
 	Level = 1;
-	NextLevelExperience = 8;
+	NextLevelExperience = RogueV8::UseReferenceStats() ? 12 : 8;
 	bUpgradePending = false;
 	bDead = false;
 	bChestTechnique = bChestMastery = false;
@@ -279,7 +263,6 @@ void ARoguelitePlayerCharacter::SetRole(ERogueliteRole NewRole)
 	LocomotionPhase = 0;
 	RecentDamageTime = LandingTime = DashStartTime = -100;
 	DeathVisualElapsed = 0;
-	AttackTimer = AttackInterval;
 	TargetSearchTimer = 0;
 	LockedTarget = AutoTarget = nullptr;
 	const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
@@ -307,8 +290,12 @@ void ARoguelitePlayerCharacter::SetLockedTarget(ARogueliteEnemy* NewTarget)
 	}
 }
 
-void ARoguelitePlayerCharacter::ReceiveEnemyHit(float Damage)
+void ARoguelitePlayerCharacter::ReceiveEnemyHit(float Damage, AActor* Source, bool bParryable, bool bRay)
 {
+	if (bDead || Damage <= 0 || !GetWorld() || GetWorld()->IsPaused()) return;
+	if (bParryable && IsValid(Source) && Parry(Source->GetActorLocation(), !Source->IsA<ARogueliteEnemy>())) return;
+	if (CombatTime() < InvulnerableUntil && CombatTime() < DashStartTime + .18f)
+		RecordDodge(Source, bRay);
 	ApplyIncomingDamage(Damage, GetWorld()->GetTimeSeconds(), true);
 }
 
@@ -320,6 +307,8 @@ void ARoguelitePlayerCharacter::ApplyIncomingDamage(float Damage, double GameSec
 		UE_LOG(LogTemp, Log, TEXT("V8_HIT_BLOCK reason=dash time=%.3f"), GameSeconds);
 		return;
 	}
+	if (bEnemyAttack) Damage *= RogueExpedition::DamageScale(this);
+	if (Damage <= 0) return;
 	if (bEnemyAttack && RogueV8::UseReferenceStats())
 	{
 		if (GameSeconds < HitProtectionUntil)
@@ -329,16 +318,20 @@ void ARoguelitePlayerCharacter::ApplyIncomingDamage(float Damage, double GameSec
 			return;
 		}
 		HitProtectionUntil = GameSeconds + .50;
-		NextShieldPointAt = GameSeconds + 4.0;
+		NextShieldPointAt = GameSeconds + ShieldDelay();
+		Combat.bPendingFirstShield = true;
 	}
 	const float Absorbed = FMath::Min(Shield, Damage);
 	const float PreviousHealth = Health;
 	Shield -= Absorbed;
 	Health = FMath::Max(0.0f, Health - (Damage - Absorbed));
+	Combat.TidalCheckAt = -1;
+	if (Absorbed > 0 && Shield <= 0) RogueExpedition::Sound(this, TEXT("GuardBreak"), GetActorLocation());
+	RogueExpedition::Hit(this, Absorbed, PreviousHealth - Health);
 	OnDamageReceived.Broadcast(Absorbed, PreviousHealth - Health);
 	RecentDamageTime = static_cast<float>(GameSeconds);
 	ARoguelitePresentation::Sound(GetWorld(), TEXT("Hurt"), GetActorLocation(), .7f);
-	SetStatusMessage(FString::Printf(TEXT("受到 %0.0f 点伤害"), Damage));
+	SetStatusMessage(FString::Printf(TEXT("受到 %.1f 点伤害"), Damage));
 	if (Health <= 0.0f)
 	{
 		bDead = true;
@@ -357,11 +350,11 @@ void ARoguelitePlayerCharacter::ApplyIncomingDamage(float Damage, double GameSec
 
 void ARoguelitePlayerCharacter::AddExperience(int32 Amount)
 {
-	if (!bRunActive || Amount <= 0 || bDead)
+	if (!bRunActive || Amount <= 0 || bDead || (RogueV8::UseReferenceStats() && Level >= 10))
 	{
 		return;
 	}
-	Experience += Amount;
+	Experience = int32(FMath::Min<int64>(int64(Experience) + Amount, 100000));
 	SetStatusMessage(FString::Printf(TEXT("经验 +%d"), Amount));
 	RefreshLevelUp();
 }
@@ -390,9 +383,10 @@ bool ARoguelitePlayerCharacter::SpendGold(int32 Amount)
 
 void ARoguelitePlayerCharacter::RestoreHealth(float Amount)
 {
-	if (Amount > 0.0f && !bDead)
+	if (Amount > 0.0f && !bDead && Health < MaxHealth)
 	{
 		Health = FMath::Min(MaxHealth, Health + Amount);
+		RogueExpedition::Sound(this, TEXT("Heal"), GetActorLocation());
 	}
 }
 
@@ -404,13 +398,23 @@ FString ARoguelitePlayerCharacter::GetUpgradeLabel(int32) const { return FString
 
 void ARoguelitePlayerCharacter::TryInteract()
 {
+	const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+	if (Mode && Mode->IsRunOver()) return;
+	if (Mode && IsValid(Mode->GetBoss()) && Mode->GetBoss()->IsWithinWedge()) return;
 	if (ARogueliteInteractable* Target = FindNearbyInteractable())
 	{
 		if (Target->CanInteract())
 		{
+			if (auto* Chest = Cast<ARogueliteChest>(Target))
+			{
+				Chest->OpenChoices(this);
+				return;
+			}
 			Target->Interact(this);
+			return;
 		}
 	}
+	if (Mode && Mode->IsRunStarted() && Mode->GetDungeon()) Mode->GetDungeon()->TryInteract(this);
 }
 
 void ARoguelitePlayerCharacter::SetStatusMessage(const FString& Message)
@@ -431,10 +435,26 @@ FString ARoguelitePlayerCharacter::GetStatusMessage() const
 
 FString ARoguelitePlayerCharacter::GetNearbyPrompt() const
 {
+	const auto* PC = Cast<ARoguelitePlayerController>(Controller);
+	const FString Key = PC ? PC->Binding(ESurveyAction::Interact) : FString(TEXT("E"));
+	const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+	if (Mode && IsValid(Mode->GetBoss()) && Mode->GetBoss()->IsWithinWedge())
+		return (PC && PC->Controls.bToggleInteract ? TEXT("按 ") : TEXT("按住 ")) + Key + TEXT("  锁定定界楔");
 	if (ARogueliteInteractable* Target = FindNearbyInteractable())
 	{
-		if (const auto* Chest = Cast<ARogueliteChest>(Target)) return Chest->Describe(this);
-		return Target->ShouldShowPrompt() ? Target->GetPrompt() : FString();
+		if (const auto* Chest = Cast<ARogueliteChest>(Target))
+			return Key + TEXT("   ") + Chest->Describe(this);
+		if (Target->ShouldShowPrompt())
+		{
+			FString Prompt = Target->GetPrompt();
+			Prompt.RemoveFromStart(TEXT("E  "));
+			return Key + TEXT("   ") + Prompt;
+		}
+	}
+	if (Mode && Mode->IsRunStarted() && Mode->GetDungeon())
+	{
+		const FString Hint = Mode->GetDungeon()->GetInteractionHint();
+		if (!Hint.IsEmpty()) return Key + TEXT("   ") + Hint;
 	}
 	return FString();
 }
@@ -550,12 +570,23 @@ void ARoguelitePlayerCharacter::ResetSwordPose()
 
 void ARoguelitePlayerCharacter::BeginSwordSwing(const FVector& Direction)
 {
+	Combat.Strike = {};
+	Combat.Strike.Origin = GetActorLocation();
+	Combat.TrainingContacts.Reset();
+	if (IsForm(0, 1)) { ActiveStart = .14f; ActiveEnd = .36f; }
+	if (WeaponIndex == 2) SwingHalfAngle = IsForm(2, 2) && Combat.KatanaHits % 3 == 2 ? 70.f : 55.f;
 	DirectBladeTargets.Reset();
 	CurrentThrustBonus = 0;
 	if (WeaponIndex == 1 && FollowUntil > GetWorld()->GetTimeSeconds())
 	{
 		if (const auto* Row = ActiveRoute()) CurrentThrustBonus = Row->Reach;
 		FollowUntil = -1;
+	}
+	if (IsForm(1, 1) && Combat.ShadowUntil > CombatTime())
+	{
+		Combat.Strike.bShadow = true;
+		CurrentThrustBonus += 25.f;
+		Combat.ShadowUntil = -1;
 	}
 	bSwordSwinging = true;
 	SwordCycleElapsed = 0;
@@ -565,8 +596,6 @@ void ARoguelitePlayerCharacter::BeginSwordSwing(const FVector& Direction)
 	SwordAimOffset = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, SwordAttackDirection.Rotation().Yaw);
 	SwordHitTargets.Reset();
 	bSwingSoundPlayed = false;
-	bBladeWaveShown = false;
-	if (WeaponIndex != 1) ++WideBladeSwings;
 	++AttackSequence;
 }
 
@@ -576,8 +605,9 @@ void ARoguelitePlayerCharacter::UpdateSwordAnimation(float DeltaSeconds)
 	SwordCycleElapsed = FMath::Min(SwordCycleDuration, SwordCycleElapsed + DeltaSeconds);
 	const float Phase = SwordCycleElapsed / SwordCycleDuration;
 	const float SweepProgress = FMath::Clamp((Phase - ActiveStart) / (ActiveEnd - ActiveStart), 0.f, 1.f);
-	const float Angle = FMath::Lerp(-SwingHalfAngle, SwingHalfAngle, SweepProgress);
-	const float Blend = Phase < ActiveStart ? FMath::SmoothStep(0.f, ActiveStart, Phase)
+	const float Angle = FMath::Lerp(-SwingHalfAngle, SwingHalfAngle, Combat.Strike.bReturn ? 1.f - SweepProgress : SweepProgress);
+	const float Blend = IsForm(0, 1) && ((Combat.Strike.bReturn && Phase < ActiveStart) || (!Combat.Strike.bReturn && Phase > ActiveEnd)) ? 1.f :
+		Phase < ActiveStart ? FMath::SmoothStep(0.f, ActiveStart, Phase)
 		: 1.f - FMath::SmoothStep(ActiveEnd, 1.f, Phase);
 	const float Elevation = WeaponIndex == 2 ? FMath::Lerp(28.f, -20.f, SweepProgress) : WeaponIndex == 1 ? 6.f : 0.f;
 	// Local +Z runs along the blade; its thin +Y axis stays normal to the cut.
@@ -592,36 +622,52 @@ void ARoguelitePlayerCharacter::UpdateSwordAnimation(float DeltaSeconds)
 	const FRotator GripRotation(0, SwordAimOffset * Blend, 0);
 	SwordPivot->SetRelativeRotation(GripRotation);
 	FVector Grip = GetBladeGripRest();
-	if (bKnife) Grip += FVector(78.f * FMath::Sin(PI * Phase), -15, 5) * Blend;
+	if (bKnife) Grip += FVector((78.f + CurrentThrustBonus) * FMath::Sin(PI * Phase), -15, 5) * Blend;
 	if (WeaponIndex == 2) Grip += FVector(27, 38 * SweepProgress, 20 - 18 * SweepProgress) * Blend;
 	SwordPivot->SetRelativeLocation(GripRotation.RotateVector(Grip));
 	BodyMesh->SetRelativeRotation(FRotator(-4.0f * Blend, 0, bKnife ? 0.f : FMath::Lerp(-7.0f, 7.0f, SweepProgress) * Blend));
 	if (Phase >= ActiveStart && PreviousPhase < ActiveEnd)
 	{
-		const float PreviousAngle = FMath::Lerp(-SwingHalfAngle, SwingHalfAngle, FMath::Clamp((PreviousPhase - ActiveStart) / (ActiveEnd - ActiveStart), 0.f, 1.f));
+		const float Prior = FMath::Clamp((PreviousPhase - ActiveStart) / (ActiveEnd - ActiveStart), 0.f, 1.f);
+		const float PreviousAngle = FMath::Lerp(-SwingHalfAngle, SwingHalfAngle, Combat.Strike.bReturn ? 1.f - Prior : Prior);
 		if (!bSwingSoundPlayed)
 		{
-			ARoguelitePresentation::Sound(GetWorld(), TEXT("Swing"), SwordPivot->GetComponentLocation(), bKnife ? .32f : .65f);
-			if (bKnife) ARoguelitePresentation::ThrustTrail(GetWorld(), GetActorLocation(), SwordAttackDirection, GetSwordRange());
+			RogueExpedition::Sound(this, FName(*FString::Printf(TEXT("Weapon%d"), WeaponIndex)), SwordPivot->GetComponentLocation());
+			if (bKnife) ARoguelitePresentation::ThrustTrail(GetWorld(), GetActorLocation(), SwordAttackDirection, GetSwordRange() + CurrentThrustBonus);
+			if (IsForm(0, 1) && !Combat.Strike.bReturn) Combat.Strike.Origin = GetActorLocation();
 			bSwingSoundPlayed = true;
 		}
-		if (!bKnife) ARoguelitePresentation::SweepTrail(GetWorld(), GetActorLocation(), SwordAttackDirection, GetSwordRange(), PreviousAngle, Angle, bChestTechnique);
-		if (!bKnife && bChestMastery && WideBladeSwings % 3 == 0 && Phase >= .4f && !bBladeWaveShown)
-		{
-			ARoguelitePresentation::SweepTrail(GetWorld(), GetActorLocation(), SwordAttackDirection, 850, -18, 18, true);
-			bBladeWaveShown = true;
-		}
+		if (!bKnife) ARoguelitePresentation::SweepTrail(GetWorld(), IsForm(0, 1) ? Combat.Strike.Origin : GetActorLocation(), SwordAttackDirection,
+			GetSwordRange(), FMath::Min(PreviousAngle, Angle), FMath::Max(PreviousAngle, Angle), bChestTechnique || Combat.Strike.bReturn);
 		if (bKnife) StrikeKnifeTarget();
-		else SwordSweep(PreviousAngle, Angle);
+		else SwordSweep(FMath::Min(PreviousAngle, Angle), FMath::Max(PreviousAngle, Angle));
 	}
-	if (Phase >= 1.0f)
+	if (IsForm(0, 1) && !Combat.Strike.bReturn && Phase >= ActiveEnd)
 	{
-		if (bKnife && SwordHitTargets.IsEmpty()) KnifeChainHits = 0;
-		OnSwingFinished();
-		++CompletedSwordCycles;
-		ResetSwordPose();
-		if (bCycleAfterThrust) { bCycleAfterThrust = false; CycleWeapon(); }
+		// Do not discard a frame spanning both windows. Only the per-pass
+		// contact set is reset. The strike still owns its infusion and refund.
+		const float Spill = SwordCycleElapsed - ActiveEnd * SwordCycleDuration;
+		SwordCycleElapsed -= Spill;
+		ActiveStart = ActiveEnd + .25f / SwordCycleDuration;
+		ActiveEnd = ActiveStart + .18f;
+		Combat.Strike.bReturn = true;
+		bSwingSoundPlayed = false;
+		SwordHitTargets.Reset();
+		UpdateSwordAnimation(Spill);
+		return;
 	}
+	if (Phase >= 1.0f) FinishSwing();
+}
+
+void ARoguelitePlayerCharacter::FinishSwing()
+{
+	if (!bSwordSwinging) return;
+	OnSwingFinished();
+	++CompletedSwordCycles;
+	ResetSwordPose();
+	const int32 Slot = Combat.QueuedSlot;
+	Combat.QueuedSlot = -1;
+	if (Slot >= 0) SelectWeaponSlot(Slot);
 }
 
 void ARoguelitePlayerCharacter::StrikeKnifeTarget()
@@ -632,7 +678,7 @@ void ARoguelitePlayerCharacter::StrikeKnifeTarget()
 	for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
 	{
 		ARogueliteEnemy* Enemy = *It;
-		if (!IsValidCombatEnemy(Enemy)) continue;
+		if (!IsValidCombatEnemy(Enemy) || !Enemy->CanTakeCombatHit()) continue;
 		const FVector Offset = Enemy->GetActorLocation() - GetActorLocation();
 		const double Distance = Offset.SizeSquared2D();
 		if (Distance >= Nearest && Enemy != AutoTarget) continue;
@@ -649,20 +695,29 @@ void ARoguelitePlayerCharacter::StrikeKnifeTarget()
 		if (Best == AutoTarget) break;
 	}
 	if (!Best) return;
-	LastHitDamage = GetWeaponDamage();
 	SwordHitTargets.Add(Best);
+	DirectHit(Best, Combat.Strike.bShadow ? 1.3f : 1.f);
+	if (Best->IsDevice() || Best->IsTrainingDummy()) return;
 	OnKnifeContact(Best);
-	Best->ReceiveDamage(LastHitDamage, this);
-	if (!bChestMastery) return;
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (KnifeChainTarget.Get() != Best || Now - LastKnifeContact > .4f) KnifeChainHits = 0;
+	if (KnifeChainTarget.Get() != Best || Now - LastKnifeContact > 1.2f) KnifeChainHits = 0;
 	KnifeChainTarget = Best;
 	LastKnifeContact = Now;
 	if (++KnifeChainHits == 6)
 	{
 		KnifeChainHits = 0;
-		Stamina = FMath::Min(MaxStamina, Stamina + 6.f);
-		ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 46, FLinearColor(.22f,.95f,.72f));
+		TriggerRotor();
+		if (Combat.bRoomActive) RogueExpedition::Trial(this, 1);
+		if (bChestMastery)
+		{
+			Stamina = FMath::Min(MaxStamina, Stamina + 6.f);
+			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 46, FLinearColor(.22f,.95f,.72f));
+		}
+	}
+	if (IsBurstActive() && ++Combat.BurstStabs % 6 == 0 && Now >= Combat.BurstWaveAt)
+	{
+		Combat.BurstWaveAt = Now + .8f;
+		BladeWave(12.f);
 	}
 }
 
@@ -673,16 +728,14 @@ void ARoguelitePlayerCharacter::SwordSweep(float PreviousAngle, float CurrentAng
 	for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It && HitCount < 5; ++It)
 	{
 		ARogueliteEnemy* Enemy = *It;
-		if (!IsValidCombatEnemy(Enemy) || SwordHitTargets.Contains(Enemy))
+		if (!IsValidCombatEnemy(Enemy) || !Enemy->CanTakeCombatHit() || SwordHitTargets.Contains(Enemy))
 		{
 			continue;
 		}
-		const FVector ToEnemy = Enemy->GetActorLocation() - GetActorLocation();
+		const FVector ToEnemy = Enemy->GetActorLocation() - (IsForm(0, 1) ? Combat.Strike.Origin : GetActorLocation());
 		const float TargetAngle = FMath::FindDeltaAngleDegrees(Forward.Rotation().Yaw, ToEnemy.Rotation().Yaw);
-		const bool bWave = bChestMastery && WideBladeSwings % 3 == 0
-			&& FVector::DotProduct(Forward, ToEnemy.GetSafeNormal2D()) > 0.94f;
 		if (TargetAngle < PreviousAngle - 12.0f || TargetAngle > CurrentAngle + 12.0f
-			|| ToEnemy.Size2D() > (bWave ? 850.0f : GetSwordRange()) || FMath::Abs(ToEnemy.Z) > 140.0f)
+			|| ToEnemy.Size2D() > GetSwordRange() || FMath::Abs(ToEnemy.Z) > 140.0f)
 		{
 			continue;
 		}
@@ -690,76 +743,122 @@ void ARoguelitePlayerCharacter::SwordSweep(float PreviousAngle, float CurrentAng
 		{
 			continue;
 		}
-		LastHitDamage = GetWeaponDamage();
-		if (Route == ERogueRoute::Sweep && ToEnemy.Size2D() <= GetSwordRange()) DirectBladeTargets.Add(Enemy);
-		Enemy->ReceiveDamage(LastHitDamage, this);
+		if (!Enemy->IsTrainingDummy() && !Enemy->IsDevice()) DirectBladeTargets.Add(Enemy);
 		SwordHitTargets.Add(Enemy);
-		if (bChestTechnique && Enemy->IsAlive() && !Enemy->IsGuard())
-			Enemy->LaunchCharacter(ToEnemy.GetSafeNormal2D() * 350.0f, true, false);
+		DirectHit(Enemy, IsForm(0, 1) ? (Combat.Strike.bReturn ? .35f : .8f) : 1.f);
+		if (Enemy->IsAlive() && !Enemy->IsHeavy() && !Enemy->IsTrainingDummy() && !Enemy->IsDevice() && (!IsForm(0, 1) || Combat.Strike.bReturn))
+			Enemy->PushBy(ToEnemy.GetSafeNormal2D() * (WeaponIndex == 0 ? 34.f : 18.f) * (Combat.Relic == 1 ? 1.25f : 1.f));
 		++HitCount;
 	}
 }
 
+bool ARoguelitePlayerCharacter::IsMuzzleBlocked() const
+{
+	if (Role != ERogueliteRole::Gunner || !Muzzle || !GetWorld()) return false;
+	if (CombatTime() - Combat.LastBlocked < .28f) return true;
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueMuzzle), true, this);
+	const FVector Start = Muzzle->GetComponentLocation();
+	if (GetWorld()->LineTraceSingleByChannel(Hit, GetActorLocation() + FVector(0, 0, 25), Start, ECC_Visibility, Params))
+		return !Cast<ARogueliteEnemy>(Hit.GetActor());
+	if (!bManualAiming) return false;
+	const FVector Aim = GetManualAimPoint();
+	return GetWorld()->LineTraceSingleByChannel(Hit, Start, Aim, ECC_Visibility, Params) &&
+		!Cast<ARogueliteEnemy>(Hit.GetActor()) && FVector::DistSquared(Hit.ImpactPoint, Aim) > 400.;
+}
+
 void ARoguelitePlayerCharacter::RifleShot(const FVector& AimPoint)
 {
-	const FVector Start = Muzzle ? Muzzle->GetComponentLocation() : GetActorLocation() + FVector(0.0f, 0.0f, 55.0f);
+	FVector Start = Muzzle ? Muzzle->GetComponentLocation() : GetActorLocation() + FVector(0, 0, 55);
 	++AttackSequence;
-	ARoguelitePresentation::Pulse(GetWorld(), Start, 8, FLinearColor(1,.56f,.12f));
-	// A long muzzle can extend through thin cover even though the capsule is blocked.
+	Combat.Strike = {};
+	Combat.Strike.Origin = Start;
+	Combat.TrainingContacts.Reset();
+	Combat.Strike.bEcho = IsForm(3, 1) && Combat.bPistolEcho;
+	Combat.Strike.bRepel = IsForm(3, 2) && Combat.bPistolRepel;
+	if (WeaponIndex == 3) Combat.bPistolEcho = Combat.bPistolRepel = false;
+	Combat.Strike.bCalibrated = IsForm(5, 2) && Combat.bCalibratedShot && GetVelocity().SizeSquared2D() < 25;
+	if (Combat.Strike.bCalibrated) { Combat.bCalibratedShot = false; Combat.StoppedSince = -2; }
+	RogueExpedition::Sound(this, FName(*FString::Printf(TEXT("Weapon%d"), WeaponIndex)), Start);
+	ARoguelitePresentation::Pulse(GetWorld(), Start, 8, FLinearColor(1,.56f,.12f), .09f);
+
+	const FVector Chest = GetActorLocation() + FVector(0, 0, 25);
 	FHitResult MuzzleBlock;
-	FCollisionQueryParams MuzzleParams(SCENE_QUERY_STAT(RogueliteMuzzleClearance), true, this);
-	if (GetWorld()->LineTraceSingleByChannel(MuzzleBlock, GetActorLocation() + FVector(0, 0, 25), Start, ECC_Visibility, MuzzleParams))
-	{
-		DrawDebugLine(GetWorld(), GetActorLocation() + FVector(0, 0, 25), MuzzleBlock.ImpactPoint, FColor::Yellow, false, .09f, 0, 2.5f);
-		return;
-	}
-	const FVector End = Start + (AimPoint - Start).GetSafeNormal() * (WeaponRange * AttackRangeMultiplier);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueliteRifleShot), true, this);
-	for (int32 Index = 0; Index < (bChestTechnique ? 2 : 1); ++Index)
+	if (GetWorld()->LineTraceSingleByChannel(MuzzleBlock, Chest, Start, ECC_Visibility, Params))
+	{
+		if (!Cast<ARogueliteEnemy>(MuzzleBlock.GetActor()))
+		{
+			ARoguelitePresentation::Tracer(GetWorld(), Chest, MuzzleBlock.ImpactPoint, FLinearColor::Yellow);
+			Combat.LastBlocked = CombatTime();
+			return;
+		}
+		// Point-blank shots still intersect an enemy standing inside the muzzle.
+		Start = Chest;
+	}
+	FVector Direction = (AimPoint - Start).GetSafeNormal();
+	if (WeaponIndex == 4)
+	{
+		const bool bMoving = GetVelocity().SizeSquared2D() >= 25.;
+		const float Spread = (bMoving ? 1.7f : .75f) * (bManualAiming ? .55f : 1.f) * (bMoving && IsForm(4, 1) ? .8f : 1.f);
+		FRandomStream Scatter(HashCombineFast(GetTypeHash(UpgradeRandom.GetInitialSeed()), GetTypeHash(AttackSequence)));
+		Direction = Scatter.VRandCone(Direction, FMath::DegreesToRadians(Spread));
+	}
+	const FVector End = Start + Direction * (WeaponRange * AttackRangeMultiplier);
+	FVector LastImpact = Start;
+	const FLinearColor TracerTint = WeaponIndex == 4 ? FLinearColor(1,.63f,.15f) : WeaponIndex == 5 ? FLinearColor(.38f,.94f,1) : FLinearColor(1,.86f,.54f);
+	for (int32 Index = 0; Index < (IsForm(5, 1) ? 2 : 1); ++Index)
 	{
 		FHitResult Hit;
-		if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) break;
-		DrawDebugLine(GetWorld(), Start, Hit.ImpactPoint, FColor::Yellow, false, 0.09f, 0, 2.5f);
+		const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
+		ARoguelitePresentation::Tracer(GetWorld(), LastImpact, bHit ? Hit.ImpactPoint : End, TracerTint);
+		if (!bHit) break;
 		ARogueliteEnemy* HitEnemy = Cast<ARogueliteEnemy>(Hit.GetActor());
-		if (!IsValidCombatEnemy(HitEnemy)) break; // Walls and inactive rooms stop every continuation.
+		if (!IsValidCombatEnemy(HitEnemy) || !HitEnemy->CanTakeCombatHit())
+		{
+			if (!HitEnemy && Hit.Distance < 120 && FVector::DistSquared(Hit.ImpactPoint, AimPoint) > 400.) Combat.LastBlocked = CombatTime();
+			break;
+		}
+		LastImpact = Hit.ImpactPoint;
 		const FVector Impact = HitEnemy->GetActorLocation();
 		FVector Head;
-		const bool bHeadshot = HitEnemy->TraceHeadZone(Start, End, Head);
-		const float ShotDamage = GunDamageAtDistance(Hit.Distance);
-		LastHitDamage = ShotDamage * (Index == 0 ? 1.f : .75f) * (bHeadshot ? 2.f : 1.f);
-		if (bHeadshot) ++HeadshotCount;
-		HitEnemy->ReceiveDamage(LastHitDamage, this);
-		if (Index == 0) OnDirectShot(HitEnemy, bHeadshot, Hit.Distance);
-		if (bHeadshot) SetStatusMessage(FString::Printf(TEXT("爆头 · %.0f"), LastHitDamage));
-		Params.AddIgnoredActor(HitEnemy);
-		if (Index == 0 && bChestMastery && AttackSequence % 5 == 0)
+		const bool bHeadshot = !HitEnemy->IsDevice() && HitEnemy->TraceHeadZone(Start, End, Head);
+		const bool bTarget = !HitEnemy->IsDevice() && !HitEnemy->IsTrainingDummy();
+		const float Falloff = GunDamageAtDistance(Hit.Distance) / FMath::Max(.01f, GetWeaponDamage());
+		const float Scale = Falloff * (Index == 0 ? 1.f : .65f) * (Combat.Strike.bCalibrated ? 1.35f : 1.f)
+			* (bHeadshot ? 2.f : Combat.Strike.bEcho ? 1.4f : 1.f);
+		DirectHit(HitEnemy, Scale, bHeadshot);
+		if (bHeadshot)
 		{
-			ARogueliteEnemy* Bounce = nullptr;
-			float Nearest = 450.0f;
-			for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
+			if (bTarget) ++HeadshotCount;
+			if (IsForm(3, 1) && ++Combat.PistolHeads == 3) Combat.bPistolEcho = true;
+			RogueExpedition::Sound(this, TEXT("Headshot"), Impact);
+			SetCombatFeedback(FString::Printf(TEXT("爆头 · %.1f"), LastHitDamage));
+		}
+		if (bTarget && Index == 0) OnDirectShot(HitEnemy, bHeadshot, Hit.Distance);
+		if (Combat.Strike.bRepel && bTarget && HitEnemy->IsAlive() && !HitEnemy->IsHeavy())
+			HitEnemy->PushBy(Direction.GetSafeNormal2D() * (Combat.Relic == 1 ? 75.f : 60.f));
+		Params.AddIgnoredActor(HitEnemy);
+		if (Index == 0 && bTarget && bChestMastery && AttackSequence % 5 == 0)
+		{
+			const auto Others = NearbyTargets(Impact, HitEnemy, 450.f);
+			if (!Others.IsEmpty())
 			{
-				const float Distance = FVector::Dist(Impact, It->GetActorLocation());
-				if (*It == HitEnemy || !IsValidCombatEnemy(*It) || Distance >= Nearest) continue;
-				FHitResult Obstacle;
-				if (!GetWorld()->LineTraceSingleByChannel(Obstacle, Impact, It->GetActorLocation(), ECC_Visibility, Params) || Obstacle.GetActor() == *It)
-				{ Bounce = *It; Nearest = Distance; }
-			}
-			if (Bounce)
-			{
-				DrawDebugLine(GetWorld(), Impact, Bounce->GetActorLocation(), FColor::Cyan, false, 0.16f, 0, 3.0f);
-				Bounce->ReceiveDamage(ShotDamage * 0.75f, this);
+				ARoguelitePresentation::Tracer(GetWorld(), Impact, Others[0]->GetActorLocation(), FLinearColor(.4f,.96f,1.f), .16f);
+				SecondaryHit(Others[0], LastHitDamage * .5f);
 			}
 		}
 	}
 }
-
 void ARoguelitePlayerCharacter::RefreshLevelUp()
 {
-	while (Experience >= NextLevelExperience)
+	static constexpr int32 Costs[] = {0, 12, 22, 34, 46, 60, 76, 94, 114, 136, 0};
+	while (NextLevelExperience > 0 && Experience >= NextLevelExperience)
 	{
 		Experience -= NextLevelExperience;
 		++Level;
-		NextLevelExperience = 7 + Level * 4;
+		NextLevelExperience = RogueV8::UseReferenceStats() ? Costs[FMath::Min(Level, 10)] : 7 + Level * 4;
+		if (NextLevelExperience == 0) Experience = 0;
 		const bool bHealthLevel = (Level % 2 == 0);
 		const float ShieldBeforeUpgrade = Shield;
 		if (!RogueV8::UseReferenceStats())
@@ -791,6 +890,7 @@ void ARoguelitePlayerCharacter::RefreshLevelUp()
 			SetStatusMessage(TEXT("升级 · 回复 1 点护盾"));
 		}
 		LevelShieldRestored += Shield - ShieldBeforeUpgrade;
+		ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0, 0, 76), 62, FLinearColor(.47f, 1.f, .65f), .24f);
 		ARoguelitePresentation::Sound(GetWorld(), TEXT("Upgrade"), GetActorLocation(), .65f);
 	}
 }
@@ -847,9 +947,10 @@ void ARoguelitePickup::Tick(float DeltaSeconds)
 	}
 	const FVector ToPlayer = Player->GetActorLocation() + FVector(0.0f, 0.0f, 30.0f) - GetActorLocation();
 	const float Distance = ToPlayer.Size();
-	if (Distance < 850.0f)
+	const float Radius = Player->GetPickupRange();
+	if (Distance < Radius)
 	{
-		const float Speed = FMath::GetMappedRangeValueClamped(FVector2D(850.0f, 50.0f), FVector2D(500.0f, 1500.0f), Distance);
+		const float Speed = FMath::GetMappedRangeValueClamped(FVector2D(Radius, 50.0f), FVector2D(500.0f, 1500.0f), Distance);
 		SetActorLocation(GetActorLocation() + ToPlayer.GetSafeNormal() * Speed * DeltaSeconds, true);
 	}
 }
@@ -859,23 +960,25 @@ void ARoguelitePickup::Initialize(bool bIsGoldPickup, int32 NewValue)
 	bGoldPickup = bIsGoldPickup;
 	Value = FMath::Max(1, NewValue);
 	Roguelite::ApplyTint(Visual, bGoldPickup ? FLinearColor(1.0f, 0.69f, 0.05f, 1.0f) : FLinearColor(0.05f, 0.94f, 0.26f, 1.0f));
+	// SpawnActor may register an overlap before the drop value has been assigned.
+	auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+	if (Hero && Sphere->IsOverlappingActor(Hero)) Collect(Hero);
 }
 
 void ARoguelitePickup::OnPickupOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
-	if (ARoguelitePlayerCharacter* Player = Cast<ARoguelitePlayerCharacter>(OtherActor))
-	{
-		if (bGoldPickup)
-		{
-			Player->AddGold(Value);
-		}
-		else
-		{
-			Player->AddExperience(Value);
-		}
-		Destroy();
-	}
+	Collect(Cast<ARoguelitePlayerCharacter>(OtherActor));
+}
+
+void ARoguelitePickup::Collect(ARoguelitePlayerCharacter* Player)
+{
+	if (!IsValid(Player) || Player->IsDead() || Value <= 0 || IsActorBeingDestroyed()) return;
+	const int32 Amount = Value;
+	Value = 0;
+	if (bGoldPickup) Player->CollectDroppedGold(Amount);
+	else Player->AddExperience(Amount);
+	Destroy();
 }
 
 ARogueliteInteractable::ARogueliteInteractable()
@@ -971,10 +1074,16 @@ void ARogueliteGameMode::BeginPlay()
 	{
 		SurgeTime = static_cast<float>(ParsedSurge);
 	}
+	if (auto* Journey = RogueJourney::Get(this))
+	{
+		if (Journey->Arrival == ERogueArrival::Retry) RunSeed = Journey->PendingSeed;
+		if (Journey->Arrival == ERogueArrival::Restore) RunSeed = Journey->Profile.Saved.Record.Seed;
+	}
 	RandomStream.Initialize(RunSeed);
 	BuildArena();
 #if !UE_BUILD_SHIPPING
 	if (FParse::Param(FCommandLine::Get(), TEXT("p1verify"))) GetWorld()->SpawnActor<ARogueliteJourneyVerification>();
+	if (FParse::Param(FCommandLine::Get(), TEXT("pressureaudit"))) GetWorld()->SpawnActor<ARoguelitePressureVerification>();
 #endif
 	if (FParse::Param(FCommandLine::Get(), TEXT("campaignverify"))) GetWorld()->SpawnActor<ARogueliteCampaignVerification>();
 	if (FParse::Param(FCommandLine::Get(), TEXT("roominputverify")) || FParse::Param(FCommandLine::Get(), TEXT("fullinput"))) GetWorld()->SpawnActor<ARogueliteDungeonVerification>();
@@ -1032,7 +1141,27 @@ void ARogueliteGameMode::StartRun(ERogueliteRole ChosenRole)
 	{
 		return;
 	}
+	if (IsValid(Camp)) { Camp->Destroy(); Camp=nullptr; }
+	if (auto* PC=Cast<APlayerController>(Player->GetController())) PC->SetViewTarget(Player);
 	Player->SetRole(ChosenRole);
+	if (bJourneyFlow)
+	{
+		if (auto* Journey = RogueJourney::Get(this))
+		{
+			const auto& Setup = Journey->Active.Setup;
+			const int32 ClassIndex = int32(ChosenRole);
+			const bool bTrial = Setup.Challenge == EExpeditionChallenge::FixedBuild;
+			Player->ConfigureStartingLoadout(bTrial ? ClassIndex*3 : Setup.Weapon[ClassIndex],bTrial ? 0 : Setup.Form[ClassIndex],
+				bTrial ? 0 : Setup.Skill[ClassIndex],RogueExpedition::HasBurst(this,ClassIndex),Setup.Outfit[ClassIndex]);
+			if (bTrial)
+			{
+				Player->GrantCircuit(ClassIndex ? 4 : 0,2);
+				Player->GrantCircuit(ClassIndex ? 8 : 4,2);
+				Player->GrantCircuit(ClassIndex ? 9 : 14);
+				Player->GrantRelic(ClassIndex ? 6 : 0);
+			}
+		}
+	}
 	Player->SetRunActive(true);
 	bRunStarted = true;
 	RunStartTime = GetWorld()->GetTimeSeconds();
@@ -1040,7 +1169,7 @@ void ARogueliteGameMode::StartRun(ERogueliteRole ChosenRole)
 	if (bDungeonMode && Dungeon)
 	{
 		Dungeon->StartRun();
-		Player->SetStatusMessage(ChosenRole == ERogueliteRole::Swordfighter ? TEXT("剑士 · 左键挥击，自动朝向附近敌人") : TEXT("枪手 · 左键射击，按住右键集中瞄准"));
+		Player->SetStatusMessage(Dungeon->GetFloorName() + TEXT("    ·    沿金色路标前进"));
 	}
 	else if (!FParse::Param(FCommandLine::Get(), TEXT("manualverify")) && !FParse::Param(FCommandLine::Get(), TEXT("manualmotionverify")))
 	{
@@ -1088,6 +1217,8 @@ void ARogueliteGameMode::EndRun(bool bInVictory)
 	bRunOver = true;
 	const ARoguelitePlayerCharacter* CurrentPlayer = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
 	bVictory = bInVictory && CurrentPlayer && !CurrentPlayer->IsDead();
+	if (bJourneyFlow)
+		if (auto* Journey = RogueJourney::Get(this)) Journey->Finish(*this,bVictory);
 	GetWorldTimerManager().ClearTimer(WaveTimer);
 	if (ARoguelitePlayerCharacter* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0)))
 	{
@@ -1119,7 +1250,7 @@ bool ARogueliteGameMode::SpawnBossAt(const FVector& Location)
 
 float ARogueliteGameMode::GetRunTime() const
 {
-	return bRunStarted && GetWorld() ? GetWorld()->GetTimeSeconds() - RunStartTime : 0.0f;
+	return bRunStarted && GetWorld() ? float(FMath::Max(0.0,GetWorld()->GetTimeSeconds() - RunStartTime)) : 0.0f;
 }
 
 FString ARogueliteGameMode::GetRunClock() const
@@ -1341,7 +1472,7 @@ ARogueliteEnemy* ARogueliteGameMode::SpawnEnemy(ERogueliteEnemyType Type, const 
 	ARogueliteEnemy* Enemy = GetWorld()->SpawnActor<ARogueliteEnemy>(Location, FRotator::ZeroRotator, Params);
 	if (Enemy)
 	{
-		Enemy->Configure(Type, Pressure);
+		Enemy->Configure(Type, Pressure, Dungeon ? Dungeon->GetFloorNumber() : INDEX_NONE);
 	}
 	return Enemy;
 }
@@ -1401,17 +1532,8 @@ void ARoguelitePlayerController::BeginPlay()
 void ARoguelitePlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
-	InputComponent->BindKey(EKeys::One, IE_Pressed, this, &ARoguelitePlayerController::OnChooseSword).bExecuteWhenPaused = true;
-	InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &ARoguelitePlayerController::OnChooseGun).bExecuteWhenPaused = true;
-	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Released, this, &ARoguelitePlayerController::OnEndAttack).bExecuteWhenPaused = true;
-	InputComponent->BindKey(EKeys::F, IE_Pressed, this, &ARoguelitePlayerController::OnPreviewChest);
-	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &ARoguelitePlayerController::OnInteract);
-	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &ARoguelitePlayerController::OnManualAttack);
-	InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &ARoguelitePlayerController::OnBeginAim);
-	InputComponent->BindKey(EKeys::RightMouseButton, IE_Released, this, &ARoguelitePlayerController::OnEndAim).bExecuteWhenPaused = true;
-	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ARoguelitePlayerController::OnRoomMap);
-	InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ARoguelitePlayerController::OnPause).bExecuteWhenPaused = true;
-	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &ARoguelitePlayerController::OnRestart).bExecuteWhenPaused = true;
+	Controls.Load();
+	ReloadBindings();
 }
 
 void ARoguelitePlayerController::OnChooseSword()

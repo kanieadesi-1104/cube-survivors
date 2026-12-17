@@ -22,7 +22,8 @@ public:
     ARogueliteCampaignVerification();
     virtual void Tick(float DeltaSeconds) override;
 private:
-    enum class EStep { Menu, Walk, Shield, DodgeA, DodgeB, DodgeEmpty, Floor, Room, Approach, Waves, Chest, Collect, Between, End };
+    enum class EStep { Menu, Walk, Shield, DodgeA, DodgeB, DodgeEmpty, Survey, Floor, Room, Approach,
+        Enter, Service, Bridge, Waves, Chest, Collect, Between, Exit, Final, End };
     void Check(bool Result, const FString& What);
     void Next(EStep InStep);
     void Finish();
@@ -36,6 +37,28 @@ private:
     void StartRoom();
     void AuditSeeds();
     void AuditFloor();
+    void NextSurvey();
+    void AuditCrossings();
+    void AuditEvent(FRogueliteRoom& Room);
+    void AuditTrading();
+    bool SweepLane(FVector Start, FVector End, float Rise);
+    void ObserveService();
+    void ObserveBridge();
+    void ObserveExit();
+    void ObserveCore(ARogueliteEnemy* Core);
+    bool Pick(int32 Index);
+    bool Selectable(int32 Index) const;
+    void CompleteService();
+    void CheckVictory();
+    TArray<FIntVector> Surveys;
+    TSet<int32> TraversedTemplates;
+    TSet<int32> SurveyedEvents;
+    bool bEventAudit = false;
+    int32 OriginalSeed = 0, TraversedDoors = 0, TraversedSlopes = 0;
+    int32 Stations = 0, Events = 0, BridgeStep = 0, BossPhase = 0, HeldWedges = 0;
+    int32 BalanceAtService = 0, GoldGranted = 0;
+    bool bHolding = false, bCancelled = false, bCheckedReset = false;
+    FVector EntryHeading = FVector::ForwardVector;
     void CaptureFloor(const FRogueliteRoom& Room);
     bool ObserveAir(const FRogueliteRoom& Room, const TArray<ARogueliteEnemy*>& Alive);
     bool SetInspectionCamera(FVector Eye, FVector Target, float FieldOfView);

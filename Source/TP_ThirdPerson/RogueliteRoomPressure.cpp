@@ -73,7 +73,7 @@ namespace
 int32 ARogueliteDungeon::LivingEnemyLimit(const FRogueliteRoom& Room) const
 {
     if (!RogueV8::UseBehavior()) return Room.EnemyCount;
-    return FloorNumber == 1 && Room.Id == 1 && Room.WaveNumber == 1 ? 6 : 8 + FloorNumber;
+    return FloorNumber == 1 && Room.Id == 1 && Room.WaveNumber == 1 ? 6 : 6 + 2 * FMath::Clamp(FloorNumber, 1, 3);
 }
 
 void ARogueliteDungeon::LogHandoff(const FAttackRequest& Dive, const TCHAR* Event, const TCHAR* Reason) const
@@ -126,7 +126,7 @@ bool ARogueliteDungeon::TryStartEnemyAttack(ARogueliteEnemy* Enemy, float Windup
     if (!RogueV8::UseBehavior() && !CollectPressure()) return true;
     const FRogueliteRoom& Room = Rooms[ActiveRoomId];
     const double Now = GetWorld()->GetTimeSeconds();
-    const int32 Budget = FloorNumber == 1 && Room.Id == 1 && Room.WaveNumber == 1 ? 2 : 2 + FloorNumber;
+    const int32 Budget = FloorNumber == 1 && Room.Id == 1 && Room.WaveNumber == 1 ? 2 : 2 + FMath::Clamp(FloorNumber, 1, 3);
     const bool bTeachDive = FloorNumber == 1 && Room.Id == 1 && Room.WaveNumber == 2 && !bDiveTutorialShown;
     AttackReservations.RemoveAll([Now](const FAttackReservation& Slot)
     {
@@ -184,7 +184,7 @@ bool ARogueliteDungeon::TryStartEnemyAttack(ARogueliteEnemy* Enemy, float Windup
         }
         return true;
     };
-    if (RogueV8::UseBehavior() && !Enemy->IsGuard())
+    if (RogueV8::UseBehavior())
     {
         FAttackRequest& Head = AttackQueue[0];
         const double Frame = FMath::Max(.001, double(GetWorld()->GetDeltaSeconds()));

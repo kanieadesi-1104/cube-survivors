@@ -5,7 +5,7 @@
 #include "RogueliteRoute.generated.h"
 
 enum class ERogueRoute : uint8 { None, Sweep, Stab, Precision, Skirmish };
-enum class ERogueOfferKind : uint8 { Supply, Route, Advance, Victory };
+enum class ERogueOfferKind : uint8 { Supply, Route, Advance, Victory, Relic };
 
 USTRUCT(BlueprintType)
 struct TP_THIRDPERSON_API FRogueliteRouteRow : public FTableRowBase
@@ -36,16 +36,21 @@ struct FRogueliteOffer
 {
     ERogueOfferKind Kind = ERogueOfferKind::Supply;
     int32 Count = 0;
-    int32 Choices[2] = {};
-    int32 Prices[2] = {};
-    FString Labels[2];
+    static constexpr int32 Heal = 30, Coins = 31, RetainRelic = 32;
+    int32 Choices[3] = {};
+    int32 Prices[3] = {};
+    int32 Ranks[3] = {};
+    FString Labels[3];
+    FString Details[3];
+    bool bGuardian = false;
     FString Extra;
     int32 Revision = 0;
     bool Matches(const FRogueliteOffer& Other) const
     {
-        if (Revision != Other.Revision || Kind != Other.Kind || Count != Other.Count || Extra != Other.Extra) return false;
+        if (Revision != Other.Revision || Kind != Other.Kind || Count != Other.Count || Extra != Other.Extra || bGuardian != Other.bGuardian) return false;
         for (int32 I = 0; I < Count; ++I)
-            if (Choices[I] != Other.Choices[I] || Prices[I] != Other.Prices[I] || Labels[I] != Other.Labels[I]) return false;
+            if (Choices[I] != Other.Choices[I] || Prices[I] != Other.Prices[I] || Labels[I] != Other.Labels[I] ||
+                Ranks[I] != Other.Ranks[I] || Details[I] != Other.Details[I]) return false;
         return true;
     }
 };

@@ -15,6 +15,7 @@ public:
     void Launch(AActor* Shooter, const FVector& Direction, float Speed, float Damage, TSharedPtr<bool> SharedVolleyDamage = nullptr);
     virtual void Tick(float DeltaSeconds) override;
     bool Dispel();
+    FString GetDamageLabel() const { return SourceName + TEXT(" · ") + AttackName; }
     FVector GetFlightVelocity() const { return FlightVelocity; }
     static constexpr float Radius = 12.0f;
 private:
@@ -23,6 +24,8 @@ private:
     float HitDamage = 1.0f;
     bool bSpent = false;
     TSharedPtr<bool> VolleyDamageApplied;
+    FString SourceName, AttackName;
+    bool bRay = false;
     int32 FiringRoom = INDEX_NONE;
     int32 FiringFloor = INDEX_NONE;
 };

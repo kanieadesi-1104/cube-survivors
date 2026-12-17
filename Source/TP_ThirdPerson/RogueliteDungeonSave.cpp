@@ -1,0 +1,161 @@
+#include "RogueliteDungeon.h"
+#include "RogueliteMVP.h"
+#include "RogueliteExpedition.h"
+#include "Kismet/GameplayStatics.h"
+
+void FRogueStation::Serialize(FArchive& Ar)
+{
+    Ar << Circuit << Weapon << bFreeHeal << bPaidHeal << bCircuitSold << bWeaponSold << bRefreshed;
+    if (Circuit < -1 || Circuit >= 18 || Weapon < -1 || Weapon >= 18 ||
+        (bCircuitSold && Circuit == -1) || (bWeaponSold && Weapon == -1))
+        Ar.SetError();
+}
+
+namespace RogueDungeonSave
+{
+    struct FRoom
+    {
+        bool bVisited = false;
+        bool bCleared = false;
+        bool bClaimed = false;
+        bool bCharted = false;
+        int32 Event = INDEX_NONE;
+        uint8 EventState = 0;
+        uint8 Outcome = 0;
+        int32 A = INDEX_NONE;
+        int32 B = INDEX_NONE;
+
+        void Serialize(FArchive& Ar)
+        {
+            Ar << bVisited << bCleared << bClaimed << bCharted << Event << EventState << Outcome << A << B;
+            if (Event < INDEX_NONE || Event >= 9 || EventState > uint8(ERogueEventState::Abandoned) ||
+                EventState == uint8(ERogueEventState::Running) || A < -1 || A >= 18 || B < -1 || B >= 18 ||
+                (bClaimed && !bCleared) || (bCleared && !bVisited)) Ar.SetError();
+        }
+    };
+}
+
+bool ARogueliteDungeon::IsSafeToSave() const
+{
+    if (!Mode || !bStarted || Mode->IsRunOver() || ActiveRoomId != INDEX_NONE ||
+        TrialRoom != INDEX_NONE || bFinalConfirmed || !Rooms.IsValidIndex(CurrentRoomId)) return false;
+    const auto* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
+    if (!Player || Player->IsDead() || FindRoom(Player->GetActorLocation()) != CurrentRoomId) return false;
+    const FRogueliteRoom& Here = Rooms[CurrentRoomId];
+    return Here.bDiscovered && !Here.bRetryNeedsExit && (Here.State == ERogueliteRoomState::Cleared || IsFinalArena());
+}
+
+void ARogueliteDungeon::SerializeExpedition(FArchive& Ar)
+{
+    using namespace RogueDungeonSave;
+    constexpr int32 LayoutVersion = 0x44474e03;
+    int32 Version = LayoutVersion, Seed = RunSeed, Level = FloorNumber, Difficulty = Depth;
+    int32 Current = CurrentRoomId, Wedges = GetWedgeCount();
+    bool bForced = bUsedFallback, bForge = bForgeEligible, bChart = bChartNextStation;
+    FRogueStation Stock = Station;
+    Ar << Version << Seed << Level << Difficulty << Current << Wedges << bForced << bForge << bChart;
+    Stock.Serialize(Ar);
+    if (Ar.IsError() || Version != LayoutVersion || Seed != RunSeed || Level < 1 || Level > 4 ||
+        Difficulty < 0 || Difficulty > 5 || Wedges < 0 || Wedges > FMath::Min(3,Level) ||
+        (Level == 4 && Wedges != 3))
+    {
+        Ar.SetError();
+        return;
+    }
+    int32 Count = Rooms.Num();
+    Ar << Count;
+    if (Ar.IsError() || (Level == 4 ? Count != 1 : (Count < 10 || Count > 12)) ||
+        Current < 0 || Current >= Count)
+    {
+        Ar.SetError();
+        return;
+    }
+    FRoom State[12];
+    for (int32 I=0; I<Count; ++I)
+    {
+        FRoom& Record = State[I];
+        if (Ar.IsSaving())
+        {
+            const FRogueliteRoom& Room = Rooms[I];
+            Record.bVisited = Room.bDiscovered;
+            Record.bCleared = Room.State == ERogueliteRoomState::Cleared || Room.bRewardGranted;
+            Record.bClaimed = IsRewardClaimed(I);
+            Record.bCharted = Room.bCharted;
+            Record.Event = Room.EventId;
+            Record.EventState = uint8(Room.EventState);
+            Record.Outcome = Room.ResultIndex;
+            Record.A = Room.Choices[0];
+            Record.B = Room.Choices[1];
+        }
+        Record.Serialize(Ar);
+    }
+    if (Ar.IsSaving() || Ar.IsError()) return;
+
+    // Validate a complete candidate before touching the live map. No actor identity is persisted.
+    TArray<FRogueliteRoom> Planned;
+    bool bFallback = false;
+    if (!PreviewLayout(Seed,Planned,bFallback,bForced,Level,bForge,Difficulty) || bFallback != bForced ||
+        Planned.Num() != Count || !State[Current].bVisited ||
+        (Level <= 3 && (!State[Current].bCleared || State[4].bClaimed != (Wedges == Level))) ||
+        (Level == 4 && State[0].bCleared))
+    {
+        Ar.SetError();
+        return;
+    }
+    for (int32 I=0; I<Count; ++I)
+    {
+        const FRoom& Record = State[I];
+        const FRogueliteRoom& Room = Planned[I];
+        const bool bCombat = Room.Type == ERogueliteRoomType::Combat || Room.Type == ERogueliteRoomType::Boss;
+        if (Record.Event != Room.EventId || (Record.Event < 0 && Record.EventState != 0) ||
+            (!bCombat && Record.bClaimed) || (Record.EventState != 0 && !Record.bCleared) ||
+            (Room.Type == ERogueliteRoomType::Boss && Record.bCleared &&
+                !(State[1].bCleared && State[2].bCleared && State[3].bCleared)))
+        {
+            Ar.SetError();
+            return;
+        }
+    }
+    DestroyFloor();
+    FloorNumber = Level;
+    Depth = Difficulty;
+    WedgeCount = Wedges;
+    bForgeEligible = bForge;
+    bChartNextStation = bChart;
+    Station = Stock;
+    bUsedFallback = bForced;
+    Rooms = MoveTemp(Planned);
+    CurrentRoomId = Current;
+    for (FRogueliteRoom& Room : Rooms)
+    {
+        const FRoom& Record = State[Room.Id];
+        Room.bDiscovered = Record.bVisited;
+        Room.bCharted = Record.bCharted;
+        Room.EventState = ERogueEventState(Record.EventState);
+        Room.ResultIndex = Record.Outcome;
+        Room.Choices[0] = Record.A;
+        Room.Choices[1] = Record.B;
+        if (!Record.bCleared) continue;
+        Room.State = ERogueliteRoomState::Cleared;
+        if (Room.Type != ERogueliteRoomType::Combat && Room.Type != ERogueliteRoomType::Boss) continue;
+        Room.bRewardGranted = Room.bDeploymentComplete = true;
+        Room.bRewardClaimed = Record.bClaimed;
+        Room.RewardCount = 1;
+        Room.PendingEnemies = 0;
+        Room.WaveNumber = Room.WaveCount;
+    }
+    bRegionExitReady = !IsFinalArena() && IsRewardClaimed(4);
+    BuildGeometry();
+    for (FRogueliteRoom& Room : Rooms)
+    {
+        if (Room.bRewardGranted && !Room.bRewardClaimed && !SpawnReward(Room)) Ar.SetError();
+        SetEventMarker(Room);
+    }
+    UpdateDoors(); // Reconstruct closed boss gates instantly while the dungeon is inactive.
+    bBossLootCollected = bRegionExitReady && (FloorNumber == 1 ||
+        RogueExpedition::Challenge(this) == EExpeditionChallenge::Region);
+    bStarted = true;
+    if (!ValidateLayout()) Ar.SetError();
+    UE_LOG(LogTemp,Display,TEXT("DUNGEON_RESTORE seed=%d floor=%d room=%d wedges=%d valid=%d"),
+        RunSeed,FloorNumber,CurrentRoomId,WedgeCount,!Ar.IsError());
+}

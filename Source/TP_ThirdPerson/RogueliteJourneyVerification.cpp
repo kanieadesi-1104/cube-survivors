@@ -18,6 +18,13 @@ namespace
     int32 Cases = 0, Failures = 0, ReloadStage = 0;
     void Key(ARoguelitePlayerController& PC, FKey Key, bool Down)
     { PC.PlayerInput->InputKey(FInputKeyParams(Key, Down ? IE_Pressed : IE_Released, Down ? 1.0 : 0.0)); }
+    void TapJourney(FKey Code)
+    {
+        auto& App=FSlateApplication::Get();
+        const FKeyEvent Event(Code,FModifierKeysState(),0,false,0,0);
+        App.ProcessKeyDownEvent(Event);
+        App.ProcessKeyUpEvent(Event);
+    }
     void Place(ARoguelitePlayerCharacter& Hero, FVector Floor)
     {
         Hero.GetCharacterMovement()->StopMovementImmediately();
@@ -71,10 +78,20 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             break;
         }
         Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Main,TEXT("normal title entry"));
+        if (!Journey->Profile.bIntroduced)
+        {
+            Check(PC->Page && !PC->Page->bTitle,TEXT("first run offers accessible setup"));
+            Shot(TEXT("first-run")); Next(51,.7);break;
+        }
+        Shot(TEXT("title"));Next(52,.7);break;
+    case 51:
+        TapJourney(EKeys::Enter);
+        Check(Journey->Profile.bIntroduced && PC->Page && PC->Page->bTitle,TEXT("setup accepted through Slate"));
+        Shot(TEXT("title"));Next(52,.7);break;
+    case 52:
         if (FSlateApplication::IsInitialized())
         {
-            auto Tap=[](FKey Code) { auto& App=FSlateApplication::Get(); const FKeyEvent Event(Code,FModifierKeysState(),0,false,0,0); App.ProcessKeyDownEvent(Event); App.ProcessKeyUpEvent(Event); };
-            Tap(ChosenRole==ERogueliteRole::Gunner ? EKeys::Two : EKeys::One); Tap(EKeys::Enter);
+            TapJourney(ChosenRole==ERogueliteRole::Gunner ? EKeys::Two : EKeys::One); TapJourney(EKeys::Enter);
         }
         else { Check(false,TEXT("Slate available for title input")); Next(99); break; }
         Next(1,1); break;
@@ -99,7 +116,8 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Shot(TEXT("practice-hit")); Next(ChosenRole==ERogueliteRole::Gunner ? 46 : 44,.5); break;
     case 46:
         for(TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It)
-            if(It->IsTrainingDummy()) { PC->SetControlRotation((It->GetHeadAimPoint()-(Hero->GetActorLocation()+FVector(0,0,65))).Rotation()); break; }
+            if(It->IsTrainingDummy() && FVector::Dist2D(It->GetActorLocation(),ARogueliteCamp::Origin())<1800)
+            { PC->SetControlRotation((It->GetHeadAimPoint()-(Hero->GetActorLocation()+FVector(0,0,65))).Rotation()); break; }
         Key(*PC,EKeys::RightMouseButton,true); Next(47,.4); break;
     case 47:
         Key(*PC,EKeys::LeftMouseButton,true); Next(48,.6); break;
@@ -112,7 +130,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Check(!Hero->IsReloading() && Hero->GetMagazineAmmo()==Hero->GetMagazineCapacity() && Journey->HasLesson(ChosenRole,ERogueLesson::Reload),TEXT("real reload completes lesson and magazine"));
         Next(44); break;
     case 44:
-        PC->ShowPauseMenu(); Next(45,.2); break;
+        PC->ShowPauseMenu(); Shot(TEXT("pause"));Next(45,.2); break;
     case 45:
         FrozenTime=GetWorld()->GetTimeSeconds(); Next(5,.5); break;
     case 5:
@@ -138,7 +156,10 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Key(*PC,EKeys::E,false);
         Check(Mode->IsRunStarted() && !Mode->IsInCamp() && Dungeon->GetFloorNumber()==1,TEXT("gate starts formal first region"));
         Check(Hero->GetGold()==0 && Hero->GetAcceptedAttackCount()==0,TEXT("practice resources and attacks reset on departure"));
-        { int32 Dummies=0; for(TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It) Dummies+=It->IsTrainingDummy(); Check(Dummies==0,TEXT("camp dummies removed from campaign")); }
+        { int32 Dummies=0; for(TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It)
+            Dummies+=It->IsTrainingDummy() && FVector::Dist2D(It->GetActorLocation(),ARogueliteCamp::Origin())<1800;
+          Check(Dummies==0,TEXT("camp dummies removed from campaign")); }
+        Check(Journey->Profile.Saved.Exists() && Journey->Profile.Saved.Record.Room==0,TEXT("departure recorded immediately at a safe start"));
         Next(10,1); break;
     case 10:
         if (!Dungeon->ValidateNavigation()) break;
@@ -152,15 +173,25 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         if (Room.State!=ERogueliteRoomState::Cleared || !Room.RewardChest.IsValid()) break;
         Check(Room.RewardCount==1,TEXT("room completion produces exactly one reward"));
         Place(*Hero,Room.RewardChest->GetActorLocation()+FVector(-130,0,0));
-        if(RoomId==1) Shot(TEXT("route-choice"));
-        if(RoomId==2) Shot(TEXT("advance-choice"));
+        if(RoomId==1) Shot(TEXT("chest-prompt"));
         Next(12,.8); break;
     }
     case 12:
         Key(*PC,EKeys::E,true); Next(13,.12); break;
     case 13:
-        Key(*PC,EKeys::E,false); Next(14,2); break;
+        Key(*PC,EKeys::E,false);
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Choice && PC->IsPaused(),TEXT("reward opens a paused selection before committing"));
+        if(RoomId==1) Shot(TEXT("route-choice"));
+        if(RoomId==2) Shot(TEXT("advance-choice"));
+        if(RoomId==4) Shot(TEXT("guardian-chest"));
+        Next(53,.6); break;
+    case 53:
+        TapJourney(EKeys::Enter);
+        if (PC->GetMenuScreen()==ERogueliteMenuScreen::Choice) TapJourney(EKeys::Enter);
+        Next(14,2); break;
     case 14:
+        Check(Journey->Profile.Saved.Exists() && Journey->Profile.Saved.Record.Room==RoomId && Dungeon->IsRewardClaimed(RoomId),
+            TEXT("safe snapshot and lid grant agree on room"));
         if(RoomId==1) Check(Hero->GetRoute()==(ChosenRole==ERogueliteRole::Swordfighter ? ERogueRoute::Sweep : ERogueRoute::Precision),TEXT("free first chest grants selected route"));
         if(RoomId==2) Check(Hero->GetAdvance()==1 && Hero->IsWeaponUnlocked(ChosenRole==ERogueliteRole::Swordfighter ? 1 : 4),TEXT("second chest grants advance and weapon access"));
         if(RoomId<4) { ++RoomId; Next(10); }

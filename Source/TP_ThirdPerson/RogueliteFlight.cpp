@@ -3,6 +3,7 @@
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteHostileProjectile.h"
 #include "RoguelitePresentation.h"
+#include "RogueliteExpedition.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -62,7 +63,7 @@ void ARogueliteEnemy::SetFlightModel(bool bFlying)
 	RightHornMesh->SetRelativeLocation(FVector(-18,18,16));
 	if (auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_RogueliteTint.M_RogueliteTint")))
 		if (auto* Shadow = FlightMarker->CreateDynamicMaterialInstance(0, Material))
-			Shadow->SetVectorParameterValue(TEXT("Tint"), FLinearColor(.065,.105,.12));
+			Shadow->SetVectorParameterValue(TEXT("Tint"), FLinearColor(.065f,.105f,.12f));
 	const FString Base = bArcher ? TEXT("SM_Archer") : TEXT("SM_Diver");
 	auto FindPart = [&](const TCHAR* Suffix)
 	{
@@ -167,7 +168,8 @@ void ARogueliteEnemy::UpdateFlightPose(float Now)
 {
 	const bool bArcher = EnemyType == ERogueliteEnemyType::HoverArcher;
 	const float Beat = FMath::Sin(Now * (IsInAirRecovery() ? 5.f : bArcher ? 10.f : 14.f));
-	const float Fold = AirPhase == EAirPhase::Descent ? 1.f : 0.f;
+	const float Fold = AirPhase == EAirPhase::Descent ? 1.f : bArcher && AirPhase == EAirPhase::Warning ?
+		FMath::Clamp((GetAttackProgress()-.5f)*1.6f, 0.f, .8f) : 0.f;
 	for (int32 Side : {-1, 1})
 	{
 		auto* Wing = Side < 0 ? LeftFistMesh.Get() : RightFistMesh.Get();
@@ -190,12 +192,12 @@ void ARogueliteEnemy::UpdateFlightPose(float Now)
 
 void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 {
-	// A successful long-blade knockback uses LaunchCharacter. Keep its horizontal impulse
-	// while restoring the flier's movement mode after CharacterMovement consumes the launch.
+	// Native character collision remains authoritative after an external impulse.
 	if (!GetCharacterMovement()->IsFlying()) GetCharacterMovement()->SetMovementMode(MOVE_Flying);
 	const float Now = GetWorld()->GetTimeSeconds();
 	const bool bArcher = EnemyType == ERogueliteEnemyType::HoverArcher;
 	const FVector Here = GetActorLocation(), Hero = Player.GetActorLocation();
+	const bool bLeader = EnemyType == ERogueliteEnemyType::WindAlpha;
 	const bool bV8 = RogueV8::UseBehavior();
 	const auto& Row = RogueEnemyV8::Attack(EnemyType);
 	const FVector Forward = (Hero - Here).GetSafeNormal2D();
@@ -213,7 +215,7 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 	{
 		if (Now < AirPhaseEnd) { RecordGate(TEXT("Recovery"), Dt); return; }
 		AirPhase = EAirPhase::Cruise;
-		AirPhaseEnd = Now + (bV8 ? (bArcher ? .70f : .65f) : 1.f);
+		AirPhaseEnd = Now + (bLeader && DiveNumber % 2 == 1 ? .53f : bV8 ? (bArcher ? .70f : .65f) : 1.f);
 		AirNextTurn = 0;
 	}
 	if (AirPhase == EAirPhase::Descent)
@@ -222,6 +224,7 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 		FHitResult Hit;
 		SetActorLocation(FMath::Lerp(AirOrigin,AirEndpoint,T),true,&Hit);
 		if (!Hit.bBlockingHit && T < 1.f) return;
+		if (!bArcher && !Hit.bBlockingHit && !ReadyForRelease()) return;
 		// A wall which appeared after the warning can interrupt the dive before its impact.
 		if (!bArcher)
 		{
@@ -230,7 +233,9 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 		}
 		const bool bDiveContact = !bArcher && !Hit.bBlockingHit && FVector::DistSquared2D(GetActorLocation(),Hero) <= FMath::Square(ImpactRadius) &&
 			FMath::Abs(GetActorLocation().Z - Hero.Z) < 115 && ClearLine(*this,Player);
-		if (bDiveContact) Player.ReceiveEnemyHit(TouchDamage);
+		if (bDiveContact) HitHero(Player, TouchDamage, AirOrigin);
+		bMeleeTelegraph = false;
+		ClearTelegraph();
 		if (Hit.bBlockingHit)
 		{
 			const FVector Landing = SurfaceBelow(*this,GetActorLocation(),FlightFloor) + FVector(0,0,RestHeight);
@@ -240,7 +245,8 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 		StrikeStarted = Now;
 		const float LowWindow = bArcher || bDiveContact ? Row.HitRecovery : Row.MissRecovery;
 		RecoveryUntil = AirPhaseEnd = Now + (bV8 ? LowWindow : bArcher ? 2.15f : 1.60f);
-		ARoguelitePresentation::Pulse(GetWorld(),GetActorLocation(),42,FLinearColor(.20,.85,.76));
+		if (bLeader) NextAttackTime = RecoveryUntil + (DiveNumber % 2 ? .52f : 1.65f);
+		ARoguelitePresentation::Pulse(GetWorld(),GetActorLocation(),42,FLinearColor(.20f,.85f,.76f));
 		return;
 	}
 	if (AirPhase == EAirPhase::Warning)
@@ -252,22 +258,30 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			AttackDirection = FRotator(0, Yaw, 0).Vector();
 			ShotDirection = FRotator(Aim.Rotation().Pitch, Yaw, 0).Vector();
 			SetActorRotation(AttackDirection.Rotation());
-			const FVector AimPoint = Here + ShotDirection * Aim.Size();
-			GroundTelegraphLocation = SurfaceBelow(*this, AimPoint, FlightFloor) + FVector(0,0,3.2);
+			SlamOrigin = Here + ShotDirection * Aim.Size();
+			GroundTelegraphLocation = SurfaceBelow(*this, SlamOrigin, FlightFloor) + FVector(0,0,3.2);
 			if (ActiveTelegraph.IsValid()) ActiveTelegraph->SetActorLocation(GroundTelegraphLocation + FVector(0,0,3));
 		}
-		if (Now < AirPhaseEnd) return;
-		ClearTelegraph();
-		bMeleeTelegraph = false;
+		if (bArcher && GetAttackProgress() >= .5f)
+		{
+			// The target locks at half windup. Only the firing height changes as the wings fold.
+			const float Drop = 73.f * FMath::Square((GetAttackProgress()-.5f)*2.f);
+			SetActorLocation(FVector(Here.X,Here.Y,AirOrigin.Z-Drop),true);
+			ShotDirection = (SlamOrigin - GetActorLocation()).GetSafeNormal();
+		}
+		if (Now < AirPhaseEnd || (bArcher && !ReadyForRelease())) return;
 		if (bArcher)
 		{
 			RecordRelease();
+			if (ActiveTelegraph.IsValid()) ActiveTelegraph->Destroy();
+			ActiveTelegraph.Reset();
+			bMeleeTelegraph = false;
 			// Spawn at the body so the projectile sweep also tests nearby cover.
-			if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(Here,ShotDirection.Rotation()))
+			if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(GetActorLocation(),ShotDirection.Rotation()))
 				Bolt->Launch(this,ShotDirection,630,TouchDamage);
 		}
 		AirPhase = EAirPhase::Descent;
-		AirOrigin = Here; AirPhaseEnd = Now + .46f;
+		AirOrigin = GetActorLocation(); AirPhaseEnd = Now + .46f;
 		return;
 	}
 	const float Range = bV8 ? Row.Range : bArcher ? 645.f : 495.f;
@@ -275,19 +289,22 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 	const bool bSight = (!bV8 || Now >= NextSightRetry) && ClearLine(*this,Player);
 	if (bV8 && !bSight && Now >= NextSightRetry) NextSightRetry = Now + .40f;
 	SetActorRotation(Forward.Rotation());
-	const float Windup = bV8 ? Row.Windup : bArcher ? .9f : .78f;
+	const float Windup = WarningTime(bV8 ? Row.Windup : bArcher ? .9f : .78f);
 	bWithinStartRange = Distance <= Range + (bV8 && bWithinStartRange ? 20.f : 0.f);
 	const bool bReady = bWithinStartRange && bSight && Now >= FMath::Max(AirPhaseEnd, NextAttackTime) && Here.Z >= CruiseZ - 28;
 	if (bReady && ReserveAttack(Windup + (bArcher ? 0.f : .46f), 0.f))
 	{
 		AirBypass.Reset();
 		AirPhase = EAirPhase::Warning;
+		++DiveNumber;
 		bMeleeTelegraph = true;
 		AttackStarted = Now; WindupDuration = Windup;
 		if (bV8) NextAttackTime = Now + Row.StartPeriod;
 		AirPhaseEnd = Now + WindupDuration;
 		AttackDirection = Forward;
-		ShotDirection = (Hero - FVector(0,0,24) - Here).GetSafeNormal();
+		AirOrigin = Here;
+		SlamOrigin = Hero - FVector(0,0,24);
+		ShotDirection = (SlamOrigin - Here).GetSafeNormal();
 		GroundTelegraphLocation = SurfaceBelow(*this,Hero,FlightFloor) + FVector(0,0,3.2);
 		AirEndpoint = GroundTelegraphLocation - FVector(0,0,3.2) + FVector(0,0,RestHeight);
 		if (bArcher)
@@ -303,8 +320,11 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			AirEndpoint = Perch + FVector(0,0,RestHeight);
 		}
 		ClearTelegraph();
-		ActiveTelegraph = ARoguelitePresentation::AirStrikeMark(GetWorld(),GroundTelegraphLocation,Forward, bArcher ? 54 : ImpactRadius,WindupDuration,bArcher);
-		ARoguelitePresentation::Sound(GetWorld(),TEXT("Telegraph"),Here,.56f);
+		ActiveTelegraph = ARoguelitePresentation::AirStrikeMark(GetWorld(),GroundTelegraphLocation,Forward, bArcher ? 54 : ImpactRadius,
+			WindupDuration + (bArcher ? 0.f : .46f), bArcher);
+		if (bArcher) AddWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(), AirEndpoint - FVector(0, 0, RestHeight - 3),
+			Forward, 43.f, WindupDuration + .46f, true));
+		RogueExpedition::Sound(this, bArcher ? TEXT("Bow") : TEXT("Dive"), Here);
 		return;
 	}
 	RecordGate(!bWithinStartRange ? TEXT("Range") : !bSight ? TEXT("LOS") : bReady ? TEXT("Budget") : TEXT("Cooldown"), Dt);

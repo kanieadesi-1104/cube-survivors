@@ -1,4 +1,5 @@
 #include "RoguelitePresentation.h"
+#include "RogueliteMVP.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/AudioComponent.h"
@@ -107,6 +108,17 @@ void ARoguelitePresentation::AddLine(const FVector& Start, const FVector& End, f
     const FVector Delta = End - Start;
     if (Delta.IsNearlyZero()) return;
     AddPiece((Start + End) * 0.5f, FVector(Delta.Size() / 100, Width / 100, Thickness / 100), Delta.Rotation(), Color);
+}
+
+void ARoguelitePresentation::Tracer(UWorld* World, const FVector& A, const FVector& B, const FLinearColor& Color, float Duration)
+{
+    if (Duration <= 0.f || A.Equals(B, 1.f)) return;
+    if (auto* Effect = NewEffect(World, A))
+    {
+        Effect->Lifetime = Duration;
+        Effect->AddLine(FVector::ZeroVector, B - A, 2.4f, Color, 2.4f);
+        Effect->AddLine((B - A) * .72, B - A, 1.6f, Color * FLinearColor(1.6f, 1.6f, 1.6f, .92f), 1.6f);
+    }
 }
 
 void ARoguelitePresentation::AddArc(float Radius, float FromAngle, float ToAngle, float Width, const FLinearColor& Color, float Height)
@@ -308,6 +320,12 @@ void ARoguelitePresentation::Tick(float DeltaSeconds)
     }
 }
 
+void RogueExpedition::Sound(const UObject* Context, FName Cue, const FVector& Position)
+{
+    if (!Context || !Context->GetWorld()) return;
+    ARoguelitePresentation::Sound(Context->GetWorld(),Cue,Position,1.f);
+}
+
 void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Location, float Volume)
 {
     LastDispatchedSound.Reset();
@@ -315,9 +333,18 @@ void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Loca
     // A multi-target sweep should sound like one contact, not several stacked copies.
     static TWeakObjectPtr<UWorld> LastWorld;
     static TMap<FName, float> LastPlayback;
-    if (LastWorld.Get() != World) { LastWorld = World; LastPlayback.Reset(); }
-    const float Now = World->GetTimeSeconds();
-    if (const float* Last = LastPlayback.Find(Cue); Last && Now >= *Last && Now - *Last < 0.035f) return;
+    static float WarnUntil = -1;
+    if (LastWorld.Get() != World) { LastWorld = World; LastPlayback.Reset(); WarnUntil=-1; }
+    const float Now = World->GetRealTimeSeconds();
+    const bool bImportant = Cue==TEXT("Dive") || Cue==TEXT("Charge") || Cue==TEXT("Bow") || Cue==TEXT("Vent") ||
+        Cue==TEXT("Hammer") || Cue==TEXT("Pulse") || Cue==TEXT("BossPhase") || Cue==TEXT("Warning") || Cue==TEXT("GuardBreak");
+    if (const auto* PC=Cast<ARoguelitePlayerController>(World->GetFirstPlayerController()))
+        Volume *= PC->Controls.Master*PC->Controls.Effects;
+    if (Volume<=.0001f) return;
+    if (bImportant) WarnUntil = Now+.7f;
+    if (!bImportant && Now<WarnUntil && (Cue.ToString().StartsWith(TEXT("Weapon")) || Cue==TEXT("Hit") || Cue==TEXT("Coin"))) Volume*=.42f;
+    const float Gap=Cue==TEXT("Coin")?.12f:Cue==TEXT("Select")?.06f:.035f;
+    if (const float* Last = LastPlayback.Find(Cue); Last && Now >= *Last && Now - *Last < Gap) return;
     LastPlayback.Add(Cue, Now);
     static TMap<FName, TWeakObjectPtr<USoundBase>> Cache;
     USoundBase* Asset = Cache.FindRef(Cue).Get();
@@ -334,7 +361,7 @@ void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Loca
         }
         Cache.Add(Cue, Asset);
     }
-    if (Cue == TEXT("Upgrade"))
+    if (Cue == TEXT("Upgrade") || (!bImportant && Location.IsNearlyZero()) || Cue==TEXT("Wedge") || Cue==TEXT("BurstReady"))
     {
         LastDispatchedSound = UGameplayStatics::SpawnSound2D(World, Asset, FMath::Clamp(Volume, 0.0f, 1.5f) * 0.65f);
         return;

@@ -3,6 +3,7 @@
 #include "RogueliteBalanceV8.h"
 #include "RogueliteDungeon.h"
 #include "RoguelitePresentation.h"
+#include "RogueliteExpedition.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -25,6 +26,12 @@ ARogueliteHostileProjectile::ARogueliteHostileProjectile()
 void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Direction, float Speed, float Damage, TSharedPtr<bool> SharedVolleyDamage)
 {
     SetOwner(Shooter);
+    if (const auto* Foe = Cast<ARogueliteEnemy>(Shooter))
+    {
+        SourceName = Foe->GetEnemyLabel();
+        AttackName = Foe->GetAttackWarning();
+        bRay = Foe->IsRanged();
+    }
     FlightVelocity = Direction.GetSafeNormal() * Speed;
     HitDamage = Damage;
     VolleyDamageApplied = MoveTemp(SharedVolleyDamage);
@@ -66,20 +73,40 @@ void ARogueliteHostileProjectile::Tick(float DeltaSeconds)
     // Static and moving dungeon geometry and pawn capsules share the visibility response.
     const bool bHit = GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(Radius), Query);
     const FVector Stop = bHit ? Hit.Location : End;
-    if (Player->TryDeflectProjectile(Start, Stop, Radius))
+    auto* Dungeon = Mode->GetDungeon();
+    FVector Escort;
+    // Only the portion of this frame before terrain/body contact can threaten the escort.
+    const bool bEscort = Dungeon && Dungeon->GetEscortLocation(Escort) &&
+        FMath::PointDistToSegmentSquared(Escort, Start, Stop) <= FMath::Square(51.f);
+    const FVector Contact = bEscort ? FMath::ClosestPointOnSegment(Escort, Start, Stop) : Stop;
+    if (Player->TryDeflectProjectile(Start, Contact, Radius))
     {
-        SetActorLocation(Stop);
+        SetActorLocation(Contact);
         Dispel();
         return;
     }
-    SetActorLocation(Stop);
+    SetActorLocation(Contact);
+    if (bEscort)
+    {
+        if (auto* Foe = Cast<ARogueliteEnemy>(GetOwner()); Foe && (!VolleyDamageApplied || !*VolleyDamageApplied))
+        {
+            Dungeon->DamageEscort(Foe);
+            if (VolleyDamageApplied) *VolleyDamageApplied = true;
+        }
+        Dispel();
+        return;
+    }
     if (bHit)
     {
         if (Hit.GetActor() == Player)
         {
             const bool bDuplicate = VolleyDamageApplied && *VolleyDamageApplied;
             const float Before = Player->GetHealth() + Player->GetShield();
-            if (!bDuplicate) Player->ReceiveEnemyHit(HitDamage);
+            if (!bDuplicate)
+            {
+                RogueExpedition::Threat(this, Start - FlightVelocity.GetSafeNormal() * 75.f, SourceName, AttackName);
+                Player->ReceiveEnemyHit(HitDamage, this, true, bRay);
+            }
             const float Applied = Before - Player->GetHealth() - Player->GetShield();
             if (Applied > 0.f && VolleyDamageApplied) *VolleyDamageApplied = true;
             UE_LOG(LogTemp, Log, TEXT("V8_PROJECTILE_CONTACT time=%.3f shooter=%s damage=%.2f applied=%.2f repeated_volley=%d"),

@@ -1,5 +1,6 @@
 #include "RogueliteMVP.h"
 #include "RogueliteJourney.h"
+#include "RogueliteExpedition.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -25,10 +26,8 @@ void ARoguelitePlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason
 
 void ARoguelitePlayerCharacter::ResetCombatInput()
 {
-    bTriggerHeld = false;
-    KnifeChainHits = 0;
-    KnifeChainTarget.Reset();
-    bCycleAfterThrust = false;
+    EndTrigger();
+    Combat.QueuedSlot = -1;
     bManualAiming = false;
     if (FollowCamera) FollowCamera->SetFieldOfView(90);
     LockedTarget = nullptr;
@@ -42,8 +41,9 @@ void ARoguelitePlayerCharacter::ResetCombatInput()
 bool ARoguelitePlayerCharacter::IsValidCombatEnemy(const ARogueliteEnemy* Enemy) const
 {
     if (!IsValid(Enemy) || !Enemy->IsAlive() || !GetWorld()) return false;
+    if (Enemy->IsDevice()) return Enemy->CanTakeCombatHit();
     const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
-    return Mode && (!Mode->IsDungeonMode() || Mode->IsEnemyActiveForPlayer(Enemy));
+    return !Mode || !Mode->IsDungeonMode() || Mode->IsEnemyActiveForPlayer(Enemy);
 }
 
 void ARoguelitePlayerCharacter::GetAimRay(FVector& Origin, FVector& Direction) const
@@ -62,6 +62,26 @@ FVector ARoguelitePlayerCharacter::GetManualAimPoint() const
 {
     FVector Origin, Direction;
     GetAimRay(Origin, Direction);
+    const float Assist = FMath::Clamp(RogueExpedition::AimAssist(this), 0.f, 1.f);
+    if (Assist > 0.f && bManualAiming && GetWorld())
+    {
+        float Alignment = FMath::Cos(FMath::DegreesToRadians(3.5f * Assist));
+        FVector Assisted = Direction;
+        for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
+        {
+            if (!IsValidCombatEnemy(*It) || !It->CanTakeCombatHit()) continue;
+            const FVector Body = (It->GetActorLocation() - Origin).GetSafeNormal();
+            const float Match = FVector::DotProduct(Body, Direction);
+            if (Match < Alignment || !HasLineOfSightTo(*It)) continue;
+            // Preserve deliberate head aim. Assistance bends towards the torso
+            // only for near misses. Both physical traces still run normally.
+            FVector HeadPoint;
+            if (It->TraceHeadZone(Origin, Origin + Direction * 10000, HeadPoint)) { Assisted = Direction; break; }
+            Alignment = Match;
+            Assisted = FMath::Lerp(Direction, Body, Assist * .65f).GetSafeNormal();
+        }
+        Direction = Assisted;
+    }
     const FVector End = Origin + Direction * 10000;
     FHitResult Hit;
     FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueliteCameraAim), true, this);
@@ -104,11 +124,12 @@ void ARoguelitePlayerCharacter::BeginTrigger()
 
 void ARoguelitePlayerCharacter::RequestManualAttack(bool bHeldRepeat)
 {
-    if (!bRunActive || bDead || bUpgradePending || !CanAcceptGameplayInput() || bSwordSwinging || IsReloading()) return;
+    if (!bRunActive || bDead || bUpgradePending || !CanAcceptGameplayInput() || bSwordSwinging || IsReloading() ||
+        IsDashing() || Combat.SkillLockUntil > CombatTime() || Combat.bBurstPrimed || GetWorld()->IsPaused()) return;
     const ARogueliteGameMode* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
     if (!Mode || (Mode->IsDungeonMode() && !Mode->CanPlayerAttack())) return;
     const float Interval = GetAttackIntervalSeconds();
-    if (AttackTimer + KINDA_SMALL_NUMBER < Interval) return;
+    if (GetAttackCooldownRemaining() > KINDA_SMALL_NUMBER) return;
 
     if (Role == ERogueliteRole::Gunner && MagazineAmmo <= 0) { ReloadWeapon(false); return; }
     // Unfocused shots use the nearest visible enemy's torso. ADS uses the player's crosshair.
@@ -119,12 +140,18 @@ void ARoguelitePlayerCharacter::RequestManualAttack(bool bHeldRepeat)
     else if (IsValidCombatEnemy(AutoTarget)) AimPoint = AutoTarget->GetActorLocation();
     SetActorRotation(FRotator(0, Direction.Rotation().Yaw, 0));
     GetCharacterMovement()->bOrientRotationToMovement = false;
-    // Carry only the fractional frame of a held thrust; idle time cannot bank a burst.
-    AttackTimer = bHeldRepeat && WeaponIndex == 1 ? FMath::Clamp(AttackTimer - Interval, 0.f, GetWorld()->GetDeltaSeconds()) : 0.f;
+    const float Now = CombatTime();
+    // Carry a past-frame fraction only for continuous fire. A held trigger
+    // after a reload, swap or long break starts a full new interval.
+    const float LateBy = Now - Combat.AttackReadyAt;
+    const float Overrun = bHeldRepeat && Combat.AttackReadyAt > Combat.SwitchReadyAt &&
+        LateBy <= GetWorld()->GetDeltaSeconds() + KINDA_SMALL_NUMBER ? FMath::Clamp(LateBy, 0.f, .5f * Interval) : 0.f;
+    Combat.AttackReadyAt = Now + Interval - Overrun;
     if (Role == ERogueliteRole::Swordfighter) BeginSwordSwing(Direction);
     else
     {
         --MagazineAmmo;
+        if (Combat.FiringSince < 0 || Now - LastFireTime > Interval * 2.f) Combat.FiringSince = Now;
         LastFireTime = GetWorld()->GetTimeSeconds();
         RifleShot(AimPoint);
         if (MagazineAmmo == 0) ReloadWeapon(false);
@@ -133,20 +160,21 @@ void ARoguelitePlayerCharacter::RequestManualAttack(bool bHeldRepeat)
 
 void ARoguelitePlayerCharacter::SearchAndAttack(float DeltaSeconds)
 {
-    AttackTimer = FMath::Min(10.0f, AttackTimer + DeltaSeconds);
-    if (bTriggerHeld && (WeaponIndex == 1 || WeaponIndex >= 4)) RequestManualAttack(true);
-    TargetSearchTimer -= DeltaSeconds;
-    if (TargetSearchTimer <= 0 || !IsValidCombatEnemy(AutoTarget))
-    {
-        TargetSearchTimer = .1f;
-        AutoTarget = FindNearestVisibleEnemy(Role == ERogueliteRole::Gunner ? GunAssistRadius : MeleeAssistRadius);
-    }
+    if (GetWorld()->IsPaused() || Combat.SkillLockUntil > CombatTime() || Combat.bBurstPrimed) return;
     if (bSwordSwinging)
     {
         GetCharacterMovement()->bOrientRotationToMovement = false;
         UpdateSwordAnimation(DeltaSeconds);
-        return;
+        if (bSwordSwinging) return;
     }
+    if (bTriggerHeld && (WeaponIndex == 1 || WeaponIndex >= 4)) RequestManualAttack(true);
+    TargetSearchTimer -= DeltaSeconds;
+    if (TargetSearchTimer <= 0 || (AutoTarget && !IsValidCombatEnemy(AutoTarget)))
+    {
+        TargetSearchTimer = .1f;
+        AutoTarget = FindNearestVisibleEnemy(Role == ERogueliteRole::Gunner ? GunAssistRadius : MeleeAssistRadius);
+    }
+    if (bSwordSwinging || IsDashing()) return;
     const bool bFacingTarget = bManualAiming || IsValidCombatEnemy(AutoTarget);
     GetCharacterMovement()->bOrientRotationToMovement = !bFacingTarget;
     if (bFacingTarget)
@@ -160,7 +188,7 @@ ARogueliteEnemy* ARoguelitePlayerCharacter::FindNearestVisibleEnemy(float MaxRan
     for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
     {
         ARogueliteEnemy* Enemy = *It;
-        if (!IsValidCombatEnemy(Enemy)
+        if (!IsValidCombatEnemy(Enemy) || !Enemy->CanTakeCombatHit()
             || FMath::Abs(Enemy->GetActorLocation().Z - GetActorLocation().Z) > (Role == ERogueliteRole::Swordfighter ? 140 : 500)) continue;
         const float Distance = FVector::Dist2D(GetActorLocation(), Enemy->GetActorLocation());
         if (Distance > MaxRange || !HasLineOfSightTo(Enemy)) continue;
@@ -199,11 +227,5 @@ void ARoguelitePlayerController::OnEndAim()
 
 void ARoguelitePlayerController::OnRoomMap()
 {
-    if (IsGameplayInputAllowed())
-    {
-        const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
-        if (Mode && Mode->IsInCamp()) return;
-        bRoomMapVisible = !bRoomMapVisible;
-        if (bRoomMapVisible) RogueJourney::Complete(GetRoguelitePawn(), ERogueLesson::Map);
-    }
+    ToggleRoomMap();
 }
