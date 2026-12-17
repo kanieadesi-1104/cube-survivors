@@ -18,20 +18,44 @@
         "Source/TP_ThirdPerson/RogueliteDash.cpp",
         "Source/TP_ThirdPerson/RogueliteEnemies.cpp",
         "Source/TP_ThirdPerson/RoguelitePlayerLoadout.cpp",
-        "Config/DefaultInput.ini"
+        "Config/DefaultInput.ini",
+        "Source/TP_ThirdPerson/RogueliteExpedition.h",
+        "Source/TP_ThirdPerson/RogueliteExpedition.cpp",
+        "Source/TP_ThirdPerson/RogueliteProfile.h",
+        "Source/TP_ThirdPerson/RogueliteProfile.cpp",
+        "Source/TP_ThirdPerson/RogueliteArchives.cpp",
+        "Source/TP_ThirdPerson/RogueliteCampMenus.cpp",
+        "Source/TP_ThirdPerson/RogueliteFrontEnd.h",
+        "Source/TP_ThirdPerson/RogueliteInput.cpp",
+        "Source/TP_ThirdPerson/RoguelitePages.cpp",
+        "Source/TP_ThirdPerson/RogueliteOptions.cpp",
+        "Source/TP_ThirdPerson/RogueliteControls.cpp",
+        "Source/TP_ThirdPerson/RoguelitePlayerProgress.cpp",
+        "Source/TP_ThirdPerson/RogueliteDungeonSave.cpp",
+        "Source/TP_ThirdPerson/RogueliteSlate.cpp",
+        "Source/TP_ThirdPerson/RogueliteSlateArt.h"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteJourneyTests.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyVerification.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyVerification.h",
-        "Scripts/VerifyJourney.ps1"
+        "Scripts/VerifyJourney.ps1",
+        "Source/TP_ThirdPerson/RogueliteProfileTests.cpp",
+        "Scripts/VerifyWeaponMcp.ps1"
       ],
       "sourceReview": {
-        "checkedAt": "2026-12-12",
-        "commit": "15f12095335eae6cab57f71d6e83a1fe57e24029",
-        "fingerprint": "3271f5e71c2a358930aa67f9df32bbdafcadc6b9781775653c04706d622a4261"
+        "checkedAt": "2026-12-17",
+        "commit": "9f9a7edf9e357c4e41a9a2a77329ac440551b751",
+        "fingerprint": "5937d271eaa95969e5f109993cd549cb615e67da6fafe821d719efc83a2407ab"
       },
-      "checks": []
+      "checks": [
+        {
+          "kind": "flow",
+          "state": "pending",
+          "scope": "种子 441 营地至首区",
+          "reason": "木靶计数修正后尚未复测"
+        }
+      ]
     },
     {
       "id": "player-combat",
@@ -48,7 +72,19 @@
         "Source/TP_ThirdPerson/RogueliteBuild.cpp",
         "Source/TP_ThirdPerson/RogueliteBalanceV8.h",
         "Source/TP_ThirdPerson/RogueliteCombatHUD.cpp",
-        "Config/DefaultInput.ini"
+        "Config/DefaultInput.ini",
+        "Source/TP_ThirdPerson/RogueliteExpedition.h",
+        "Source/TP_ThirdPerson/RogueliteExpedition.cpp",
+        "Source/TP_ThirdPerson/RogueliteProfile.h",
+        "Source/TP_ThirdPerson/RogueliteProfile.cpp",
+        "Source/TP_ThirdPerson/RogueliteAbilities.cpp",
+        "Source/TP_ThirdPerson/RogueliteCombatState.h",
+        "Source/TP_ThirdPerson/RoguelitePlayerProgress.cpp",
+        "Source/TP_ThirdPerson/RogueliteCircuits.cpp",
+        "Source/TP_ThirdPerson/RogueliteElements.cpp",
+        "Source/TP_ThirdPerson/RogueliteInput.cpp",
+        "Source/TP_ThirdPerson/RogueliteControls.cpp",
+        "Source/TP_ThirdPerson/RogueliteFrontEnd.h"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteCombatVerification.cpp",
@@ -63,12 +99,13 @@
         "Source/TP_ThirdPerson/RogueliteInputDefense.cpp",
         "Scripts/VerifySwordDash.ps1",
         "Scripts/VerifyWeaponMcp.ps1",
-        "Scripts/VerifyCampaign.ps1"
+        "Scripts/VerifyCampaign.ps1",
+        "Source/TP_ThirdPerson/RogueliteArmoryTests.cpp"
       ],
       "sourceReview": {
-        "checkedAt": "2026-12-12",
-        "commit": "15f12095335eae6cab57f71d6e83a1fe57e24029",
-        "fingerprint": "028a0941aa34354885025a3e80f967e2ce3958a0db23c80a1ca17834f6b1224f"
+        "checkedAt": "2026-12-17",
+        "commit": "9f9a7edf9e357c4e41a9a2a77329ac440551b751",
+        "fingerprint": "49acba42f2e351d78c6b2a17723cfe19a79789f5d6dc9ccafa18e7691220458b"
       },
       "checks": []
     },
@@ -86,7 +123,19 @@
         "Source/TP_ThirdPerson/RogueliteJourney.cpp",
         "Source/TP_ThirdPerson/RogueliteJourney.h",
         "Content/Roguelite/Maps/RogueliteArena.umap",
-        "Content/Roguelite/V7/M_Region*.uasset"
+        "Content/Roguelite/V7/M_Region*.uasset",
+        "Source/TP_ThirdPerson/RogueliteExpedition.h",
+        "Source/TP_ThirdPerson/RogueliteExpedition.cpp",
+        "Source/TP_ThirdPerson/RogueliteProfile.h",
+        "Source/TP_ThirdPerson/RogueliteProfile.cpp",
+        "Source/TP_ThirdPerson/RogueliteDungeonLayout.cpp",
+        "Source/TP_ThirdPerson/RogueliteDungeonSave.cpp",
+        "Source/TP_ThirdPerson/RogueliteDungeonEvents.cpp",
+        "Source/TP_ThirdPerson/RogueliteStations.cpp",
+        "Source/TP_ThirdPerson/RogueliteEventChoices.cpp",
+        "Source/TP_ThirdPerson/RogueliteRegionHazards.cpp",
+        "Source/TP_ThirdPerson/RogueliteRegionPlans.cpp",
+        "Source/TP_ThirdPerson/RogueliteRegionPlans.h"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteRegionVerification.cpp",
@@ -97,14 +146,25 @@
         "Source/TP_ThirdPerson/RogueliteCampaignVerification.h",
         "Source/TP_ThirdPerson/RogueliteRoomInputVerification.cpp",
         "Scripts/VerifyDungeonV2.ps1",
-        "Scripts/VerifyCampaign.ps1"
+        "Scripts/VerifyCampaign.ps1",
+        "Source/TP_ThirdPerson/RogueliteCampaignServices.cpp",
+        "Source/TP_ThirdPerson/RogueliteEventVerification.cpp",
+        "Source/TP_ThirdPerson/RogueliteExpeditionDungeonTests.cpp",
+        "Scripts/VerifyWeaponMcp.ps1"
       ],
       "sourceReview": {
-        "checkedAt": "2026-12-12",
-        "commit": "15f12095335eae6cab57f71d6e83a1fe57e24029",
-        "fingerprint": "1bb2ed9dcacad4bf99fac12adb6a27748997b5475c043326b516f074c353254b"
+        "checkedAt": "2026-12-17",
+        "commit": "9f9a7edf9e357c4e41a9a2a77329ac440551b751",
+        "fingerprint": "1fa3ac33b7071e218f0c280701ebce5d96f3320e7f58a54ba983401817c40858"
       },
-      "checks": []
+      "checks": [
+        {
+          "kind": "flow",
+          "state": "pending",
+          "scope": "种子 441 首区回退布局",
+          "reason": "入口导航超时后已增加诊断，尚未复测"
+        }
+      ]
     },
     {
       "id": "enemy-encounters",
@@ -124,7 +184,19 @@
         "Source/TP_ThirdPerson/RogueliteMVP.h",
         "Source/TP_ThirdPerson/RogueliteDungeon.h",
         "Config/DefaultGame.ini",
-        "Content/Roguelite/V7/SM_*.uasset"
+        "Content/Roguelite/V7/SM_*.uasset",
+        "Source/TP_ThirdPerson/RogueliteExpedition.h",
+        "Source/TP_ThirdPerson/RogueliteExpedition.cpp",
+        "Source/TP_ThirdPerson/RogueliteProfile.h",
+        "Source/TP_ThirdPerson/RogueliteProfile.cpp",
+        "Source/TP_ThirdPerson/RogueliteBossEncounters.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyActions.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyAnimation.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyModels.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyStatus.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemySupport.cpp",
+        "Source/TP_ThirdPerson/RogueliteRegionHazards.cpp",
+        "Source/TP_ThirdPerson/RogueliteDungeonLayout.cpp"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteEnemyTuningTests.cpp",
@@ -136,12 +208,16 @@
         "Source/TP_ThirdPerson/RogueliteFlightObstacleVerification.cpp",
         "Scripts/VerifyBalanceMatrix.ps1",
         "Scripts/VerifyCampaign.ps1",
-        "Scripts/VerifyWeaponMcp.ps1"
+        "Scripts/VerifyWeaponMcp.ps1",
+        "Source/TP_ThirdPerson/RogueliteEncounterTests.cpp",
+        "Source/TP_ThirdPerson/RoguelitePressureVerification.h",
+        "Source/TP_ThirdPerson/RoguelitePressureVerification.cpp",
+        "Scripts/VerifyPressure.ps1"
       ],
       "sourceReview": {
-        "checkedAt": "2026-12-12",
-        "commit": "15f12095335eae6cab57f71d6e83a1fe57e24029",
-        "fingerprint": "65e42e8850f419189173602246700bb7c79ea2616058f4b0b27ffb714a1dcc8a"
+        "checkedAt": "2026-12-17",
+        "commit": "9f9a7edf9e357c4e41a9a2a77329ac440551b751",
+        "fingerprint": "3b8c1a12d8e69d16de250f06d669a30c18dd36e295a36835693f510fcdab523a"
       },
       "checks": []
     },
@@ -158,7 +234,21 @@
         "Source/TP_ThirdPerson/RogueliteMVP.h",
         "Source/TP_ThirdPerson/RogueliteDungeon.h",
         "SourceAssets/V6/RouteRewards.json",
-        "Content/Roguelite/V6/DT_RouteRewards.uasset"
+        "Content/Roguelite/V6/DT_RouteRewards.uasset",
+        "Source/TP_ThirdPerson/RogueliteExpedition.h",
+        "Source/TP_ThirdPerson/RogueliteExpedition.cpp",
+        "Source/TP_ThirdPerson/RogueliteProfile.h",
+        "Source/TP_ThirdPerson/RogueliteProfile.cpp",
+        "Source/TP_ThirdPerson/RogueliteCircuits.cpp",
+        "Source/TP_ThirdPerson/RogueliteElements.cpp",
+        "Source/TP_ThirdPerson/RoguelitePlayerProgress.cpp",
+        "Source/TP_ThirdPerson/RogueliteCombatState.h",
+        "Source/TP_ThirdPerson/RogueliteAbilities.cpp",
+        "Source/TP_ThirdPerson/RogueliteDungeonEvents.cpp",
+        "Source/TP_ThirdPerson/RogueliteEventChoices.cpp",
+        "Source/TP_ThirdPerson/RogueliteStations.cpp",
+        "Source/TP_ThirdPerson/RogueliteCampMenus.cpp",
+        "Source/TP_ThirdPerson/RogueliteBuildMenu.cpp"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteRouteVerification.cpp",
@@ -167,12 +257,16 @@
         "Source/TP_ThirdPerson/RogueliteCampaignVerification.h",
         "Scripts/VerifyBuildMatrix.ps1",
         "Scripts/VerifyCampaign.ps1",
-        "Scripts/VerifyWeaponMcp.ps1"
+        "Scripts/VerifyWeaponMcp.ps1",
+        "Source/TP_ThirdPerson/RogueliteArmoryTests.cpp",
+        "Source/TP_ThirdPerson/RogueliteCampaignServices.cpp",
+        "Source/TP_ThirdPerson/RogueliteEventVerification.cpp",
+        "Source/TP_ThirdPerson/RogueliteProfileTests.cpp"
       ],
       "sourceReview": {
-        "checkedAt": "2026-12-12",
-        "commit": "15f12095335eae6cab57f71d6e83a1fe57e24029",
-        "fingerprint": "9f4d61d7fec5787bcaa884f8b41c495d0b0ebd3f33aa1cb5c4e0e1bd41849758"
+        "checkedAt": "2026-12-17",
+        "commit": "9f9a7edf9e357c4e41a9a2a77329ac440551b751",
+        "fingerprint": "0d65a82b104b81030dd47d65e77d940b4a4422ab151541937da492bdf03f06d3"
       },
       "checks": []
     },
@@ -199,7 +293,23 @@
         "SourceAssets/CombatAudio/manifest.json",
         "Content/Roguelite/Audio/*.uasset",
         "Content/Roguelite/Materials/*.uasset",
-        "Config/DefaultInput.ini"
+        "Config/DefaultInput.ini",
+        "Source/TP_ThirdPerson/RogueliteExpedition.h",
+        "Source/TP_ThirdPerson/RogueliteExpedition.cpp",
+        "Source/TP_ThirdPerson/RogueliteProfile.h",
+        "Source/TP_ThirdPerson/RogueliteProfile.cpp",
+        "Source/TP_ThirdPerson/RogueliteFrontEnd.h",
+        "Source/TP_ThirdPerson/RogueliteControls.cpp",
+        "Source/TP_ThirdPerson/RogueliteInput.cpp",
+        "Source/TP_ThirdPerson/RogueliteOptions.cpp",
+        "Source/TP_ThirdPerson/RoguelitePages.cpp",
+        "Source/TP_ThirdPerson/RogueliteCampMenus.cpp",
+        "Source/TP_ThirdPerson/RogueliteBuildMenu.cpp",
+        "Source/TP_ThirdPerson/RogueliteArchives.cpp",
+        "Source/TP_ThirdPerson/RogueliteSlate.cpp",
+        "Source/TP_ThirdPerson/RogueliteSlateArt.h",
+        "Source/TP_ThirdPerson/RogueliteEnemyAnimation.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyModels.cpp"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteFeelVerification.cpp",
@@ -207,12 +317,13 @@
         "Source/TP_ThirdPerson/RogueliteExperienceVerification.cpp",
         "Source/TP_ThirdPerson/RogueliteExperienceVerification.h",
         "Scripts/VerifyJourney.ps1",
-        "Scripts/VerifyCampaign.ps1"
+        "Scripts/VerifyCampaign.ps1",
+        "Scripts/ExpeditionAudio.py"
       ],
       "sourceReview": {
-        "checkedAt": "2026-12-12",
-        "commit": "15f12095335eae6cab57f71d6e83a1fe57e24029",
-        "fingerprint": "ecaaad856b60b19beb5417d3ed86508260c53f7276a25e26b5ce0068f99db5ef"
+        "checkedAt": "2026-12-17",
+        "commit": "9f9a7edf9e357c4e41a9a2a77329ac440551b751",
+        "fingerprint": "08178a9a2a8ea4701b93762d1aabdc39a62b58db965aab0a89c1faf1728cfd8e"
       },
       "checks": []
     },
@@ -227,17 +338,26 @@
         "Config/DefaultGame.ini",
         "Scripts/BuildEditor.ps1",
         "Scripts/PackageDemo.ps1",
-        "LaunchDemo.cmd"
+        "LaunchDemo.cmd",
+        "Scripts/ProjectBuild.ps1",
+        "Scripts/PublishWindows.ps1"
       ],
       "tools": [
         "Scripts/Verify*.ps1"
       ],
       "sourceReview": {
-        "checkedAt": "2026-12-12",
-        "commit": "15f12095335eae6cab57f71d6e83a1fe57e24029",
-        "fingerprint": "333a3370960b3a5af5b1c8893534655282e4446f5b03a45695039582588083e1"
+        "checkedAt": "2026-12-17",
+        "commit": "9f9a7edf9e357c4e41a9a2a77329ac440551b751",
+        "fingerprint": "87511f815fa867303b9dcec3366ad2e60ac0260d675245e5d686c0ec9607131e"
       },
-      "checks": []
+      "checks": [
+        {
+          "kind": "build",
+          "state": "pending",
+          "scope": "Editor 与 Windows 候选包",
+          "reason": "按用户要求暂停编译，尚未烹饪"
+        }
+      ]
     }
   ]
 }
