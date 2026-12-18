@@ -9,6 +9,7 @@ class ARoguelitePlayerCharacter;
 class ARogueliteEnemy;
 class ARogueliteHostileProjectile;
 class UStaticMeshComponent;
+class ACameraActor;
 
 UCLASS()
 class TP_THIRDPERSON_API ARogueliteWeaponVerification : public AActor
@@ -24,7 +25,20 @@ private:
 	void Finish();
 	void AimAtHead();
 	void PrepareWeapon();
+	bool HasAuthoredMesh(int32 Family) const;
 	void EndWeapon();
+	bool BeginPortraits();
+	void TickPortraits();
+	bool FramePortrait(int32 Family, int32 Variant);
+	bool CheckPortrait(int32 Family);
+	TWeakObjectPtr<ACameraActor> PortraitCamera;
+	TWeakObjectPtr<AActor> PortraitBay;
+	FString PortraitFolder, PortraitFile;
+	FDateTime PreviousWrite;
+	int32 PortraitIndex = 0, PortraitMask = 0, PortraitRetry = 0;
+	double PortraitRequestedAt = 0.;
+	float PortraitPixels = 0;
+	bool bPortraitHUD = false;
 	ARoguelitePlayerController* PC = nullptr;
 	ARoguelitePlayerCharacter* Hero = nullptr;
 	TWeakObjectPtr<ARogueliteEnemy> Target;

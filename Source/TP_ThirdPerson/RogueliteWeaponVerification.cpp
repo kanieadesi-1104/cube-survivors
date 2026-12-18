@@ -1,6 +1,8 @@
 #include "RogueliteWeaponVerification.h"
 #include "RogueliteMVP.h"
 #include "RogueliteHostileProjectile.h"
+#include "Camera/CameraActor.h"
+#include "GameFramework/HUD.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -53,6 +55,13 @@ void ARogueliteWeaponVerification::Key(FKey Code, bool Press)
 void ARogueliteWeaponVerification::Finish()
 {
 	PC->PlayerInput->FlushPressedKeys();
+	if (PortraitCamera.IsValid())
+	{
+		PC->SetViewTarget(Hero);
+		if (AHUD* HUD = PC->GetHUD()) HUD->bShowHUD = bPortraitHUD;
+		PortraitCamera->Destroy();
+	}
+	if (PortraitBay.IsValid()) PortraitBay->Destroy();
 	Stage = 999;
 	UE_LOG(LogTemp, Display, TEXT("WEAPON_V3 COMPLETE failures=%d"), Failures);
 	FPlatformMisc::RequestExitWithStatus(false, Failures ? 1 : 0);
@@ -60,6 +69,11 @@ void ARogueliteWeaponVerification::Finish()
 void ARogueliteWeaponVerification::AimAtHead()
 {
 	PC->SetControlRotation(Hero->ViewRotationTo(Target->GetHeadAimPoint()));
+}
+bool ARogueliteWeaponVerification::HasAuthoredMesh(int32 Family) const
+{
+	return Weapon && Weapon->GetStaticMesh() && Family >= 0 && Family < int32(UE_ARRAY_COUNT(MeshNames)) &&
+		Weapon->GetStaticMesh()->GetName() == MeshNames[Family];
 }
 void ARogueliteWeaponVerification::PrepareWeapon()
 {
@@ -75,7 +89,7 @@ void ARogueliteWeaponVerification::PrepareWeapon()
 		PC->SetControlRotation(FRotator(-10, 145, 0));
 		Key(EKeys::RightMouseButton, true);
 	}
-	Check(Weapon->GetStaticMesh() && Weapon->GetStaticMesh()->GetName() == MeshNames[Index], TEXT("authored mesh bound at the gameplay grip"));
+	Check(HasAuthoredMesh(Index), TEXT("authored mesh bound at the gameplay grip"));
 	Check(FMath::IsNearlyEqual(Hero->GetWeaponDamage(), Damage[Index]), TEXT("independent damage profile"));
 	bSawAnimation = false;
 	Advance(2, .2f);
@@ -96,13 +110,14 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 	Hero = PC ? Cast<ARoguelitePlayerCharacter>(PC->GetPawn()) : nullptr;
 	auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
 	if (!Hero || !PC->PlayerInput || !Mode) return;
-	if (FPlatformTime::Seconds() - Started > 100) { Check(false, TEXT("fixture timeout")); Finish(); return; }
+	if (FPlatformTime::Seconds() - Started > (Stage >= 110 ? 140. : 100.)) { Check(false, TEXT("fixture timeout")); Finish(); return; }
 	GetWorldTimerManager().ClearAllTimersForObject(Mode);
 	if (Stage && !Target.IsValid()) { Check(false, TEXT("fixture target disappeared")); Finish(); return; }
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (Stage == 3 || Stage == 4 || Stage == 6 || Stage == 8)
 		bSawAnimation |= !Rest.Equals(Weapon->GetComponentTransform(), .01f);
 	if (Now + KINDA_SMALL_NUMBER < Deadline) return;
+	if (Stage >= 110) { TickPortraits(); return; }
 	switch (Stage)
 	{
 	case 0:
@@ -447,7 +462,8 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		Advance(99, 1.10f); break;
 	case 99:
 		Check(BeforeHealth == Target->GetHealth(), TEXT("consumed burn deals no later tick"));
-		Finish(); break;
+		if (!FParse::Param(FCommandLine::Get(), TEXT("weaponportraits")) || !BeginPortraits()) Finish();
+		break;
 	case 40:
 		Target->SetActorLocation(FixtureOrigin + FVector(98, 0, 0));
 		BeforeHealth = Target->GetHealth();

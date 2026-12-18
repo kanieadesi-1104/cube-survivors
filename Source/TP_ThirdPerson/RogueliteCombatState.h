@@ -127,6 +127,7 @@ struct FRogueCombatState
     float LastBlocked = -100, InterruptedReload = -100, LootGlint = -100;
     // Presentation state is independent of attack and save timers.
     float RouteGlint = -100;
+    float KnifePlantUntil = -1, KnifePlant = 0;
     float MantleAngle = 10, MantleVelocity = 0;
     float MantleRoll = 0, MantleRollVelocity = 0;
     float HemAngle = 10, HemVelocity = 0, HemRoll = 0, HemRollVelocity = 0;

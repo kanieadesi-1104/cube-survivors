@@ -116,6 +116,7 @@ public:
 	void SerializeExpedition(FArchive& Ar);
 	void BeginVariantTrial(int32 Family, int32 Variant);
 	void EndVariantTrial();
+	bool IsTryingWeapon() const { return !TrialBackup.IsEmpty(); }
 	bool CanOfferVariant(int32 Family, int32 Variant) const;
 	bool CanOfferCircuit(int32 Id) const;
 	bool GrantVariant(int32 Family, int32 Variant, int32 Price = 0);
@@ -282,6 +283,8 @@ private:
 	friend class ARoguelitePressureVerification;
 	friend class FRogueArmoryTest;
 	friend class FRogueMeleeMotionTest;
+	friend class FRogueFighterPerformanceTest;
+	friend class ARogueliteWeaponVerification;
 	friend class FRogueRouteUsageTest;
 	friend class FRogueInfusionTest;
 	friend class FRogueAdventureRewardsTest;
@@ -607,6 +610,7 @@ private:
 	friend class ARogueliteFoeVerification;
 	friend class FRogueEncounterTest;
 	friend class FRoguePracticeTest;
+	friend class ARogueliteJourneyVerification;
 	friend class ARoguelitePressureVerification;
 	enum class EPattern : uint8 { None, Roots, Seed, Spikes, Emerge, Ward, Repair, Fog, Banner, Arc, Vent, Beam, Leg, Step, Roll };
 	enum class EDevice : uint8 { None, Spikes, Lamp, Flag, PracticeWedge };
@@ -639,6 +643,7 @@ private:
 		FRotator Facing = FRotator::ZeroRotator;
 		float ReturnAt = -1.f, TravelSpeed = 0, SuccessUntil = -1.f;
 		float BoltStart = 0, BoltSpeed = 0, BoltReach = 0, LastTravel = 0;
+		int32 BoltPigment = INDEX_NONE;
 		FVector Muzzle = FVector::ZeroVector, SupportAxis = FVector::ForwardVector;
 		TArray<TWeakObjectPtr<UStaticMeshComponent>> Bolts;
 		TArray<FVector> Directions;
@@ -730,6 +735,9 @@ private:
 	float Barrier = 0, BarrierUntil = -1.f, LastPaint = -1.f, NextAuraTick = 0, FoggedUntil = -1.f;
 	FLinearColor LastSignalTint = FLinearColor::Black;
 	float CoreOpening = .34f, CoreSeals = 0.f, CoreSpin = 0.f;
+	FVector WheelPrevious = FVector::ZeroVector;
+	float WheelDegrees = 0.f;
+	bool bWheelTracking = false;
 	float PatternUntil = 0, PatternRadius = 0, PatternTravel = 0, PatternDuration = 0, NextSupport = 0;
 	float NextDevice = 0, NextAmbient = 0, NextPulse = 0, WedgeHold = 0, WedgeRestUntil = -1.f;
 	float NextStep = 0, NextPreview = 0, WindupRadius = 0, WindupAngle = 0, LastLinkAt = 0;

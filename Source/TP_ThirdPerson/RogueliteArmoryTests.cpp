@@ -3,6 +3,8 @@
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -113,6 +115,18 @@ bool FRogueArmoryTest::RunTest(const FString&)
     TestFalse(TEXT("no borrowed unlock"), P->IsWeaponUnlocked(4));
     TestTrue(TEXT("save during trial can be read"), Load(P, Snapshot));
     TestEqual(TEXT("saved loadout has no trial weapon"), P->GetWeaponVariant(4), -1);
+    P->BeginVariantTrial(4, 1);
+    TestTrue(TEXT("the workshop exposes the live trial state"), P->IsTryingWeapon());
+    P->ConfigureStartingLoadout(3, 1, 1, false);
+    Save(P, Snapshot);
+    TestTrue(TEXT("a new same-role loadout supersedes its previous trial and saves its actual weapon"),
+        !P->IsTryingWeapon() && Load(P, Snapshot) && P->GetWeaponIndex() == 3 &&
+        P->GetWeaponVariant(3) == 1 && P->GetMagazineAmmo() == 7 && !P->IsWeaponUnlocked(4));
+    P->BeginVariantTrial(4, 0);
+    P->SetRole(ERole::Swordfighter);
+    Save(P, Snapshot);
+    TestTrue(TEXT("changing role never serializes the previous workshop backup"),
+        !P->IsTryingWeapon() && Load(P, Snapshot) && P->GetWeaponIndex() == 0 && !P->IsWeaponUnlocked(3));
 
     P->SetRole(ERole::Swordfighter);
     P->SetRunActive(true);
@@ -399,6 +413,119 @@ bool FRogueArmoryTest::RunTest(const FString&)
     for (int32 Step = 0; Step < 12; ++Step) P->UpdateFighterVisuals(.125f);
     TestTrue(TEXT("a stationary turn settles at low frame rate"),
         FMath::Abs(P->Combat.MantleRoll) < 3.f && FMath::Abs(P->Combat.HemRoll) < 3.f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueFighterPerformanceTest, "Roguelite.Expedition.Combat.FighterPresentation",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FRogueFighterPerformanceTest::RunTest(const FString&)
+{
+    using namespace RogueArmoryTests;
+    FTestWorldWrapper Session;
+    if (!Session.CreateTestWorld(EWorldType::Game)) { Session.ForwardErrorMessages(this); return false; }
+    UWorld* W = Session.GetTestWorld();
+    auto* P = W->SpawnActor<ARoguelitePlayerCharacter>();
+    if (!TestNotNull(TEXT("live fighter"),P)) return false;
+    auto* Trim = FindObjectFast<UInstancedStaticMeshComponent>(P,TEXT("WeaponFittings"));
+    auto* Hand = FindObjectFast<UStaticMeshComponent>(P,TEXT("FighterHandR"));
+    auto* Support = FindObjectFast<UStaticMeshComponent>(P,TEXT("FighterHandL"));
+    auto* Foot = FindObjectFast<UStaticMeshComponent>(P,TEXT("FighterFootR"));
+    auto* Knee = FindObjectFast<UStaticMeshComponent>(P,TEXT("RightKnee"));
+    auto* Action = FindObjectFast<UStaticMeshComponent>(P,TEXT("WeaponGuard"));
+    if (!TestTrue(TEXT("articulated puppet and fixed assembly"),Trim && Hand && Support && Foot && Knee && Action)) return false;
+    const int32 StartingComponents = P->GetComponents().Num();
+    TSet<FString> Silhouettes;
+    auto Shape = [&]()
+    {
+        FString Key;
+        for (int32 I=0; I<Trim->GetInstanceCount(); ++I)
+        {
+            FTransform Local;
+            if (!Trim->GetInstanceTransform(I,Local,false) || Local.ContainsNaN()) return FString();
+            Key += Local.ToString();
+        }
+        return Key;
+    };
+    P->GetCharacterMovement()->DisableMovement();
+    for (int32 Family=0; Family<6; ++Family)
+        for (int32 V=0; V<3; ++V)
+        {
+            W->TimeSeconds += 1.;
+            P->SetRole(Family<3 ? ERole::Swordfighter : ERole::Gunner);
+            P->SetRunActive(true);
+            P->ConfigureStartingLoadout(Family,V,0,false);
+            const FString Label = P->WeaponLabel(Family,V);
+            const FString Signature = Shape();
+            TestTrue(Label + TEXT(" has nonempty, unique physical fittings independent of paint"),
+                Trim->GetInstanceCount()>0 && Trim->GetInstanceCount()<=32 && !Signature.IsEmpty() &&
+                !Silhouettes.Contains(Signature));
+            Silhouettes.Add(Signature);
+            TestTrue(Label + TEXT(" reuses one collision-free assembly at the authored grip"),
+                P->GetComponents().Num()==StartingComponents && Trim->GetAttachParent()==P->WeaponMesh &&
+                !Trim->CanEverAffectNavigation() && Trim->GetCollisionEnabled()==ECollisionEnabled::NoCollision &&
+                Trim->GetMaterial(0) && Trim->GetMaterial(0)->GetName()==TEXT("M_OutpostVoxel") &&
+                Trim->GetComponentTransform().Equals(P->WeaponMesh->GetComponentTransform(),.001));
+            const FVector RestFoot = Foot->GetRelativeLocation();
+            const FVector RestKnee = Knee->GetRelativeLocation();
+            if (Family<3)
+            {
+                P->BeginSwordSwing(FVector::ForwardVector);
+                auto Move = [&](float Seconds)
+                {
+                    W->TimeSeconds += Seconds;
+                    P->UpdateSwordAnimation(Seconds);
+                    P->UpdateFighterVisuals(Seconds);
+                };
+                Move(P->SwordCycleDuration * (P->ActiveStart+P->ActiveEnd) * .5f);
+                TestTrue(Label + TEXT(" lead knee and foot travel into the committed swing"),
+                    Foot->GetRelativeLocation().X>RestFoot.X+4. && Knee->GetRelativeLocation().X>RestKnee.X+1. &&
+                    P->WeaponMesh->GetUpVector().X>.97);
+                if (Family != 1)
+                {
+                    const FVector Pommel = P->WeaponMesh->GetComponentLocation() -
+                        P->WeaponMesh->GetUpVector() * (Family == 0 ? 12.5 : 9.);
+                    const FVector Wrist = P->BodyMesh->GetComponentQuat().UnrotateVector(
+                        Support->GetComponentLocation() - P->BodyMesh->GetComponentLocation());
+                    TestTrue(Label + TEXT(" supporting palm holds the pommel outside the breastplate"),
+                        Wrist.X > 32.9 && FVector::Dist(Support->GetComponentLocation(),Pommel) < 1.);
+                }
+                if (Family==0 && V==1)
+                {
+                    Move(P->SwordCycleDuration*(P->ActiveEnd-P->GetSwordCyclePhase())+.002f);
+                    const FQuat Arrived = P->BodyMesh->GetComponentQuat();
+                    const FVector Planted = Foot->GetRelativeLocation();
+                    const FVector Edge = P->WeaponMesh->GetUpVector();
+                    Move(.112f);
+                    TestTrue(TEXT("return pause holds the blade, torso and supporting boot together"),
+                        P->Combat.Strike.bReturn && P->GetSwordCyclePhase()<P->ActiveStart &&
+                        Arrived.Equals(P->BodyMesh->GetComponentQuat(),.001) &&
+                        Planted.Equals(Foot->GetRelativeLocation(),.01) && Edge.Equals(P->WeaponMesh->GetUpVector(),.001));
+                }
+            }
+            else
+            {
+                const double SlideAtRest = Action->GetRelativeLocation().X;
+                const double ChestAtRest = P->BodyMesh->GetRelativeRotation().Pitch;
+                const FVector Bore = P->Muzzle->GetRelativeLocation();
+                P->LastFireTime = P->CombatTime();
+                --P->MagazineAmmo;
+                P->RifleShot(P->GetActorLocation()+FVector(1400,0,30));
+                P->UpdateFighterVisuals(0.f);
+                TestTrue(Label + TEXT(" action moves before recoil reaches the chest"),
+                    Action->GetRelativeLocation().X < SlideAtRest-2. &&
+                    FMath::Abs(P->BodyMesh->GetRelativeRotation().Pitch-ChestAtRest)<.01);
+                W->TimeSeconds += .056;
+                P->UpdateFighterVisuals(.056f);
+                TestTrue(Label + TEXT(" shoulder takes the impulse without detaching the muzzle"),
+                    P->BodyMesh->GetRelativeRotation().Pitch>ChestAtRest+2. &&
+                    P->Muzzle->GetComponentLocation().Equals(P->WeaponMesh->GetComponentTransform().TransformPosition(Bore),.01));
+            }
+            TestTrue(Label + TEXT(" real hand, weapon and fittings move together"),
+                FVector::Dist(Hand->GetComponentLocation(),P->WeaponMesh->GetComponentLocation())<4. &&
+                Trim->GetComponentTransform().Equals(P->WeaponMesh->GetComponentTransform(),.001) &&
+                Shape()==Signature);
+        }
+    TestEqual(TEXT("all forms have geometry of their own"),Silhouettes.Num(),18);
     return true;
 }
 

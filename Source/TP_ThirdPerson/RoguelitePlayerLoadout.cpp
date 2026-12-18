@@ -336,6 +336,9 @@ void ARoguelitePlayerCharacter::ApplyLoadoutParameters()
 void ARoguelitePlayerCharacter::ConfigureStartingLoadout(int32 Family, int32 Variant, int32 Skill, bool bUnlockedBurst, int32 Outfit)
 {
 	if (Family < 0 || Family >= 6 || (Family < 3) != (Role == ERogueliteRole::Swordfighter)) return;
+	// A workshop can replace the loadout without changing the profession.
+	// Restore first so the borrowed weapon and its snapshot cannot survive.
+	EndVariantTrial();
 	Combat.Skill = FMath::Clamp(Skill, 0, 1);
 	Combat.Outfit = FMath::Max(0, Outfit);
 	Combat.bBurstUnlocked = bUnlockedBurst;

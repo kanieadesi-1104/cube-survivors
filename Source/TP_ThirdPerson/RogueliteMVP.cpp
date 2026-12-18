@@ -18,6 +18,7 @@
 #include "RogueliteManualVerification.h"
 #include "RogueliteSwordDashVerification.h"
 #include "RogueliteWeaponVerification.h"
+#include "RogueliteWeaponDetail.h"
 #include "RogueliteRouteVerification.h"
 #include "RogueliteFoeVerification.h"
 #include "RogueliteDungeonVerification.h"
@@ -640,11 +641,10 @@ void ARoguelitePlayerCharacter::UpdateSwordAnimation(float DeltaSeconds)
 	const float PreviousPhase = SwordCycleElapsed / SwordCycleDuration;
 	SwordCycleElapsed = FMath::Min(SwordCycleDuration, SwordCycleElapsed + DeltaSeconds);
 	const float Phase = SwordCycleElapsed / SwordCycleDuration;
-	const float SweepProgress = FMath::Clamp((Phase - ActiveStart) / (ActiveEnd - ActiveStart), 0.f, 1.f);
-	const float Angle = FMath::Lerp(-SwingHalfAngle, SwingHalfAngle, Combat.Strike.bReturn ? 1.f - SweepProgress : SweepProgress);
-	const float Blend = IsForm(0, 1) && ((Combat.Strike.bReturn && Phase < ActiveStart) || (!Combat.Strike.bReturn && Phase > ActiveEnd)) ? 1.f :
-		Phase < ActiveStart ? FMath::SmoothStep(0.f, ActiveStart, Phase)
-		: 1.f - FMath::SmoothStep(ActiveEnd, 1.f, Phase);
+	const RogueGear::FBladeMotion Motion(Phase, ActiveStart, ActiveEnd, IsForm(0, 1), Combat.Strike.bReturn);
+	const float SweepProgress = Motion.Progress;
+	const float Angle = FMath::Lerp(-SwingHalfAngle, SwingHalfAngle, Motion.Sweep);
+	const float Blend = Motion.Blend;
 	const float Elevation = WeaponIndex == 2 ? FMath::Lerp(28.f, -20.f, SweepProgress) : WeaponIndex == 1 ? 6.f : 0.f;
 	// Local +Z runs along the blade; its thin +Y axis stays normal to the cut.
 	const bool bKnife = WeaponIndex == 1;
