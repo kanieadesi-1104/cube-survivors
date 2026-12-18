@@ -173,9 +173,15 @@ void ARogueliteRouteVerification::TestBlades()
         Swing();
         const float Expected = Rank == 1 ? 8 : 4;
         Check(Hero->RouteTriggers == 1 && Hero->Stamina == 5+Expected, TEXT("two direct contacts refund once at recovery"));
+        Check(Hero->GetRouteUses() == 1 && Hero->GetCombatFeedback().Contains(TEXT("体力 +")),
+            TEXT("sweep counts and displays restored stamina at recovery"));
         auto* Boss = Foe(ERogueliteEnemyType::Guard,{140,0,0}); Swing();
         Check(Hero->RouteTriggers == 2 && Hero->Stamina == 5+2*Expected && FMath::IsNearlyEqual(Boss->GetSlowFraction(),Rank==2?.10f:0.f), TEXT("third foe does not multiply refund; guardians take forty percent slow"));
         Check(Rank != 2 || (A->GetSlowFraction()==.25f && B->GetSlowFraction()==.25f && FMath::IsNearlyEqual(A->SlowUntil-float(GetWorld()->GetTimeSeconds()),.8f,.001f)), TEXT("suppression slows surviving ordinary contacts"));
+        Hero->Stamina = Hero->GetMaxStamina();
+        Swing();
+        Check(Hero->GetRouteTriggers() == 3 && Hero->GetRouteUses() == 2 && Hero->LastRefund == 0.f,
+            TEXT("a full bar can trigger Sweep or suppression but cannot restore more stamina"));
         ClearFoes();
     }
     Build(ERogueRoute::Sweep,0); Hero->bChestMastery = true; Hero->WideBladeSwings = 2;
@@ -191,8 +197,14 @@ void ARogueliteRouteVerification::TestBlades()
         const float Cost=Rank==1 ? 36 : 42;
         Check(Hero->GetRouteDashCost()==Cost && Hero->RouteTriggers==1, TEXT("three physical knife contacts grant discount"));
         Hero->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+        Hero->Stamina = Cost-1; Hero->Dash();
+        Check(!Hero->IsDashing() && Hero->GetRouteUses()==0 && Hero->GetRouteDashCost()==Cost,
+            TEXT("an unaffordable dodge does not consume a triple"));
         Hero->Stamina = 80; Hero->Dash();
         Check(Hero->IsDashing() && Hero->Stamina==80-Cost && Hero->GetRouteDashCost()==50, TEXT("discounted dash spends exact cost once"));
+        Hero->Dash();
+        Check(Hero->GetRouteUses()==1 && Hero->GetCombatFeedback().Contains(TEXT("连刺闪避")),
+            TEXT("only a successful Stab discount counts, even on repeated dash input"));
         Hero->FinishDashMovement(.20f);
         const float Beyond=Hero->GetSwordRange()+A->GetCapsuleComponent()->GetScaledCapsuleRadius()+10;
         A->SetActorLocation(Origin+FVector(Beyond,0,0));
@@ -210,6 +222,24 @@ void ARogueliteRouteVerification::TestBlades()
         Check(!Hero->ActiveRoute() && !Hero->StabContacts && Hero->ReadyUntil<0,TEXT("off-route weapon clears pending stab state"));
         ClearFoes();
     }
+    // A previously earned knife discount is cleared by swapping family.
+    // A clasp earned with that greatsword can still pay for a dodge, but it
+    // must never redeem the stale route opportunity.
+    Build(ERogueRoute::Stab,0);
+    Foe(ERogueliteEnemyType::Bulwark,{105,0,0});
+    Swing(); Swing(); Swing();
+    Hero->EquipWeapon(0);
+    Hero->GrantRelic(0);
+    Foe(ERogueliteEnemyType::Bulwark,{110,65,0});
+    Swing();
+    Hero->EquipWeapon(1);
+    Check(Hero->GetRouteTriggers()==1 && Hero->GetRouteDashCost()==45,TEXT("replacing a knife discount with a clasp leaves only the relic price"));
+    Hero->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+    Hero->Stamina=80;
+    Hero->Dash();
+    Check(Hero->Stamina==35 && !Hero->GetRouteUses(),TEXT("a relic-only discount never counts as a Stab use"));
+    Hero->FinishDashMovement(.20f);
+    ClearFoes();
 #if WITH_EDITOR
     // Isolate visible blade contact, lateral placement and cover against the same enemy.
     Build(ERogueRoute::Stab,2);
@@ -270,9 +300,16 @@ void ARogueliteRouteVerification::TestGuns()
         Check(!Hero->RouteTriggers,TEXT("aimed body shot earns no reload coupon"));
         Hero->RifleShot(A->GetHeadAimPoint());
         Check(Hero->RouteTriggers==1,TEXT("first direct aimed headshot earns coupon"));
-        Hero->MagazineAmmo=0; Hero->ReloadWeapon(false);
+        Hero->MagazineAmmo=0;
+        Check(Hero->GetPrecisionReadySeconds()>2.9f && !Hero->GetRouteUses(),TEXT("the prompt shows a live manual reload opportunity"));
+        Hero->ReloadWeapon(false);
         Check(Hero->ReloadRemaining==Hero->MagazineReloadTime && !Hero->bEnhancedReload,TEXT("empty automatic reload costs full time"));
-        Hero->TickResources(2); Hero->MagazineAmmo=4; Hero->ReloadWeapon();
+        Check(!Hero->IsEnhancedReload() && !Hero->GetPrecisionReadySeconds(),TEXT("automatic reload hides the manual prompt"));
+        Hero->TickResources(2);
+        Check(!Hero->GetRouteUses() && !Hero->GetPrecisionReadySeconds(),TEXT("a full magazine cannot spend an active window"));
+        Hero->MagazineAmmo=4; Hero->ReloadWeapon();
+        Check(Hero->IsEnhancedReload() && !Hero->GetRouteUses() && !Hero->GetPrecisionReadySeconds(),
+            TEXT("starting a fast reload is not completing it"));
         const float Scale=Rank==1?.70f:.85f;
         Check(FMath::IsNearlyEqual(Hero->ReloadRemaining,Hero->MagazineReloadTime*Scale),TEXT("manual reload spends accurate precision scale"));
         Hero->Shield = 4;
@@ -280,6 +317,8 @@ void ARogueliteRouteVerification::TestGuns()
         Hero->ShieldPerSecond = 0;
         Hero->TickResources(2);
         Check(Hero->Shield==(Rank==2?3:2),TEXT("equipment gives shield only at reload completion"));
+        Check(Hero->GetRouteUses()==1 && !Hero->IsEnhancedReload() && Hero->GetCombatLedger().Contains(TEXT("快装完成 1 次")),
+            TEXT("one completed fast reload is recorded even without the shield upgrade"));
         Check(Hero->GetRouteShieldRestored() == (Rank == 2 ? 1.f : 0.f) && Hero->GetPassiveShieldRestored() == 0,
             TEXT("precision reload refund is counted separately from passive shield after a real hit"));
         if (Rank==2)
@@ -288,6 +327,8 @@ void ARogueliteRouteVerification::TestGuns()
             Check(Hero->Shield==3,TEXT("shield refund has an eight-second cooldown"));
             Hero->RouteCooldownUntil=-1; Hero->RifleShot(A->GetHeadAimPoint()); Hero->MagazineAmmo=3; Hero->ReloadWeapon(); Hero->EquipWeapon(5); Hero->TickResources(2);
             Check(Hero->Shield==3 && !Hero->bEnhancedReload,TEXT("switch cancels reload without shield refund"));
+            Check(Hero->GetRouteTriggers()==3 && Hero->GetRouteUses()==2 && Hero->GetRouteShieldRestored()==1.f,
+                TEXT("equipment cooldown permits a second fast reload, while a cancelled third one gives no credit"));
         }
         ClearFoes();
     }
@@ -325,6 +366,7 @@ void ARogueliteRouteVerification::TestGuns()
         Check(FMath::IsNearlyEqual(Move->GetMaxSpeed(),Move->MaxWalkSpeed*1.15f),TEXT("ground walk speed increases fifteen percent"));
         Move->SetMovementMode(MOVE_Falling);
         Check(FMath::IsNearlyEqual(Move->GetMaxSpeed(),Move->MaxWalkSpeed),TEXT("air speed keeps original maximum"));
+        Check(!Hero->GetRouteUses(),TEXT("reading the speed limit without moving never consumes a speed opportunity"));
         Hero->RifleShot(A->GetActorLocation());
         Check(Hero->NearShotTimes.IsEmpty(),TEXT("shots during cooldown do not enter rolling window"));
         Hero->EquipWeapon(3); Hero->EquipWeapon(4);
