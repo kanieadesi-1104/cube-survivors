@@ -116,8 +116,8 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "1b4a6befd513f2419b200bd4846f151f41bf1977",
-        "fingerprint": "d483fd5afe430ae88749a765e778664411ecfc411ac2f2ae70022d4e53aa08d2"
+        "commit": "76a20cd698326eb9d2fbf7ac517fe4c3ea057f76",
+        "fingerprint": "80cca1c31d90341e6360040922b0a14f8ae0b3ffdb4be1fa96040e156a292512"
       },
       "checks": [
         {
@@ -461,8 +461,8 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "1b4a6befd513f2419b200bd4846f151f41bf1977",
-        "fingerprint": "cf0f513bc86f53aef92f91c43482a726e81be17c7fa434174c19e8eb95726649"
+        "commit": "76a20cd698326eb9d2fbf7ac517fe4c3ea057f76",
+        "fingerprint": "800c66d690ed92c91f41a2ee1e9856334af72cd9f05f0d0f6e5882bfe4b163fb"
       },
       "checks": [
         {
@@ -819,8 +819,8 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "1b4a6befd513f2419b200bd4846f151f41bf1977",
-        "fingerprint": "96f841bdcef6ed2a2a37d40f6690966c2fba6d59a686309da67fe5a00d8a7898"
+        "commit": "76a20cd698326eb9d2fbf7ac517fe4c3ea057f76",
+        "fingerprint": "77483063b3c55560ac7677b0444e6a9e9287dcc812bf902b52718764afc017c8"
       },
       "checks": [
         {
@@ -1015,8 +1015,8 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "1b4a6befd513f2419b200bd4846f151f41bf1977",
-        "fingerprint": "445b58baa505c513fa5f20e285318fd33e82f2579cde6f5bdacfdf390a55c719"
+        "commit": "76a20cd698326eb9d2fbf7ac517fe4c3ea057f76",
+        "fingerprint": "88c0a9799e84610dfd4ef6f36a43b9dcb9aa2052b392fc1d9b9cf59b4a56798f"
       },
       "checks": [
         {
@@ -1247,7 +1247,7 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "1b4a6befd513f2419b200bd4846f151f41bf1977",
+        "commit": "76a20cd698326eb9d2fbf7ac517fe4c3ea057f76",
         "fingerprint": "40426223b7efa679811f98a71d5c0e4b41880a2803e6fcb03f10783d957cb710"
       },
       "checks": [
@@ -1485,8 +1485,8 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "1b4a6befd513f2419b200bd4846f151f41bf1977",
-        "fingerprint": "5a4411d9194f280efa9e874941eec20ee50a64516b24e5eaf084468f459f8036"
+        "commit": "76a20cd698326eb9d2fbf7ac517fe4c3ea057f76",
+        "fingerprint": "1aeca8e53c847d77c28edfe95e834a7d7c9e16a708d8ac2509ee1e323b49482e"
       },
       "checks": [
         {
@@ -1847,7 +1847,7 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "1b4a6befd513f2419b200bd4846f151f41bf1977",
+        "commit": "76a20cd698326eb9d2fbf7ac517fe4c3ea057f76",
         "fingerprint": "50b08dffbf34b9919416f22b3bbe6606c8535ad2203642468dd8aece32f6c2b1"
       },
       "checks": [
