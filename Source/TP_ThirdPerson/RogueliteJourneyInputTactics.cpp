@@ -1,3 +1,4 @@
+#include "RogueliteJourneyInputTactics.h"
 #include "RogueliteDungeonVerification.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteMVP.h"
