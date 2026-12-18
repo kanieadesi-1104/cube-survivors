@@ -199,8 +199,12 @@ void ARogueliteFinale::Frame(float Time,float Step)
         Pieces->ClearInstances();
         Pieces->AddInstances(Batch.Transforms,false,false,false);
     }
-    else if (Count) Pieces->BatchUpdateInstancesTransforms(0,Batch.Transforms,false,true,true);
-    if (Count) Pieces->SetCustomData(0,Count-1,Batch.Paint,true);
+    else if (Count) Pieces->BatchUpdateInstancesTransforms(0,Batch.Transforms,false,false,true);
+    if (Count)
+    {
+        Pieces->SetCustomData(0,Count-1,Batch.Paint,false);
+        Pieces->MarkRenderInstancesDirty();
+    }
     LastFrame=Time;
 }
 

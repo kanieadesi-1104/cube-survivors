@@ -70,13 +70,18 @@ bool URogueliteEffectPool::Return(ARoguelitePresentation& Effect)
         return false;
     }
     auto& Free = Idle[Layout];
-    const int32 Limit = Layout==RogueEffects::RingSegments ? 192 :
-        Layout==2 ? 128 : Layout==3 || Layout==7 ? 144 : 12;
+    const bool bFrequent = Layout==RogueEffects::RingSegments || Layout==7 || Layout==3;
+    const int32 Limit = bFrequent ? 208 : Layout==2 ? 128 : 12;
     if (Free.Num() >= Limit) return false;
     Effect.bIdle = true;
     Effect.SetActorTickEnabled(false);
     Effect.SetActorHiddenInGame(true);
-    Effect.SetLifeSpan(Layout==RogueEffects::RingSegments || Layout==7 || Layout==3 ? .85f : .25f);
+    // Keep the tail of a large volley warm through the gap between attacks.
+    // Stagger retirements so that hundreds of components do not all expire
+    // on the same frame when the group disperses. Small shots retire as usual.
+    const float QuietTime = bFrequent ? .85f : .25f;
+    const float Timeout = Free.Num()<12 ? QuietTime : 2.25f + .025f*float(Free.Num()%23);
+    Effect.SetLifeSpan(Timeout);
     Free.Add(&Effect);
 #if !UE_BUILD_SHIPPING
     int32 NumIdle = 0;
