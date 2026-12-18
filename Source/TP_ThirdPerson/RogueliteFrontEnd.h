@@ -6,6 +6,8 @@
 
 class ARoguelitePlayerController;
 class SWidget;
+struct FExpeditionRecord;
+struct FExpeditionSetup;
 
 enum class ESurveyAction : uint8
 {
@@ -41,6 +43,8 @@ struct FExpeditionPage
 {
     FString Kicker, Title, Subtitle, Notes, EmptyText;
     TArray<FExpeditionOption> Items;
+    TSharedPtr<const FExpeditionRecord> Route;
+    bool bFollowing=false;
     TFunction<void(int32)> Accept;
     TFunction<void()> Cancel;
     TFunction<void(int32,int32)> Adjust;
@@ -57,6 +61,7 @@ struct FExpeditionPage
 namespace RogueUI
 {
     FString Goal(int32 Id);
+    FString Plan(const FExpeditionSetup& Setup);
     using FPage = TSharedPtr<FExpeditionPage>;
     FPage Home(ARoguelitePlayerController& PC);
     FPage Pause(ARoguelitePlayerController& PC);
@@ -71,6 +76,7 @@ namespace RogueUI
     void Slots(ARoguelitePlayerController& PC);
     void Confirm(ARoguelitePlayerController& PC, FString Title, FString Detail, FString Positive, TFunction<void()> Yes, TFunction<void()> No);
     void Credits(ARoguelitePlayerController& PC);
+    void RouteBook(ARoguelitePlayerController& PC,const FExpeditionRecord& Record,TFunction<void()> Back);
     void Tips(ARoguelitePlayerController& PC, TFunction<void()> Back);
     void ShowStory(ARoguelitePlayerController& PC, int32 Id, TFunction<void()> Back);
     TSharedRef<SWidget> CreateWidget(ARoguelitePlayerController& PC);

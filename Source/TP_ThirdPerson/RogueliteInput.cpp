@@ -252,18 +252,19 @@ void ARoguelitePlayerController::UpdateExpedition(float Dt)
             if (D->GetRooms().IsValidIndex(LastRoom))
             {
                 const auto& R=D->GetRooms()[LastRoom];
+                if (J->IsRecording()) J->UpdateRecord(*Mode,*Hero);
                 if (R.bDiscovered) Hero->SetStatusMessage(D->GetFloorName()+TEXT("    ·    ")+D->GetPlaceName(R));
             }
         }
-        if (D->GetWedgeCount()!=LastWedge)
+        // Loot commits when the lid reaches the top. Let it finish closing and
+        // checkpoint the exit before pausing the world for a new chapter.
+        if (D->IsRegionExitReady() && D->GetFloorNumber()>1 && D->GetFloorNumber()==J->StoryPending &&
+            D->GetActiveRoomId()==INDEX_NONE && IsGameplayInputAllowed() && !Mode->IsRunOver())
         {
-            LastWedge=D->GetWedgeCount();
-            if (LastWedge>1 && J->StoryPending==LastWedge && D->GetActiveRoomId()==INDEX_NONE)
-            {
-                J->StoryPending=-1;
-                RogueUI::ShowStory(*this,LastWedge,[this](){ ResumeGame(); });
-                return;
-            }
+            const int32 Chapter=J->StoryPending;
+            J->StoryPending=INDEX_NONE;
+            RogueUI::ShowStory(*this,Chapter,[this](){ ResumeGame(); });
+            return;
         }
         if (J->IsRecording()) J->Active.Flags |= Controls.AssistFlags();
     }

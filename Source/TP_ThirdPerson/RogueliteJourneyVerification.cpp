@@ -1,5 +1,6 @@
 #include "RogueliteJourneyVerification.h"
 #include "RogueliteRecoveryAudit.h"
+#include "RogueliteChallengeAudit.h"
 #include "RogueliteJourney.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteRegionPlans.h"
@@ -19,6 +20,15 @@
 namespace
 {
     int32 Cases = 0, Failures = 0, ReloadStage = 0;
+    FGuid WithdrawnRun;
+    bool DefeatLoggedOnce(const URogueliteJourney& Journey)
+    {
+        const auto& Rows=Journey.Profile.History;
+        if (Rows.Num()!=(WithdrawnRun.IsValid()?2:1) || Rows[0].Id!=Journey.Active.Id ||
+            Rows[0].Outcome!=TEXT("救援撤回")) return false;
+        return !WithdrawnRun.IsValid() || (Rows[1].Id==WithdrawnRun && Rows[1].Outcome==TEXT("主动撤回") &&
+            Rows[1].Earned==29 && Journey.Profile.Points==29 && Rows[0].Earned==0);
+    }
     void Key(ARoguelitePlayerController& PC, FKey Key, bool Down)
     {
         PC.PlayerInput->InputKey(FInputKeyEventArgs(nullptr,INPUTDEVICEID_NONE,Key,
@@ -62,6 +72,11 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
 #if !UE_BUILD_SHIPPING
     int32 Process=INDEX_NONE;
+    if (FParse::Value(FCommandLine::Get(),TEXT("challengeaudit="),Process))
+    {
+        ChallengeAudit::Tick(GetWorld(),Process);
+        return;
+    }
     if (FParse::Value(FCommandLine::Get(),TEXT("recoveryaudit="),Process))
     {
         RecoveryAudit::Tick(GetWorld(),Process);
@@ -248,7 +263,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Check(Journey->Profile.Saved.Exists() && Journey->Profile.Saved.Record.Room==0,TEXT("departure recorded immediately at a safe start"));
         Next(10,1); break;
     case 10:
-        if (!Dungeon->ValidateNavigation()) break;
+        if (!Dungeon->ValidateNavigation() || !Dungeon->GetRooms().IsValidIndex(RoomId)) break;
         Place(*Hero,Dungeon->GetRooms()[RoomId].Center);
         Next(11,.5); break;
     case 11:
@@ -256,19 +271,24 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         const auto& Room=Dungeon->GetRooms()[RoomId];
         // This fixture checks state transitions, not player combat skill or difficulty.
         for (const auto& Enemy:Room.Enemies) if(Enemy.IsValid() && Enemy->IsAlive()) Enemy->ReceiveDamage(100000,Hero);
-        if (Room.State!=ERogueliteRoomState::Cleared || !Room.RewardChest.IsValid()) break;
-        Check(Room.RewardCount==1,TEXT("room completion produces exactly one reward"));
+        const bool bFirst=RoomId==1 && Floor==1;
+        if (!Room.RewardChest.IsValid() || (Room.State!=ERogueliteRoomState::Cleared &&
+            !(bFirst && Room.State==ERogueliteRoomState::Opening))) break;
+        if (!bFirst) Check(Room.RewardCount==1,TEXT("room completion produces exactly one reward"));
         const FVector Approach(-134,82,0);
         Place(*Hero,Room.RewardChest->GetActorLocation()+Approach);
         Hero->SetActorRotation((-Approach).Rotation());
         PC->SetControlRotation(FRotator(-19,0,0));
-        if (RoomId==1 && Floor==1) Next(57,.215);
+        if (bFirst) Next(57,.215);
         else Next(12,.8);
         break;
     }
     case 57:
         Shot(TEXT("chest-rise")); Next(58,.48); break;
     case 58:
+        Check(Dungeon->GetRooms()[1].State==ERogueliteRoomState::Cleared &&
+            Dungeon->GetRooms()[1].RewardCount==1 && Dungeon->GetRooms()[1].RewardChest.IsValid(),
+            TEXT("first room clears while its single chest rises"));
         Shot(TEXT("chest-prompt")); Next(12,.28); break;
     case 12:
         Key(*PC,EKeys::E,true); Next(13,.12); break;
@@ -283,11 +303,11 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     case 53:
         TapJourney(EKeys::Enter);
         if (PC->GetMenuScreen()==ERogueliteMenuScreen::Choice) TapJourney(EKeys::Enter);
-        if (RoomId==1 && Floor==1) Next(59,.61);
+        if (RoomId==1 && Floor==1) Next(59,.79);
         else Next(14,2);
         break;
     case 59:
-        Shot(TEXT("chest-open")); Next(14,1.39); break;
+        Shot(TEXT("chest-open")); Next(14,1.21); break;
     case 14:
         Check(Journey->Profile.Saved.Exists() && Journey->Profile.Saved.Record.Room==RoomId && Dungeon->IsRewardClaimed(RoomId),
             TEXT("safe snapshot and lid grant agree on room"));
@@ -297,7 +317,8 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             else
             {
                 Check(PC->Page && PC->GetMenuScreen()==ERogueliteMenuScreen::Page &&
-                    Dungeon->GetWedgeCount()==Floor,TEXT("new guardian wedge opens the corresponding chapter"));
+                    Dungeon->GetWedgeCount()==Floor && Dungeon->IsRegionExitReady(),
+                    TEXT("chapter waits for the guardian reward and exit"));
                 Shot(Floor==2?TEXT("second-chapter"):TEXT("third-chapter"));
                 Next(80,.41);
             }
@@ -343,7 +364,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         ++RoomId; Next(10); break;
     case 20:
         if (FParse::Param(FCommandLine::Get(),TEXT("p1return")))
-        { ReloadStage=1; PC->ReturnToCamp(); Next(98); }
+        { WithdrawnRun=Journey->Active.Id; ReloadStage=1; PC->ReturnToCamp(); Next(98); }
         else
         {
             TapJourney(EKeys::Escape);
@@ -372,7 +393,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Hero->ReceiveEnemyHit(10000); Next(41,.45); break;
     case 41:
         Check(Mode->IsRunOver() && PC->GetMenuScreen()==ERogueliteMenuScreen::Cinematic && PC->IsPaused() &&
-            Journey->Profile.History.Num()==1 && !Journey->Profile.Saved.Exists(),
+            DefeatLoggedOnce(*Journey) && !Journey->Profile.Saved.Exists(),
             TEXT("rescue starts only after recording defeat once"));
         Shot(TEXT("last-hit")); Next(43,.96); break;
     case 43:
@@ -385,7 +406,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     case 79:
         Check(Mode->IsRunOver() && !Mode->DidWin() && PC->GetMenuScreen()==ERogueliteMenuScreen::Result,TEXT("defeat opens actionable result"));
         Check(PC->GetViewTarget()==Hero && Hero->GetActorEnableCollision() && PC->IsPaused() &&
-            Journey->Profile.History.Num()==1,TEXT("rescue restores the pawn and leaves the ledger alone"));
+            DefeatLoggedOnce(*Journey),TEXT("rescue restores the pawn and leaves the ledger alone"));
         Shot(TEXT("defeat")); Next(42,.64); break;
     case 42:
         ReloadStage=2; PC->ReturnToCamp(); Next(98); break;
@@ -394,12 +415,19 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Place(*Hero,RogueRegion::ServicePoint(Dungeon->GetRooms()[4]));
         Next(81,.46); break;
     case 81:
+        if (!PC->IsGameplayInputAllowed() || Dungeon->GetInteractionHint().IsEmpty())
+        {
+            if (Now-ReadyAt>6) { Check(false,TEXT("no usable exit after the chapter")); Next(99); }
+            break;
+        }
         Key(*PC,EKeys::E,true);Next(82,.27);break;
     case 82:
         Key(*PC,EKeys::E,false);
         Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Choice,TEXT("reached region exit via E"));
+        if (PC->GetMenuScreen()!=ERogueliteMenuScreen::Choice) { Next(99);break; }
         TapJourney(EKeys::Enter);
         Check(Dungeon->GetFloorNumber()==Floor+1,TEXT("exit commits one region transition"));
+        if (Dungeon->GetFloorNumber()!=Floor+1) { Next(99);break; }
         RoomId=1;Next(Floor==2 ? 10:83,1.2); break;
     case 83:
         Check(Dungeon->IsFinalArena() && !Mode->GetBoss() && Dungeon->GetWedgeCount()==3,TEXT("axis landing is a safe preparation area"));
@@ -484,6 +512,27 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         TapJourney(EKeys::Enter);
         Check(Journey->Profile.Favorites.Num()==1 && Journey->Profile.Favorites[0].Id==Journey->Active.Id,
             TEXT("winning loadout saved once to the archive"));
+        PC->FocusPage(6);
+        TapJourney(EKeys::Enter);
+        Check(PC->Page && PC->Page->Route && PC->Page->Route->Stops.Num()>=13 &&
+            PC->Page->Route->Stops.Last().Floor==4 && PC->Page->Route->Id==Journey->Active.Id,
+            TEXT("route playback uses this expedition's actual rooms through the final axis"));
+        if (!PC->Page || !PC->Page->Route) { Next(99);break; }
+        TapJourney(EKeys::Right);
+        TapJourney(EKeys::Enter);
+        Next(96,1.62);break;
+    case 96:
+        Check(PC->Page && PC->Page->Route && PC->Page->Focus==2 && PC->Page->bFollowing && PC->IsPaused(),
+            TEXT("route advances one stop in the paused results"));
+        TapJourney(EKeys::Left);
+        Check(PC->Page && PC->Page->Focus==1 && !PC->Page->bFollowing,TEXT("manual step pauses route playback"));
+        Shot(TEXT("route-book"));
+        Next(97,.31);break;
+    case 97:
+        TapJourney(EKeys::Escape);
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Result && PC->Page && PC->Page->Focus==6 &&
+            Journey->Profile.History.Num()==1 && Journey->Profile.Favorites.Num()==1,
+            TEXT("leaving route restores the result without writing another receipt"));
         Next(42,.6);break;
     case 98: break; // This world is being replaced.
     case 99:

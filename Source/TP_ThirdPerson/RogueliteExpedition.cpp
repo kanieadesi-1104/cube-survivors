@@ -139,11 +139,47 @@ void URogueliteJourney::ResetRoom()
     Discovery.Reset();
 }
 
+void URogueliteJourney::BeginTrials(int32 Floor,int32 Room)
+{
+    TrialFloor=Floor;
+    TrialRoom=Room;
+    for (auto& Value:TrialProgress) Value=0;
+}
+
+FString URogueliteJourney::TrackedGoal(const ARoguelitePlayerCharacter& Hero) const
+{
+    if (!IsRecording()) return {};
+    const int32 Id=Active.Setup.Goal;
+    if (Id<=0) return {};
+    if (Id>6)
+    {
+        const FString Prefix=Active.bGoalMet?TEXT("达成   "):TEXT("目标   ");
+        return Prefix+RogueUI::Goal(Id);
+    }
+    const int32 Trial=Id-1;
+    const FString Name=RogueProfile::TrialText(Trial).Left(2);
+    if (Active.bGoalMet) return Name+TEXT("   ·   本次考验已达成");
+    const auto* Mode=GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+    const auto* Map=Mode?Mode->GetDungeon():nullptr;
+    const bool Here=Map && TrialRoom==Map->GetCurrentRoomId() && TrialFloor==Map->GetFloorNumber();
+    const int32 Weapon=Hero.GetWeaponIndex();
+    const auto Route=Hero.GetRoute();
+    const TCHAR* Tip=TEXT("同房累计");
+    if (Trial==0) Tip=Weapon==1?TEXT("换用长刃"):TEXT("横扫多敌");
+    if (Trial==1) Tip=Weapon==1?TEXT("同敌三连刺"):TEXT("换用短刃");
+    if (Trial==2) Tip=TEXT("挥刀消弹");
+    if (Trial==3) Tip=Route!=ERogueRoute::Precision?TEXT("需精准路线"):Weapon==4?TEXT("换手枪或步枪"):TEXT("爆头后换弹");
+    if (Trial==4) Tip=Route!=ERogueRoute::Skirmish?TEXT("需游击路线"):Weapon!=4?TEXT("换冲锋枪"):TEXT("移动近射");
+    if (Trial==5) Tip=TEXT("直击三敌");
+    return FString::Printf(TEXT("%s   ·   %s     %d / %d"),*Name,Tip,Here?TrialProgress[Trial]:0,RogueProfile::TrialTargets[Trial]);
+}
+
 void URogueliteJourney::StartRecord(int32 Seed, ERogueliteRole ChosenRole, int32 Retries)
 {
     ResetRoom();
     Active = {};
     Profile.Setup.Role = int32(ChosenRole);
+    if (!Profile.Setup.CanTrack(Profile.Setup.Goal)) Profile.Setup.Goal=0;
     Active.Id = FGuid::NewGuid();
     Active.Time = FDateTime::UtcNow().GetTicks();
     Active.Setup = Profile.Setup;
@@ -168,6 +204,29 @@ void URogueliteJourney::UpdateRecord(const ARogueliteGameMode& Mode, const ARogu
     Active.Level = Hero.GetLevel();
     Active.Kills = Mode.GetKillCount();
     Active.Seconds = Mode.GetRunTime();
+    if (const auto* Map=Mode.GetDungeon(); Map && Map->GetRooms().IsValidIndex(Active.Room))
+    {
+        const auto& Site=Map->GetRooms()[Active.Room];
+        FSurveyStop Point;
+        Point.Floor=Active.Floor;
+        Point.Room=Active.Room;
+        Point.Grid=Site.Grid;
+        Point.Name=Map->GetPlaceName(Site);
+        Point.Seconds=Active.Seconds;
+        Point.Health=Hero.GetHealth();
+        Point.Shield=Hero.GetShield();
+        Point.Kills=Active.Kills;
+        Point.Gold=Hero.GetGold();
+        if (Site.bRewardGranted) Point.Marks|=FSurveyStop::Clear;
+        if (Map->IsRewardClaimed(Site.Id)) Point.Marks|=FSurveyStop::Collected;
+        if (Site.bElite) Point.Marks|=FSurveyStop::Elite;
+        if (Site.Type==ERogueliteRoomType::Boss) Point.Marks|=FSurveyStop::Guardian;
+        if (Site.Type==ERogueliteRoomType::Event) Point.Marks|=FSurveyStop::Event;
+        if (Site.Type==ERogueliteRoomType::Shop) Point.Marks|=FSurveyStop::Shop;
+        if (Map->IsFinalArena()) Point.Marks|=FSurveyStop::Axis;
+        if (!Site.bMainRoute && !Map->IsFinalArena() && Site.Id!=0 && Site.Id!=4) Point.Marks|=FSurveyStop::Branch;
+        Active.Visit(MoveTemp(Point));
+    }
     Active.Time = FDateTime::UtcNow().GetTicks();
     Active.GoldIn = Hero.GetGoldCollected();
     Active.GoldOut = Hero.GetGoldSpent();
@@ -189,6 +248,7 @@ void URogueliteJourney::Finish(ARogueliteGameMode& Mode, bool bVictory, bool bWi
     if (bVictory && bCore)
     {
         if (Active.Credit(499,30)) Profile.Points += 30;
+        if (Active.Setup.Goal==11) Active.bGoalMet=true;
         Active.Reason = TEXT("三楔已锁定。归零协议停止，三座桥重新连通。");
         if (bMain)
         {
@@ -354,6 +414,7 @@ namespace RogueExpedition
                 J->LatestUnlock = Gift;
                 Notice += TEXT("    ·    新蓝图  ") + ARoguelitePlayerCharacter::WeaponLabel(Gift/3,Gift%3);
             }
+            if (Floor==1 && J->Active.Setup.Goal==10) J->Active.bGoalMet=true;
             if (Floor == 1) if (auto* Hero = RogueSession::Player(C)) Hero->UnlockBurst();
         }
         RogueSession::Remember(*J,MoveTemp(Notice));
@@ -381,6 +442,7 @@ namespace RogueExpedition
     {
         auto* J = RogueJourney::Get(C);
         if (!J || !J->IsRecording() || Id<0 || Id>=21) return;
+        if (Id>=18 && J->Active.Setup.Goal==Id-11) J->Active.bGoalMet=true;
         J->Profile.Circuits |= 1u << Id;
         J->bDirty = true;
     }
@@ -388,6 +450,7 @@ namespace RogueExpedition
     {
         auto* J = RogueJourney::Get(C);
         if (!J || !J->IsRecording() || Id<0 || Id>=12) return;
+        if (J->Active.Setup.Goal==12 && !(J->Profile.Relics&(1u<<Id))) J->Active.bGoalMet=true;
         J->Profile.Relics |= 1u << Id;
         J->bDirty = true;
     }
@@ -400,14 +463,11 @@ namespace RogueExpedition
         const auto* D = Mode ? Mode->GetDungeon() : nullptr;
         if (!D || D->GetActiveRoomId()==INDEX_NONE || Mode->IsRunOver()) return;
         if (J->TrialRoom!=D->GetActiveRoomId() || J->TrialFloor!=D->GetFloorNumber())
-        {
-            J->TrialRoom=D->GetActiveRoomId();
-            J->TrialFloor=D->GetFloorNumber();
-            for (int32& V : J->TrialProgress) V=0;
-        }
+            J->BeginTrials(D->GetFloorNumber(),D->GetActiveRoomId());
         const int32 Target = RogueProfile::TrialTargets[Id];
         J->TrialProgress[Id] = FMath::Min(Target,J->TrialProgress[Id]+Count);
         const bool bDone = J->TrialProgress[Id]>=Target;
+        if (bDone && J->Active.Setup.Goal==Id+1) J->Active.bGoalMet=true;
         if (J->Profile.Trials & (1u<<Id)) return;
         const FString Name = RogueProfile::TrialText(Id).Left(2);
         if (bDone)

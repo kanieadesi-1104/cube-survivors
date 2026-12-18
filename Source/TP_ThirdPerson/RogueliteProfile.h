@@ -7,6 +7,8 @@ namespace RogueProfile
 {
     constexpr int32 Slots = 3;
     constexpr int32 Rules = 1;
+    constexpr int32 SaveSchema = 2;
+    constexpr int32 StopLimit = 128;
     constexpr int32 HistoryLimit = 40;
     constexpr int32 CollectionLimit = 24;
     constexpr int32 MaxPayload = 2 * 1024 * 1024;
@@ -33,6 +35,23 @@ struct FExpeditionSetup
     int32 Region = 1;
     int32 Goal = 0;
     EExpeditionChallenge Challenge = EExpeditionChallenge::Campaign;
+    bool CanTrack(int32 Id) const;
+    void Serialize(FArchive& Ar);
+    bool IsValid() const;
+};
+
+// Real visits in traversal order. Consecutive updates of the same room
+// refresh its state, but returning via a branch creates a separate stop.
+struct FSurveyStop
+{
+    enum EMark : uint8 { Clear=1, Collected=2, Elite=4, Guardian=8, Event=16, Shop=32, Axis=64, Branch=128 };
+    int32 Floor=1, Room=0;
+    FIntPoint Grid=FIntPoint::ZeroValue;
+    FString Name;
+    float Seconds=0, Health=0, Shield=0;
+    int32 Kills=0, Gold=0;
+    uint8 Marks=0;
+    bool Has(EMark Mark) const { return (Marks & Mark)!=0; }
     void Serialize(FArchive& Ar);
     bool IsValid() const;
 };
@@ -52,7 +71,11 @@ struct FExpeditionRecord
     FString Equipment;
     TArray<FString> Acquired;
     TArray<int32> Ledger;
-    void Serialize(FArchive& Ar);
+    TArray<FSurveyStop> Stops;
+    int32 EarlierStops=0;
+    bool bGoalMet=false;
+    void Visit(FSurveyStop Stop);
+    void Serialize(FArchive& Ar, int32 Schema=RogueProfile::SaveSchema);
     bool IsValid() const;
     bool Credit(int32 EventId, int32 Points);
     FString Summary() const;
@@ -69,7 +92,7 @@ struct FExpeditionSnapshot
     TArray<uint8> Player;
     TArray<uint8> Dungeon;
     bool Exists() const { return Record.Id.IsValid(); }
-    void Serialize(FArchive& Ar);
+    void Serialize(FArchive& Ar, int32 Schema=RogueProfile::SaveSchema);
     bool IsValid() const;
 };
 
@@ -92,7 +115,7 @@ struct FExpeditionProfile
     bool Buy(int32 Family, int32 Variant);
     int32 UnlockRegion(int32 Floor, int32 Role);
     bool IsValid() const;
-    void Serialize(FArchive& Ar);
+    void Serialize(FArchive& Ar, int32 Schema=RogueProfile::SaveSchema);
 };
 
 // Only the older bank is replaced. Interrupted writes cannot damage the current generation.

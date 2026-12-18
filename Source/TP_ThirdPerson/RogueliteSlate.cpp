@@ -1,5 +1,6 @@
 #include "RogueliteJourney.h"
 #include "RogueliteSlateArt.h"
+#include "RogueliteRouteBook.h"
 #include "RogueliteSurveyStamps.h"
 #include "Input/Events.h"
 #include "Input/Reply.h"
@@ -24,6 +25,18 @@ namespace SurveyArt
         virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(1280,720); }
         virtual void Tick(const FGeometry& G,const double Now,const float Dt) override
         {
+            if (Live() && Model->Route)
+            {
+                if (!Model->bFollowing) NextStop=0;
+                else if (!NextStop) NextStop=Now+1.25;
+                else if (Now>=NextStop)
+                {
+                    NextStop=Now+1.25;
+                    if (Model->Focus+1<Model->Items.Num()) ++Model->Focus;
+                    if (Model->Focus+1>=Model->Items.Num()) Model->bFollowing=false;
+                    Invalidate(EInvalidateWidgetReason::Paint);
+                }
+            }
             if (Live() && (Model->bTitle || IsCredits() || IsScene() || FPlatformTime::Seconds()-Born<.5))
                 Invalidate(EInvalidateWidgetReason::Paint);
         }
@@ -86,7 +99,7 @@ namespace SurveyArt
             {
                 Owner->FlagInputDevice(false);
                 const int32 Index=Hit(Geo,Ev);
-                if (Index>=0 && Index!=Model->Focus)
+                if (!Model->Route && Index>=0 && Index!=Model->Focus)
                 {
                     Owner->FocusPage(Index);
                     Offset=0;
@@ -107,6 +120,12 @@ namespace SurveyArt
             {
                 if (Index==-3 || Index==-4) Adjust(Index==-3?-1:1);
                 else if (Index==-5) Owner->AcceptPage(Model->Focus);
+                else if (Index>=0 && Model->Route)
+                {
+                    Model->bFollowing=false;
+                    Owner->FocusPage(Index);
+                    Invalidate(EInvalidateWidgetReason::Paint);
+                }
                 else if (Index>=0) Owner->AcceptPage(Index);
             }
             return FReply::Handled();
@@ -131,7 +150,14 @@ namespace SurveyArt
                 Interlude(P);
                 return P.Layer+1;
             }
-            if (Model->bTitle) Title(P);
+            if (Model->Route)
+            {
+                DrawRouteBook(P,*Model);
+                const int32 First=RouteListTop(*Model);
+                for (int32 I=0;I<7 && First+I<Model->Items.Num();++I)
+                    Target(First+I,64,181+I*60.f,401,52);
+            }
+            else if (Model->bTitle) Title(P);
             else if (IsCredits()) Roll(P);
             else if (Model->bChoice && Model->Items.Num()<=3 && Model->Items.Num()>1) Cards(P);
             else Standard(P);
@@ -148,7 +174,7 @@ namespace SurveyArt
         TSharedPtr<FExpeditionPage> Model;
         mutable TArray<FTarget> Targets;
         mutable int32 MaxOffset=0, Offset=0;
-        double Born=0,NextStick=0;
+        double Born=0,NextStick=0,NextStop=0;
         bool Live() const { return Owner.IsValid() && Model && Owner->Page==Model; }
         bool IsCredits() const { return Owner->GetMenuScreen()==ERogueliteMenuScreen::Credits; }
         bool IsScene() const { return Owner->GetMenuScreen()==ERogueliteMenuScreen::Cinematic; }
@@ -173,6 +199,7 @@ namespace SurveyArt
         }
         void Move(int32 Direction)
         {
+            if (Model->Route) Model->bFollowing=false;
             Owner->FocusPage(Model->Focus+Direction);
             Offset=0;
             Invalidate(EInvalidateWidgetReason::Paint);
@@ -185,6 +212,7 @@ namespace SurveyArt
         }
         void Scroll(int32 Delta)
         {
+            if (Model->Route) { Move(Delta>0?1:-1); return; }
             Offset=FMath::Clamp(Offset+Delta,0,MaxOffset);
             Invalidate(EInvalidateWidgetReason::Paint);
         }
@@ -414,6 +442,7 @@ namespace SurveyArt
             if (Model->bChoice && MaxOffset>0) Entry+=bPad?TEXT("      右摇杆   阅读"):TEXT("      滚轮 / PgDn   阅读");
             if (Model->Capture) Entry=TEXT("按下要绑定的按键");
             if (bCredits) Entry=TEXT("片尾可以随时跳过");
+            if (Model->Route) Entry=bPad?TEXT("十字键   逐站查看"):TEXT("↑ ↓    或滚轮   逐站查看");
             P.Fit(65,675,680,Entry,14,Muted);
             if (Model->Cancel)
             {
@@ -424,7 +453,9 @@ namespace SurveyArt
             {
                 P.Box(1007,665,207,42,Slate);
                 const FString Key=bPad?TEXT("A"):Model->bChoice?Owner->Binding(ESurveyAction::Interact):TEXT("Enter");
-                P.Text(1111,675,Key+(bCredits?TEXT("    返回结算"):TEXT("    确认")),14,Mint,true,1);
+                const TCHAR* Verb=Model->Route?(Model->bFollowing?TEXT("    暂停"):TEXT("    回放")):
+                    bCredits?TEXT("    返回结算"):TEXT("    确认");
+                P.Text(1111,675,Key+Verb,14,Mint,true,1);
                 Target(-5,1007,665,207,42);
             }
         }

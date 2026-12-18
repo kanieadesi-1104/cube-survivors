@@ -21,7 +21,8 @@ namespace RogueProfile
     FString DisplayTime(int64 UtcTicks)
     {
         if (UtcTicks <= 0 || UtcTicks > FDateTime::MaxValue().GetTicks()) return TEXT("尚未出发");
-        const auto Local = FDateTime(UtcTicks) + (FDateTime::Now() - FDateTime::UtcNow());
+        const int64 Offset=(FDateTime::Now()-FDateTime::UtcNow()).GetTicks();
+        const FDateTime Local(FMath::Clamp(UtcTicks+Offset,int64(0),FDateTime::MaxValue().GetTicks()));
         return Local.ToString(TEXT("%m/%d  %H:%M"));
     }
     FString Duration(float Seconds)
@@ -42,7 +43,7 @@ namespace RogueProfile
     FString RuleText(int32 Depth)
     {
         static const TCHAR* RulesText[] = {
-            TEXT("标准战役 · 从石门遗迹出发，取回三枚定界楔。"),
+            TEXT("标准难度 · 无额外深层规则。"),
             TEXT("散兵 · 增援分散至房间两翼"),
             TEXT("护卫 · 各区精英支路增加护卫"),
             TEXT("限水 · 驿站免费治疗减少 1 点"),
@@ -61,11 +62,11 @@ namespace RogueProfile
     {
         static const TCHAR* TrialNames[] = {
             TEXT("行云 · 同一房间三次长刃横扫命中多人"),
-            TEXT("连星 · 同一房间四次完成短刃连刺"),
+            TEXT("连星 · 短刃连续 3 击同一目标，间隔不超过 0.4 秒，单房完成 4 次"),
             TEXT("镜面 · 同一房间斩落三枚来弹"),
-            TEXT("准绳 · 同一房间三次手瞄强化换弹"),
-            TEXT("疾风 · 同一房间三次近距游击转移"),
-            TEXT("折光 · 同一房间三次跨目标打击")
+            TEXT("准绳 · 精准路线下，用手枪或步枪手瞄爆头后手动完成强化换弹，单房 3 次"),
+            TEXT("疾风 · 移动中触发 3 次游击加速。用冲锋枪在 7 米内同匣 4 击，限时 0.8 秒，冷却 3 秒"),
+            TEXT("折光 · 枪械 2 秒内直击 3 名不同敌人，单房 3 组")
         };
         return TrialNames[FMath::Clamp(Index, 0, 5)];
     }
@@ -107,7 +108,7 @@ namespace RogueProfile
         explicit FReader(const TArray<uint8>& BytesIn) : FMemoryReader(BytesIn, true) { ArMaxSerializeSize = 65536; }
     };
     constexpr uint32 Magic = 0x46534345;
-    constexpr int32 Schema = 1;
+    constexpr int32 Schema = SaveSchema;
     enum class EBank { Empty, Broken, Good, Newer };
     struct FBank
     {
@@ -131,8 +132,8 @@ namespace RogueProfile
             Ar << FileMagic << Version << FileSlot << Generation;
             if (Ar.IsError() || FileMagic != Magic || FileSlot != Slot || Generation < 1 || Generation >= MAX_int64) return;
             if (Version > Schema) { State = EBank::Newer; return; }
-            if (Version != Schema) return;
-            Data.Serialize(Ar);
+            if (Version < 1) return;
+            Data.Serialize(Ar,Version);
             if (Ar.IsError() || !Ar.AtEnd()) return;
             if (Data.Saved.Exists() && Data.Saved.Record.Rules != Rules)
             {
@@ -161,15 +162,62 @@ bool FExpeditionSetup::IsValid() const
         Goal >= 0 && Goal <= 12 && uint8(Challenge) <= uint8(EExpeditionChallenge::Timed);
 }
 
+bool FExpeditionSetup::CanTrack(int32 Id) const
+{
+    if (Id<0 || Id>12) return false;
+    if (Id==0) return true;
+    if (Id<=6) return Role==(Id-1)/3;
+    const bool bRegion=Challenge==EExpeditionChallenge::Region;
+    const bool bTimed=Challenge==EExpeditionChallenge::Timed;
+    if (Id<=9) return !bTimed && (!bRegion || Region>=2);
+    if (Id==10) return !bTimed && (!bRegion || Region==1);
+    if (Id==11) return !bTimed && !bRegion;
+    return true;
+}
+
 bool FExpeditionRecord::Credit(int32 EventId, int32 Points)
 {
-    if (!Id.IsValid() || EventId < 0 || Points < 0 || Ledger.Contains(EventId) || Ledger.Num() >= 128) return false;
+    if (!Id.IsValid() || EventId < 0 || Points < 0 || Earned > MAX_int32-Points ||
+        Ledger.Contains(EventId) || Ledger.Num() >= 128) return false;
     Ledger.Add(EventId);
     Earned += Points;
     return true;
 }
 
-void FExpeditionRecord::Serialize(FArchive& Ar)
+void FSurveyStop::Serialize(FArchive& Ar)
+{
+    Ar << Floor << Room << Grid.X << Grid.Y << Name << Seconds << Health << Shield << Kills << Gold << Marks;
+}
+
+bool FSurveyStop::IsValid() const
+{
+    return Floor>=1 && Floor<=4 && Room>=0 && Room<32 && Grid.X>=-128 && Grid.X<=128 &&
+        Grid.Y>=-128 && Grid.Y<=128 && !Name.IsEmpty() && Name.Len()<=36 &&
+        FMath::IsFinite(Seconds) && Seconds>=0 && FMath::IsFinite(Health) && Health>=0 &&
+        FMath::IsFinite(Shield) && Shield>=0 && Kills>=0 && Gold>=0;
+}
+
+void FExpeditionRecord::Visit(FSurveyStop Stop)
+{
+    if (!Stop.IsValid()) return;
+    if (!Stops.IsEmpty())
+    {
+        Stop.Seconds=FMath::Max(Stops.Last().Seconds,Stop.Seconds);
+        if (Stops.Last().Floor==Stop.Floor && Stops.Last().Room==Stop.Room)
+        {
+            Stops.Last()=MoveTemp(Stop);
+            return;
+        }
+    }
+    if (Stops.Num()>=RogueProfile::StopLimit)
+    {
+        Stops.RemoveAt(0,1,EAllowShrinking::No);
+        if (EarlierStops<MAX_int32-RogueProfile::StopLimit) ++EarlierStops;
+    }
+    Stops.Add(MoveTemp(Stop));
+}
+
+void FExpeditionRecord::Serialize(FArchive& Ar,int32 Schema)
 {
     Ar << Id;
     Setup.Serialize(Ar);
@@ -177,10 +225,35 @@ void FExpeditionRecord::Serialize(FArchive& Ar)
     Ar << Seconds << Time << Outcome << Build << Reason << Equipment;
     RogueProfile::List(Ar, Acquired, 96, [](FArchive& Stream, FString& S) { Stream << S; });
     RogueProfile::List(Ar, Ledger, 128, [](FArchive& Stream, int32& I) { Stream << I; });
+    if (Schema>=2)
+    {
+        Ar << EarlierStops << bGoalMet;
+        RogueProfile::List(Ar,Stops,RogueProfile::StopLimit,[](FArchive& Stream,FSurveyStop& Visit){Visit.Serialize(Stream);});
+    }
+    else if (Ar.IsLoading())
+    {
+        EarlierStops=0;
+        bGoalMet=false;
+        Stops.Reset();
+    }
 }
 
 bool FExpeditionRecord::IsValid() const
 {
+    if (Ledger.Num()>128 || Acquired.Num()>96 || Stops.Num()>RogueProfile::StopLimit ||
+        EarlierStops<0 || EarlierStops>MAX_int32-RogueProfile::StopLimit) return false;
+    float Last=0;
+    for (const auto& Stop : Stops)
+    {
+        if (!Stop.IsValid() || Stop.Seconds<Last) return false;
+        Last=Stop.Seconds;
+    }
+    TSet<int32> Unique;
+    for (const int32 Entry : Ledger)
+    {
+        if (Entry<0 || Unique.Contains(Entry)) return false;
+        Unique.Add(Entry);
+    }
     return Setup.IsValid() && Floor >= 1 && Floor <= 4 && Room >= -1 && Room < 32 && Kills >= 0 &&
         FMath::IsFinite(Seconds) && Seconds >= 0 && Time >= 0 && Time <= FDateTime::MaxValue().GetTicks() &&
         Earned >= 0 && Level >= 1 && Level <= 10 && GoldIn >= 0 && GoldOut >= 0 && Retries >= 0 && Rules > 0;
@@ -203,9 +276,9 @@ FString FExpeditionRecord::Details() const
     return Result;
 }
 
-void FExpeditionSnapshot::Serialize(FArchive& Ar)
+void FExpeditionSnapshot::Serialize(FArchive& Ar,int32 Schema)
 {
-    Record.Serialize(Ar);
+    Record.Serialize(Ar,Schema);
     Ar << Location << Facing << Camera << Dropped;
     RogueProfile::Bytes(Ar, Player);
     RogueProfile::Bytes(Ar, Dungeon);
@@ -267,17 +340,17 @@ bool FExpeditionProfile::IsValid() const
     return true;
 }
 
-void FExpeditionProfile::Serialize(FArchive& Ar)
+void FExpeditionProfile::Serialize(FArchive& Ar,int32 Schema)
 {
     Setup.Serialize(Ar);
     Ar << Points << Rooms << Wins << MaxDepth << CompletedDepth << Stories << Enemies << Blueprints << Circuits << Relics << Trials << Graduates;
     for (int32 I=0; I<2; ++I) Ar << Lessons[I] << LessonSeen[I] << LessonRepeated[I];
     for (FString& E : Events) Ar << E;
     Ar << Modified << bIntroduced << bRepaired;
-    const auto RecordIO = [](FArchive& Stream, FExpeditionRecord& Record) { Record.Serialize(Stream); };
+    const auto RecordIO = [Schema](FArchive& Stream, FExpeditionRecord& Record) { Record.Serialize(Stream,Schema); };
     RogueProfile::List(Ar, History, RogueProfile::HistoryLimit, RecordIO);
     RogueProfile::List(Ar, Favorites, RogueProfile::CollectionLimit, RecordIO);
-    Saved.Serialize(Ar);
+    Saved.Serialize(Ar,Schema);
 }
 
 FRogueProfileStore::FRogueProfileStore(FString Base)
@@ -311,6 +384,10 @@ bool FRogueProfileStore::Write(int32 Slot, const FExpeditionProfile& Profile) co
     if (!Files.MakeDirectory(*Folder, true)) return false;
     const FBank A(Bank(Slot,0),Slot), B(Bank(Slot,1),Slot);
     if (A.State == EBank::Newer || B.State == EBank::Newer) return false;
+    // Losing the last readable generation between load and save must never
+    // replace an unreadable profile with a fresh one, even outside the menu.
+    if (A.State!=EBank::Good && B.State!=EBank::Good &&
+        (A.State!=EBank::Empty || B.State!=EBank::Empty)) return false;
     const bool KeepA = A.State == EBank::Good && (B.State != EBank::Good || A.Generation >= B.Generation);
     const FString Destination = Bank(Slot, KeepA ? 1 : 0);
     int64 Generation = 1 + FMath::Max(A.State==EBank::Good ? A.Generation : int64(0), B.State==EBank::Good ? B.Generation : int64(0));

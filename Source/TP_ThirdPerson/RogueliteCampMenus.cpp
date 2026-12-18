@@ -41,6 +41,17 @@ namespace RogueUI
         return TEXT("沿旧路取回定界楔，修复三段断桥");
     }
 
+    FString Plan(const FExpeditionSetup& Setup)
+    {
+        if (Setup.Goal==0)
+        {
+            if (Setup.Challenge==EExpeditionChallenge::Timed) return TEXT("尽快清完石门遗迹的三间主路战斗房");
+            if (Setup.Challenge==EExpeditionChallenge::Region) return TEXT("击败")+RogueProfile::Region(Setup.Region)+TEXT("的守卫并开启金箱");
+            if (Setup.Challenge==EExpeditionChallenge::FixedBuild) return TEXT("带上指定组合出发，抵达中庭并关闭归零机枢");
+        }
+        return Goal(Setup.Goal);
+    }
+
     static void SetGoal(ARoguelitePlayerController& PC)
     {
         auto* J=RogueJourney::Get(&PC);
@@ -55,13 +66,20 @@ namespace RogueUI
         for (const int32 Id:Ids)
         {
             const bool bTrial=Id>0 && Id<=6;
-            FString Copy=Goal(Id);
+            auto Preview=S;
+            Preview.Goal=Id;
+            FString Copy=Plan(Preview);
             if (bTrial)
             {
                 Copy+=FString::Printf(TEXT("\n\n单房累计 %d 次。换房或本房重开时清零。\n达成后在观景台领取对应外观。"),RogueProfile::TrialTargets[Id-1]);
             }
             if (Id>=7 && Id<=9) Copy+=TEXT("\n\n")+FHero::CircuitDescription(18+Id-7)+TEXT("\n\n潮汐回廊起可在驿站花费 180 金组合。");
-            P->Add(Goal(Id),Copy,Id==S.Goal?TEXT("当前"):bTrial && (J->Profile.Trials & (1u<<(Id-1)))?TEXT("已达成"):TEXT(""));
+            const bool bComplete=Id==12 && (J->Profile.Relics&0xfffu)==0xfffu;
+            const bool bOpen=S.CanTrack(Id) && !bComplete;
+            if (!bOpen) Copy+=bComplete?TEXT("\n\n遗物图鉴已经集齐。"):TEXT("\n\n所选挑战没有对应地点。请先调整冒险类型。");
+            P->Add(bTrial?TEXT("考验   /   ")+Goal(Id).Left(2):Plan(Preview),Copy,
+                !bOpen?TEXT("不可追踪"):Id==S.Goal?TEXT("当前"):
+                bTrial && (J->Profile.Trials & (1u<<(Id-1)))?TEXT("已解锁"):TEXT(""),bOpen);
         }
         P->Focus=FMath::Max(0,Ids.IndexOfByKey(S.Goal));
         P->Accept=[J,&PC,Ids](int32 I){J->Profile.Setup.Goal=Ids[I];J->Save();Camp(PC,3,5);};
@@ -69,7 +87,7 @@ namespace RogueUI
         PC.ShowPage(P);
     }
 
-    static void SetJourneyType(ARoguelitePlayerController& PC)
+    static void SetJourneyType(ARoguelitePlayerController& PC,int32 PreviewRegion=0)
     {
         auto* J=RogueJourney::Get(&PC);
         const auto& S=J->Profile.Setup;
@@ -81,21 +99,20 @@ namespace RogueUI
         const bool bUnlocked=J->Profile.Wins>0;
         P->Add(TEXT("固定构筑试炼"),S.Role ? TEXT("以手枪和基础技能出发，携带凝露 II、鸣电 II、跳弧 I 和闸轮芯。练习跨目标导流，直至击败机枢。") :
             TEXT("以大剑和基础技能出发，携带余烬锋 II、凝露 II、耐力 I 和双纹扣。练习聚敌与蒸汽反应，直至击败机枢。"),bUnlocked?TEXT("全程"):TEXT("首胜开放"),bUnlocked);
-        P->Add(TEXT("地区连战"),TEXT("选择一个地区，清完三间主战斗房并取回守卫的定界楔。切换地区请使用左、右键。"),bUnlocked?RogueProfile::Region(S.Region):FString(TEXT("首胜开放")),bUnlocked);
+        const int32 Region=PreviewRegion?PreviewRegion:S.Region;
+        P->Add(TEXT("地区连战"),TEXT("用左右方向键预览地区，确认后生效。清完三间主战斗房，再取回守卫的定界楔。"),bUnlocked?RogueProfile::Region(Region):FString(TEXT("首胜开放")),bUnlocked);
         P->Add(TEXT("计时勘探"),TEXT("从石门出发，清空第三间主战斗房即停止计时。可选择绕路，暂停和选卡时间不计入成绩。"),bUnlocked?TEXT("3 房"):TEXT("首胜开放"),bUnlocked);
-        P->Focus=int32(S.Challenge);
-        P->Adjust=[&PC,J,bUnlocked](int32 I,int32 D)
+        P->Focus=PreviewRegion?2:int32(S.Challenge);
+        P->Adjust=[&PC,Region,bUnlocked](int32 I,int32 D)
         {
-            if (I!=2 || !bUnlocked) return;
-            auto& Config=J->Profile.Setup;
-            Config.Region=1+(Config.Region+2+D)%3;
-            Config.Challenge=EExpeditionChallenge::Region;
-            J->bDirty=true;
-            SetJourneyType(PC);
+            if (I==2 && bUnlocked && D) SetJourneyType(PC,1+(Region+2+D)%3);
         };
-        P->Accept=[&PC,J](int32 I)
+        P->Accept=[&PC,J,Region,bUnlocked](int32 I)
         {
+            if (I<0 || I>3 || (I && !bUnlocked)) return;
+            if (I==2) J->Profile.Setup.Region=Region;
             J->Profile.Setup.Challenge=EExpeditionChallenge(I);
+            if (!J->Profile.Setup.CanTrack(J->Profile.Setup.Goal)) J->Profile.Setup.Goal=0;
             J->Save();
             Camp(PC,3,3);
         };
@@ -166,7 +183,7 @@ namespace RogueUI
         const int32 Id=Profile.Wins?4:(Profile.Stories&4u)?3:(Profile.Stories&2u)?2:(Profile.Stories&1u)?1:0;
         P->Add(TEXT("眺望旧路"),FString::Printf(TEXT("定界之旅完成 %d 次\n深层勘探最高通过 %d 级\n\n%s\n%s\n%s"),
             Profile.Wins,Profile.CompletedDepth,Id>=1?TEXT("西桥的灯已经点亮。"):TEXT("石桥在崖边断开。"),
-            Profile.bRepaired?TEXT("水车重新转起来了。"):TEXT("水车停在半空，等着修通旧水渠。"),
+            (Profile.bRepaired || Id>=4)?TEXT("水车重新转起来了。"):TEXT("水车停在半空，等着修通旧水渠。"),
             Id>=3?TEXT("炉塔向夜空吐出一缕暖烟。"):TEXT("炉塔的烟囱还没有回应。")),TEXT("纪念"));
         P->Add(TEXT("和记录员宁交谈"),TEXT("看看远方的桥，她总能读出不一样的故事。"),TEXT("对白"));
         P->Add(TEXT("返回任务台"));
@@ -202,7 +219,7 @@ namespace RogueUI
         P->Subtitle=Equipment(J->Profile);
         P->Focus=Focus;
         const auto Skill=ERogueliteRole(R);
-        P->Add(TEXT("出发"),Equipment(J->Profile)+TEXT("\n\n目标    ")+Goal(S.Goal)+TEXT("\n\n")+RogueProfile::RuleText(S.Depth),
+        P->Add(TEXT("出发"),Equipment(J->Profile)+TEXT("\n\n目标    ")+Plan(S)+TEXT("\n\n")+RogueProfile::RuleText(S.Depth),
             RogueProfile::Region(S.Challenge==EExpeditionChallenge::Region?S.Region:1));
         P->Add(TEXT("起手武器"),bFixed?TEXT("固定构筑使用基础武器。"):FHero::WeaponDescription(S.Weapon[R],S.Form[R]),
             FHero::WeaponLabel(bFixed?R*3:S.Weapon[R],bFixed?0:S.Form[R]),!bFixed);
@@ -210,7 +227,7 @@ namespace RogueUI
         P->Add(TEXT("冒险类型"),TEXT("一次完整战役会穿过三片地区，最后抵达界轴中庭。首次通关后可以选择专项挑战。"),RogueProfile::ChallengeName(S.Challenge));
         P->Add(TEXT("深层勘探"),RogueProfile::RuleText(S.Depth)+TEXT("\n\n左右调整难度，每通过一级战役开放下一级。"),
             J->Profile.Wins ? FString::Printf(TEXT("等级 %d / %d"),S.Depth,J->Profile.MaxDepth):FString(TEXT("首胜开放")),J->Profile.MaxDepth>0);
-        P->Add(TEXT("本局目标"),Goal(S.Goal),TEXT("追踪"));
+        P->Add(TEXT("本局目标"),Plan(S),TEXT("追踪"));
         P->Add(TEXT("切换职业"),R?TEXT("枪手\n通过手动瞄准和掩体建立射线，利用弱点、换弹与快速转移维持输出。"):TEXT("剑士\n用长刃聚敌横扫，或用小刀贴身连刺。迎着弹体挥击可以直接消弹。"),Profession(R));
         P->Add(TEXT("工坊"),TEXT("研究武器蓝图，免费试用已解锁装备，查看组合配方。"),FString::Printf(TEXT("%d 点"),J->Profile.Points));
         P->Add(TEXT("档案馆"),TEXT("收藏构筑、复盘成绩、查阅故事与事件记录。可在木靶上练习见过的敌人。"));

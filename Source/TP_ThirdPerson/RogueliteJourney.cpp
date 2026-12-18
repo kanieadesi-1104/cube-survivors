@@ -391,7 +391,8 @@ void ARogueliteGameMode::BeginRecordedRun(ERogueliteRole ChosenRole, int32 Seed)
     J->StartRecord(Seed,ChosenRole,J->PendingRetries);
     J->PendingRetries = 0;
     J->Arrival = ERogueArrival::Title;
-    if (RunSeed!=Seed || Dungeon->GetFloorNumber()!=RogueExpedition::StartRegion(this) || J->Active.Setup.Depth>0)
+    if (RunSeed!=Seed || Dungeon->GetFloorNumber()!=RogueExpedition::StartRegion(this) ||
+        Dungeon->GetDepth()!=J->Active.Setup.Depth || J->Active.Setup.Depth>0)
     {
         RunSeed=Seed;
         RandomStream.Initialize(Seed);

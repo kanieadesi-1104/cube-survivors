@@ -43,7 +43,7 @@ namespace RogueBuildMenu
 {
     using FHero = ARoguelitePlayerCharacter;
     using FController = ARoguelitePlayerController;
-    enum ESection : int32 { Overview = -1, Path, Weapon, Ability, Circuit, Relic, Ledger, Exit };
+    enum ESection : int32 { Overview = -1, Path, Weapon, Ability, Circuit, Relic, Ledger, Objective, Exit };
 
     bool AtStation(const FHero& Hero)
     {
@@ -98,6 +98,10 @@ namespace RogueBuildMenu
         Page.Add(TEXT("遗物"), FHero::RelicDescription(Hero.GetRelicId()) +
             TEXT("\n\n每区精英支房提供两件候选。\n同时佩戴一件，更换后旧物失效。"), FHero::RelicLabel(Hero.GetRelicId()));
         Page.Add(TEXT("角色数值与收支"), Hero.GetVitalReadout(), FString::Printf(TEXT("%d 金"), Hero.GetGold()));
+        const auto* Session=RogueJourney::Get(&Hero);
+        const auto& Setup=Session && Session->IsRecording()?Session->Active.Setup:Session?Session->Profile.Setup:FExpeditionSetup();
+        Page.Add(TEXT("目标与深层规则"),RogueUI::Plan(Setup)+TEXT("\n\n")+RogueProfile::RuleText(Setup.Depth),
+            RogueProfile::ChallengeName(Setup.Challenge));
         Page.Add(bFromPause ? TEXT("返回暂停菜单") : TEXT("继续游戏"));
     }
 
@@ -206,6 +210,24 @@ namespace RogueBuildMenu
             Page->Add(TEXT("精英支房"), TEXT("每区精英房提供两件不同候选。\n同时佩戴一件。保留已有遗物时，\n可选 60 金补偿，同一来源限一次。"));
             Page->Add(TEXT("本局记录"), Hero->GetCombatLedger());
             break;
+        case Objective:
+        {
+            const auto* Session=RogueJourney::Get(Hero);
+            const auto& Setup=Session && Session->IsRecording()?Session->Active.Setup:Session?Session->Profile.Setup:FExpeditionSetup();
+            Page->Title=TEXT("目标与深层规则");
+            Page->Add(TEXT("本局目标"),RogueUI::Plan(Setup)+TEXT("\n\n")+
+                (Session?Session->TrackedGoal(*Hero):FString()),RogueProfile::ChallengeName(Setup.Challenge));
+            Page->Add(TEXT("深层勘探"),RogueProfile::RuleText(Setup.Depth),FString::Printf(TEXT("等级 %d"),Setup.Depth));
+            for (int32 I=Setup.Role*3;I<Setup.Role*3+3;++I)
+            {
+                const int32 Count=Session?Session->TrialProgress[I]:0;
+                const bool Unlocked=Session && (Session->Profile.Trials&(1u<<I));
+                Page->Add(RogueProfile::TrialText(I).Left(2),RogueProfile::TrialText(I)+
+                    TEXT("\n\n换房或重开此房时重新计数。获得的外观可以在观景台穿戴。"),
+                    FString::Printf(TEXT("%d / %d    %s"),Count,RogueProfile::TrialTargets[I],Unlocked?TEXT("已解锁"):TEXT("考验")));
+            }
+            break;
+        }
         case Ledger:
             Page->Title = TEXT("角色数值与收支");
             Page->Add(TEXT("资源与恢复"), Hero->GetVitalReadout());

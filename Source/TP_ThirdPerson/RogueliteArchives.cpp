@@ -8,7 +8,7 @@ namespace RogueUI
     static const TCHAR* Words[] = {
         TEXT("“看见那三盏灯了吗？它们本来连着同一座岛。昨夜一声闷响，岛就散开了。”\n\n修理师陆桥把一截断掉的桥扣放在你的掌心。三个凹槽，分别刻着石纹、水波和火焰。\n\n“去石门、回廊和熔炉，取回定界楔。等路接通，宁就能把大家一个个找回来。”"),
         TEXT("铁盾落下，青苔里露出几列小字。宁用袖口轻轻擦过。一行是陆桥，一行是阿澜，最后一行还是空的。\n\n“小时候，每有一家人在这座岛上安顿下来，守卫就把他们的名字添到门后。”\n\n西桥上，第一盏灯亮了。"),
-        TEXT("陆桥蹲在水渠边，把一片铜屑放进水里。它打着转，往山上漂去。\n\n“水从海边升到山顶？我明白了，这是给机枢散热的回水渠。”\n\n你放下潮楔。细细的白线沿着石槽，一路指向炉塔。"),
+        TEXT("陆桥蹲在水渠边，把一片铜屑放进水里。它打着转，往山上漂去。\n\n“水从海边升到山顶？原来这是给机枢散热的回水渠。”\n\n你放下潮楔。细细的白线沿着石槽，一路指向炉塔。"),
         TEXT("一枚新铸好的桥扣掉进铁槽。接着又是一枚。没有工人的熔炉，还在不知疲倦地修补断桥。\n\n阿澜读出控制台上的最后一行记录。\n“发现新居民。地貌偏离基准。准备归零。”\n\n“原来我们每次把桥搭好，它就要再拆一次。”"),
         TEXT("三枚楔沉入界轴，齿轮停了一拍。接着，风从石门穿了过来，水车转动，铁槽里滚来一枚小小的桥扣。\n\n宁翻开名册，在最后一页画下了一条新路。\n\n“往后再有人来，我们就把路往前铺一点。”")
     };
@@ -94,6 +94,9 @@ namespace RogueUI
             Info->Add(TEXT("查看记录"),Row.Details(),TEXT("返回"));
             Info->Add(TEXT("再试这张图"),TEXT("保留原种子、起手装备和深层规则。角色成长从头开始。\n\n")+Row.Details(),TEXT("重试"),
                 !Result && Row.Rules==RogueProfile::Rules && !J->Profile.Saved.Exists());
+            Info->Add(TEXT("回放航图"),Row.Stops.IsEmpty()?TEXT("这份记录没有房间足迹。"):
+                TEXT("按到访顺序回看房间、支线、折返和当时的生命、金币。"),
+                FString::Printf(TEXT("%d 站"),Row.EarlierStops+Row.Stops.Num()),!Row.Stops.IsEmpty());
             if (Favorite) Info->Add(TEXT("取消收藏"),TEXT("只从收藏夹移除，不修改历史成绩。"));
             Info->Cancel=[&PC,I,Result,Favorite](){Records(PC,Result,Favorite,I);};
             Info->Accept=[&PC,I,J,Row,Result,Favorite](int32 K)
@@ -104,6 +107,8 @@ namespace RogueUI
                     J->Active=Row;
                     if (auto* Mode=PC.GetWorld()->GetAuthGameMode<ARogueliteGameMode>()) Mode->ReplayAdventure(true);
                 }
+                else if (K==2)
+                    RouteBook(PC,Row,[&PC,I,Result,Favorite](){Records(PC,Result,Favorite,I);});
                 else Confirm(PC,TEXT("取消这份收藏？"),Row.Details(),TEXT("取消收藏"),[&PC,J,I,Result]()
                 {
                     if (J->Profile.Favorites.IsValidIndex(I)) J->Profile.Favorites.RemoveAt(I);
@@ -174,7 +179,7 @@ namespace RogueUI
         int32 Seen=0;
         for (const auto& E:F.Events) if (!E.IsEmpty()) ++Seen;
         P->Add(TEXT("生物与机关"),TEXT("读懂预警、练习闪避、寻找反击时机。已经见过的机械与生物可以在木靶上模拟。"),Count(F.Enemies,28));
-        P->Add(TEXT("勘探记录"),TEXT("最近四十次冒险。查看职业、用时、种子、交易、回路、致命攻击或终局表现。"),FString::FromInt(F.History.Num()));
+        P->Add(TEXT("勘探记录"),TEXT("最近四十次冒险。回放航图，查看职业、用时、种子、交易、回路与最后一击。"),FString::FromInt(F.History.Num()));
         P->Add(TEXT("构筑收藏"),TEXT("从结算页保存的构筑和获取顺序。"),FString::FromInt(F.Favorites.Num()));
         P->Add(TEXT("旧路手记"),TEXT("三枚定界楔的来历与重连后的故事。"),Count((F.Stories<<1)|1u,5));
         P->Add(TEXT("地区见闻"),TEXT("在岔路上遇见的人与做过的决定。"),FString::Printf(TEXT("%d / 9"),Seen));

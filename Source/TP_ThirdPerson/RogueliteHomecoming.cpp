@@ -209,20 +209,33 @@ void ARogueliteFinale::Table(Outpost::FBlocks& Art,float Time)
         for (double Q:{-1.,1.}) Art.Box({Q*55,S*70,36},{15,14,72},Bark);
     }
     Art.Box({5,-17,85.8},{116,116,1.4},Linen,.07);
-    // Convert the actual run's seed and ordered acquisition count into a
-    // folded chart. The full route and pickup order are kept in the archive.
-    FRandomStream Trail(Record.Seed);
-    for (int32 I=0;I<7;++I)
+    // Three folds of the traveller's own chart. Scale each area to its
+    // occupied cells so an optional detour changes the marks on the table.
+    const uint32 Inks[]={Teal,Blue,Ruby};
+    for (int32 Area=1;Area<=3;++Area)
     {
-        const FVector A(-40.+I*13,-45.+I*9.,87.1);
-        const FVector B=A+FVector(13,9,0);
-        Art.Beam(A,B,2.3,Teal,.16,1.1);
-        Art.Box(A,{6,6,2},Gold,.26,{0,45,0});
-        if (I<FMath::Min(7,Record.Acquired.Num()))
+        const double Row=-20.+(Area-2)*34.;
+        if (Area>1) Art.Box({4,Row-17,86.6},{106,.8,.45},Brass);
+        FBox2D Bounds(ForceInit);
+        for (const FSurveyStop& Stop:Record.Stops)
+            if (Stop.Floor==Area) Bounds+=FVector2D(Stop.Grid.X,Stop.Grid.Y);
+        if (!Bounds.bIsValid) continue;
+        const auto Origin=Bounds.GetCenter();
+        const auto Span=Bounds.GetSize();
+        const double DX=FMath::Min(20.,79./FMath::Max(1.,Span.X));
+        const double DY=FMath::Min(10.,22./FMath::Max(1.,Span.Y));
+        FVector Last=FVector::ZeroVector;
+        bool bFirst=true;
+        for (const FSurveyStop& Stop:Record.Stops)
         {
-            const FVector C=A+FVector(0,Trail.FRand()>.5?16:-16,0);
-            Art.Beam(A,C,1.7,Indigo,0,1);
-            Art.Box(C,{5,5,1.7},Blue);
+            if (Stop.Floor!=Area) continue;
+            const FVector At(-1.+(Stop.Grid.X-Origin.X)*DX,Row+(Stop.Grid.Y-Origin.Y)*DY,87.2);
+            if (!bFirst) Art.Beam(Last,At,1.9,Inks[Area-1],.08,1.);
+            const bool bGuard=Stop.Has(FSurveyStop::Guardian);
+            const double Width=bGuard?6.:Stop.Has(FSurveyStop::Branch)?3.:4.4;
+            Art.Box(At+FVector(0,0,.5),{Width,Width,1.7},bGuard?Gold:Indigo,.16,{0,45,0});
+            Last=At;
+            bFirst=false;
         }
     }
     const FVector Stamp(42,17,120-29*Press);

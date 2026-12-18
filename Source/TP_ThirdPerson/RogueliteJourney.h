@@ -25,6 +25,8 @@ public:
     void Finish(ARogueliteGameMode& Mode, bool bVictory, bool bWithdrew = false);
     bool DiscardSnapshot();
     void ResetRoom();
+    void BeginTrials(int32 Floor,int32 Room);
+    FString TrackedGoal(const ARoguelitePlayerCharacter& Hero) const;
     void UpdateHint(const ARoguelitePlayerCharacter& Hero, const ARogueliteGameMode& Mode);
     bool HasLesson(ERogueliteRole Role, ERogueLesson Lesson) const;
     void CompleteLesson(ERogueliteRole Role, ERogueLesson Lesson);

@@ -23,10 +23,10 @@ namespace RogueMenus
     {
 #if !UE_BUILD_SHIPPING
         if (FParse::Param(FCommandLine::Get(),TEXT("pressureaudit"))) return true;
-#endif
         for (const TCHAR* Flag : { TEXT("mvpverify"), TEXT("navverify"), TEXT("combatverify"), TEXT("fullverify"),
             TEXT("routeverify"), TEXT("loadverify"), TEXT("feelverify") })
             if (FParse::Param(FCommandLine::Get(),Flag)) return true;
+#endif
         return false;
     }
 }
@@ -188,7 +188,11 @@ void ARoguelitePlayerController::SelectMenuRole(ERogueliteRole NewRole)
     if (auto* J=RogueJourney::Get(this))
     {
         J->CampRole=NewRole;
-        if (!J->IsRecording() && !J->Profile.Saved.Exists()) J->Profile.Setup.Role=int32(NewRole);
+        if (!J->IsRecording() && !J->Profile.Saved.Exists())
+        {
+            J->Profile.Setup.Role=int32(NewRole);
+            if (!J->Profile.Setup.CanTrack(J->Profile.Setup.Goal)) J->Profile.Setup.Goal=0;
+        }
     }
 }
 
@@ -355,7 +359,7 @@ void ARoguelitePlayerController::FrameTreasure(const ARogueliteChest& Chest)
     const double Side=FVector::CrossProduct(Axis,Hero->GetActorForwardVector()).Z<0?-1.:1.;
     FCollisionQueryParams Trace(SCENE_QUERY_STAT(TreasureCamera),false,Hero);
     Trace.AddIgnoredActor(&Chest);
-    for (float Angle:{50.f, -50.f, 68.f, -68.f, 119.f, -119.f})
+    for (float Angle:{119.f, -119.f, 68.f, -68.f, 50.f, -50.f})
     {
         const FVector Eye=Focus+Axis.RotateAngleAxis(Side*Angle,FVector::UpVector)*Reach+FVector(0,0,162);
         FHitResult Hit;
