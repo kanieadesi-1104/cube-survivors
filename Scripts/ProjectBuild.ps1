@@ -56,7 +56,7 @@ function Write-CubeBuildReport {
         platform = 'Win64'
         configuration = $Configuration
         commit = $commit
-        changes = @(if ($commit) { git -C $Context.Root status --porcelain -- Source Content Config Scripts UE5_RogueliteDemo.uproject docs/play.md docs/builds.md docs/exploration.md docs/enemies.md })
+        changes = @(if ($commit) { git -C $Context.Root status --porcelain -- Source Content Config Scripts Build/Windows/Application.ico LaunchDemo.cmd UE5_RogueliteDemo.uproject docs/play.md docs/builds.md docs/exploration.md docs/enemies.md })
         output = $Root
         artifacts = @(foreach ($file in $Files) { Get-CubeArtifact $Root $file })
     } | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $Folder 'Build.json')

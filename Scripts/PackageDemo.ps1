@@ -39,6 +39,10 @@ $candidate = Join-Path $build "Candidates/$id"
 New-Item -ItemType Directory -Path $candidate | Out-Null
 & robocopy.exe $stage $candidate /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD Saved /XF *.pdb | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Staging copy failed ($LASTEXITCODE)" }
+if ($Configuration -eq 'Shipping') {
+    # Only the bootstrap is renamed. Its embedded resource locates the native game.
+    Rename-Item -LiteralPath (Join-Path $candidate $boot) -NewName 'CubeSurvivors.exe'
+}
 $guide = Join-Path $context.Root 'docs/play.md'
 Copy-Item -LiteralPath $guide -Destination (Join-Path $candidate '操作指南.md')
 Copy-Item -LiteralPath $guide -Destination (Join-Path $candidate 'README.txt')

@@ -15,7 +15,8 @@ foreach ($entry in $report.artifacts) {
     if (!$name -or $expected.ContainsKey($name) -or $name -match '(^|/)\.\.?/|[\\:]|^/') { throw "Invalid or repeated entry: $name" }
     $expected[$name]=$entry
 }
-foreach ($required in @('UE5_RogueliteDemo.exe',$game,'SHA256SUMS.txt','操作指南.md','builds.md','exploration.md','enemies.md')) {
+$boot = if ($report.configuration -eq 'Shipping') { 'CubeSurvivors.exe' } else { 'UE5_RogueliteDemo.exe' }
+foreach ($required in @($boot,$game,'UE5_RogueliteDemo/Content/Splash/Splash.bmp','SHA256SUMS.txt','操作指南.md','builds.md','exploration.md','enemies.md')) {
     if (!$expected.ContainsKey($required)) { throw "Missing from build report: $required" }
 }
 if (!($expected.Keys -match '^UE5_RogueliteDemo/Content/Paks/.*\.pak$')) { throw 'Missing game content.' }

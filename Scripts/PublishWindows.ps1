@@ -20,15 +20,15 @@ foreach ($folder in @($build,$pool,$stage,$live)) {
 $oldSaves = Join-Path $live 'UE5_RogueliteDemo/Saved'
 $newSaves = Join-Path $stage 'UE5_RogueliteDemo/Saved'
 if (Test-Path -LiteralPath $newSaves) { throw 'Candidate contains a user profile. Validate with -UserDir outside the package.' }
-if (Test-Path -LiteralPath $oldSaves) {
-    foreach ($part in @('Config','SaveGames')) {
-        $source = Join-Path $oldSaves $part
-        if (Test-Path -LiteralPath $source) {
-            New-Item -ItemType Directory -Path $newSaves -Force | Out-Null
-            Copy-Item -LiteralPath $source -Destination $newSaves -Recurse
-        }
-    }
+. (Join-Path $PSScriptRoot 'PlayerData.ps1')
+if (Get-Process -Name 'CubeSurvivors','UE5_RogueliteDemo*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($live+'\',[StringComparison]::OrdinalIgnoreCase) }) {
+    throw 'Close the previous local game before replacing its directory.'
 }
+# UE desktop Shipping defaults to local AppData. Development uses the package.
+$destination = if ($report.configuration -eq 'Shipping') {
+    Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'UE5_RogueliteDemo/Saved'
+} else { $newSaves }
+Copy-CubePlayerData -SourceSaved $oldSaves -DestinationSaved $destination
 if (Test-Path -LiteralPath $live) { Move-Item -LiteralPath $live -Destination $backup }
 try {
     Move-Item -LiteralPath $stage -Destination $live
