@@ -38,6 +38,8 @@ namespace RogueUI
         if (Id==10) return TEXT("击败铸门守卫，找回石楔");
         if (Id==11) return TEXT("让三枚楔归位，停止归零协议");
         if (Id==12) return TEXT("发现一件未记录的遗物");
+        if (Id>=RogueProfile::FirstTideGoal && Id<=RogueProfile::LastGoal)
+            return FString::Printf(TEXT("潮汐回廊    %s %d 次"),*RogueProfile::TideAction(Id),RogueProfile::TideTarget);
         return TEXT("沿旧路取回定界楔，修复三段断桥");
     }
 
@@ -52,6 +54,19 @@ namespace RogueUI
         return Goal(Setup.Goal);
     }
 
+    FString TidePlan(int32 Id)
+    {
+        if (Id<RogueProfile::FirstTideGoal || Id>RogueProfile::LastGoal) return {};
+        const TCHAR* Steps[]={
+            TEXT("首箱选横扫。带大剑或太刀，把敌人引到同一侧。体力未满时，一挥命中多人并回体。"),
+            TEXT("首箱选连刺。用小刀对同一名敌人连刺三次，折扣生效后闪避。"),
+            TEXT("首箱选精准。用手枪或步枪瞄准头部，命中后主动换弹。换弹结束前先别换枪或闪避。"),
+            TEXT("首箱选游击。用冲锋枪在近处连中四发，趁加速时移动离开敌人的射线。")
+        };
+        return Goal(Id)+TEXT("\n\n")+Steps[Id-RogueProfile::FirstTideGoal]+
+            TEXT("\n\n只计第二区，可跨房累计。达到目标后不增加奖励，也不改变难度。");
+    }
+
     static void SetGoal(ARoguelitePlayerController& PC)
     {
         auto* J=RogueJourney::Get(&PC);
@@ -59,16 +74,18 @@ namespace RogueUI
         auto P=MakeShared<FExpeditionPage>();
         P->Title=TEXT("选择本次目标");
         P->Kicker=TEXT("任务台    /    ")+Profession(S.Role);
-        P->Subtitle=TEXT("目标只用于追踪进度。未选择的考验也可以完成。每间战斗房独立计算。");
+        P->Subtitle=TEXT("目标只用于追踪进度。职业考验按房间计算，潮汐目标可在第二区跨房累计。");
         TArray<int32> Ids={0,10,11};
         for (int32 I=0;I<3;++I) Ids.Add(1+S.Role*3+I);
         Ids.Append({7,8,9,12});
+        for (int32 I=0; I<2; ++I) Ids.Add(RogueProfile::FirstTideGoal+S.Role*2+I);
         for (const int32 Id:Ids)
         {
             const bool bTrial=Id>0 && Id<=6;
             auto Preview=S;
             Preview.Goal=Id;
-            FString Copy=Plan(Preview);
+            const bool bTide=Id>=RogueProfile::FirstTideGoal;
+            FString Copy=bTide?TidePlan(Id):Plan(Preview);
             if (bTrial)
             {
                 Copy+=FString::Printf(TEXT("\n\n单房累计 %d 次。换房或本房重开时清零。\n达成后在观景台领取对应外观。"),RogueProfile::TrialTargets[Id-1]);
@@ -77,7 +94,7 @@ namespace RogueUI
             const bool bComplete=Id==12 && (J->Profile.Relics&0xfffu)==0xfffu;
             const bool bOpen=S.CanTrack(Id) && !bComplete;
             if (!bOpen) Copy+=bComplete?TEXT("\n\n遗物图鉴已经集齐。"):TEXT("\n\n所选挑战没有对应地点。请先调整冒险类型。");
-            P->Add(bTrial?TEXT("考验   /   ")+Goal(Id).Left(2):Plan(Preview),Copy,
+            P->Add(bTrial?TEXT("考验   /   ")+Goal(Id).Left(2):bTide?TEXT("潮汐   /   ")+RogueProfile::TideAction(Id):Plan(Preview),Copy,
                 !bOpen?TEXT("不可追踪"):Id==S.Goal?TEXT("当前"):
                 bTrial && (J->Profile.Trials & (1u<<(Id-1)))?TEXT("已解锁"):TEXT(""),bOpen);
         }

@@ -451,7 +451,11 @@ void ARogueliteGameMode::RestoreAdventure()
     if (PawnData.IsError() || !PawnData.AtEnd() || MapData.IsError() || !MapData.AtEnd() ||
         Dungeon->GetFloorNumber()!=S.Record.Floor || Dungeon->GetCurrentRoomId()!=S.Record.Room ||
         !Dungeon->GetRooms().IsValidIndex(S.Record.Room) ||
-        FVector::Dist2D(S.Location,Dungeon->GetRooms()[S.Record.Room].Center)>6200 || Hero->GetHealth()<=0)
+        !Dungeon->IsCheckpointLocation(S.Location) || Hero->GetHealth()<=0 ||
+        Hero->GetLevel()!=S.Record.Level || Hero->GetGoldCollected()!=S.Record.GoldIn ||
+        Hero->GetGoldSpent()!=S.Record.GoldOut || Hero->GetRouteTriggers()!=S.Record.Triggers ||
+        (S.Record.TideProgress>0 && (RogueProfile::TideGoal(Hero->GetRoute())!=S.Record.Setup.Goal ||
+            Hero->GetRouteUses()<S.Record.TideProgress)))
     {
         UE_LOG(LogTemp,Warning,TEXT("SURVEY_RESTORE_REJECTED pawn=%d map=%d"),PawnData.IsError(),MapData.IsError());
         J->Active={};
@@ -489,7 +493,11 @@ void ARogueliteGameMode::ReplayAdventure(bool bSameSeed)
     J->PendingSeed=bSameSeed ? J->Active.Seed : int32(FDateTime::UtcNow().GetTicks() & 0x7fffffff);
     if (!bSameSeed && J->PendingSeed==J->Active.Seed) J->PendingSeed^=0x3ac31;
     J->PendingRetries=bSameSeed ? J->Active.Retries+1 : 0;
+    // Retrying keeps the run's loadout and seed rules. A next-run goal
+    // selected at debrief must not rewrite the finished record.
+    const int32 NextGoal=J->Profile.Setup.Goal;
     J->Profile.Setup=J->Active.Setup;
+    if (J->Profile.Setup.CanTrack(NextGoal)) J->Profile.Setup.Goal=NextGoal;
     J->CampRole=ERogueliteRole(J->Active.Setup.Role);
     J->Arrival=ERogueArrival::Retry;
     if (auto* PC=GetWorld()->GetFirstPlayerController()) PC->SetPause(false);

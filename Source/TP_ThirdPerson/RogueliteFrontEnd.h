@@ -64,6 +64,7 @@ struct FExpeditionPage
 namespace RogueUI
 {
     FString Goal(int32 Id);
+    FString TidePlan(int32 Id);
     FString Plan(const FExpeditionSetup& Setup);
     using FPage = TSharedPtr<FExpeditionPage>;
     FPage Home(ARoguelitePlayerController& PC);

@@ -1,13 +1,17 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "RogueliteExpedition.h"
+#include "RogueliteRoute.h"
 
 // Explicitly versioned data. No UObjects, transient world timestamps or serialized actor names.
 namespace RogueProfile
 {
     constexpr int32 Slots = 3;
     constexpr int32 Rules = 1;
-    constexpr int32 SaveSchema = 2;
+    constexpr int32 SaveSchema = 3;
+    constexpr int32 FirstTideGoal=13, LastGoal=16, TideTarget=3;
+    int32 TideGoal(ERogueRoute Route);
+    FString TideAction(int32 Goal);
     constexpr int32 StopLimit = 128;
     constexpr int32 HistoryLimit = 40;
     constexpr int32 CollectionLimit = 24;
@@ -74,6 +78,8 @@ struct FExpeditionRecord
     TArray<FSurveyStop> Stops;
     int32 EarlierStops=0;
     bool bGoalMet=false;
+    int32 TideProgress=0;
+    bool CountTideUse(int32 Region,ERogueRoute Route);
     void Visit(FSurveyStop Stop);
     void Serialize(FArchive& Ar, int32 Schema=RogueProfile::SaveSchema);
     bool IsValid() const;

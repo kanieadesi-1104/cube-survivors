@@ -30,7 +30,7 @@ namespace SurveyArt
             if (Live() && Model->RevertAt>0)
             {
                 const int32 Seconds=FMath::CeilToInt(Model->RevertAt-FPlatformTime::Seconds());
-                if (Seconds<=0) { Owner->BackPage(); return; }
+                if (Seconds<=0) return; // Core ticker owns rollback, including when Slate is not drawing.
                 if (Seconds!=LastCountdown)
                 {
                     LastCountdown=Seconds;

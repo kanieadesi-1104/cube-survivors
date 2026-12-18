@@ -128,6 +128,8 @@ namespace RecoveryAudit
                     TEXT("defeat and same-seed retry persist separately"));
                 Check(J->Profile.Points==29 && J->Profile.Rooms==4 && J->Profile.Blueprints && (J->Profile.Stories&1u),
                     TEXT("three rooms, one guardian and no duplicate permanent credit"));
+                Check(J->Profile.History.Num()==2 && J->Profile.History[0].Setup.Goal==(Role==ERogueliteRole::Gunner?15:13) &&
+                    J->Profile.History[1].Setup.Goal==0,TEXT("retry objective survives a process restart without rewriting the earlier failure"));
                 const int32 Old=J->Slot;
                 for (int32 I:{1,2})
                 {
@@ -247,7 +249,12 @@ namespace RecoveryAudit
             Check(H->GetGold()==Wallet-60 && H->GetGoldSpent()==60 && H->GetCircuitId(0)>=0 && H->GetSkillCooldownRemaining()>1,
                 TEXT("one shop payment and a live skill cooldown"));
             Check(S.Exists() && S.Record.GoldOut==60 && S.Record.Room==7,TEXT("purchase committed a new safe snapshot"));
-            Check(PC->Page && PC->Page->Items.IsValidIndex(1) && !PC->Page->Items[1].bEnabled,TEXT("sold item disabled immediately"));
+            Check(PC->Page && PC->Page->Items.IsValidIndex(1) && PC->Page->Focus==1 &&
+                !PC->Page->Items[1].bEnabled,TEXT("sold item stays focused and disabled"));
+            Confirm();
+            Check(PC->Page && PC->Page->Focus==1 && H->GetGold()==Wallet-60 &&
+                H->GetGoldSpent()==60 && S.Record.GoldOut==60,
+                TEXT("a repeated confirm on a sold item cannot buy another service"));
             Fingerprint(TEXT("SAVE"),*J);
             Finish();return;
         case 30:
@@ -293,6 +300,11 @@ namespace RecoveryAudit
             if (!M->IsRunOver()) { H->ReceiveEnemyHit(10000); Next(41,.85);break; }
             Check(!S.Exists() && !J->IsRecording() && J->Profile.Points==29 && J->Profile.History.Num()==1,
                 TEXT("defeat kept earned credit and retired the snapshot"));
+            if (PC->GetMenuScreen()!=ERogueliteMenuScreen::Result) break;
+            if (!Pick(*PC,6)) { Finish();return; }
+            Check(J->Profile.Setup.Goal==RogueProfile::TideGoal(H->GetRoute()) &&
+                J->Active.Setup.Goal==0 && J->Profile.History.Num()==1 && J->Profile.History[0].Setup.Goal==0,
+                TEXT("result tracks the completed run's route without changing its receipt"));
             Previous=J->Active.Id;
             Points=J->Profile.Points;
             M->ReplayAdventure(true);
@@ -302,6 +314,9 @@ namespace RecoveryAudit
             Check(J->Active.Id!=Previous && J->Active.Retries==1 && J->Active.Seed==441 && D->GetFloorNumber()==1 &&
                 S.Record.Room==0 && H->GetGold()==0 && H->GetGoldSpent()==0 && H->GetRoute()==ERogueRoute::None &&
                 H->GetCircuitId(0)<0 && J->Profile.Points==Points,TEXT("same-seed retry has a fresh id, no build or wallet and unchanged credit"));
+            Check(J->Active.Setup.Goal==(Role==ERogueliteRole::Gunner?15:13) &&
+                S.Record.Setup.Goal==J->Active.Setup.Goal && !J->Active.TideProgress && !J->Active.bGoalMet,
+                TEXT("same-seed retry keeps a fresh goal chosen at debrief"));
             PC->ReturnToCamp();
             Next(43,.8);break;
         case 43:

@@ -228,15 +228,27 @@ namespace RogueUI
         if (bEnd && J->Profile.MaxDepth>R.Setup.Depth) Overview+=FString::Printf(TEXT("\n任务台    深层 %d 已开放"),J->Profile.MaxDepth);
         P->Add(bEnd?TEXT("观看片尾"):TEXT("回到营地"),Overview,bEnd?TEXT("终章"):TEXT("休整"));
         P->Add(TEXT("再试这张图"),R.Details(),FString::Printf(TEXT("种子 %d"),R.Seed));
-        P->Add(TEXT("重新出发"),TEXT("保留职业、起手装备、挑战和深层规则，生成新种子，清空本局成长。"),TEXT("新地图"));
+        P->Add(TEXT("重新出发"),TEXT("保留职业、起手装备、挑战和深层规则，生成新种子，清空本局成长。\n\n下次目标    ")+Plan(J->Profile.Setup),TEXT("新地图"));
         P->Add(bStar?TEXT("已收藏构筑"):TEXT("收藏构筑"),R.Details(),FString::Printf(TEXT("%d / %d"),J->Profile.Favorites.Num(),RogueProfile::CollectionLimit),!bStar);
         P->Add(TEXT("查看敌人和记录"),TEXT("复习敌人的预警与应对方法，可回到营地练习。\n\n")+R.Reason,TEXT("档案"));
         if (bEnd) P->Add(TEXT("直接回营地"),TEXT("跳过片尾。已解锁的纪念和深层规则保留。"));
         const int32 RouteIndex=P->Items.Num();
         P->Add(TEXT("回放航图"),TEXT("沿实际走过的房间复盘。可以逐站查看清场、开箱、生命和金币，也可自动播放。"),
             FString::Printf(TEXT("%d 站"),R.EarlierStops+R.Stops.Num()),!R.Stops.IsEmpty());
+        const auto* Hero=Cast<ARoguelitePlayerCharacter>(PC.GetPawn());
+        const int32 Suggested=Hero ? RogueProfile::TideGoal(Hero->GetRoute()) : INDEX_NONE;
+        const bool CanSet=R.Setup.CanTrack(Suggested) && J->Profile.Setup.CanTrack(Suggested);
+        const int32 GoalIndex=CanSet ? P->Items.Num() : INDEX_NONE;
+        if (CanSet)
+        {
+            const bool Tracked=J->Profile.Setup.Goal==Suggested;
+            FString Copy=Hero->GetRouteUsageReadout()+TEXT("\n\n")+TidePlan(Suggested);
+            if (!Tracked) Copy+=TEXT("\n\n确认后替换下次目标。重试这张图或回营地都会保留新目标。");
+            P->Add(TEXT("下次目标   /   ")+RogueProfile::TideAction(Suggested),Copy,
+                Tracked?TEXT("已追踪"):TEXT("追踪"),!Tracked);
+        }
         if (J->bSaveFailed) P->Add(TEXT("重试保存"),J->Notice,TEXT("未写入"));
-        P->Accept=[&PC,J,bEnd,RouteIndex](int32 I)
+        P->Accept=[&PC,J,bEnd,RouteIndex,GoalIndex,Suggested](int32 I)
         {
             if (I==0 || (I==5 && bEnd))
             {
@@ -264,6 +276,13 @@ namespace RogueUI
             else if (I==4) Archive(PC,true);
             else if (I==RouteIndex)
                 RouteBook(PC,J->Active,[&PC,RouteIndex](){ PC.ShowRunResult(); PC.FocusPage(RouteIndex); });
+            else if (I==GoalIndex && J->Profile.Setup.CanTrack(Suggested))
+            {
+                J->Profile.Setup.Goal=Suggested;
+                J->Save();
+                PC.ShowRunResult();
+                PC.FocusPage(GoalIndex);
+            }
             else { J->Save(); PC.ShowRunResult(); }
         };
         P->Cancel=[&PC](){PC.ReturnToCamp();};

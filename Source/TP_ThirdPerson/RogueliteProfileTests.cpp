@@ -6,6 +6,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/MemoryWriter.h"
+#include "Serialization/MemoryReader.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueProfileTransactionsTest, "Roguelite.Expedition.Saves.Transactions",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -184,7 +185,7 @@ bool FRogueTravelHistoryTest::RunTest(const FString&)
     Journey.Seconds=43;
     FExpeditionProfile Reopened;
     TArray<uint8> First;
-    TestTrue(TEXT("v2 reopens the ordered trip, with one stop per visit and the v1 bank intact"),
+    TestTrue(TEXT("Current schema reopens the ordered trip, with one stop per visit and the v1 bank intact"),
         Store.Write(0,Migrated) && Store.Read(0,Reopened)==ELoad::Ready &&
         Reopened.Saved.Record.Stops.Num()==3 && Reopened.Saved.Record.Stops[1].Gold==34 &&
         Reopened.Saved.Record.Stops[1].Has(FSurveyStop::Collected) &&
@@ -203,6 +204,83 @@ bool FRogueTravelHistoryTest::RunTest(const FString&)
     TestFalse(TEXT("Unsafe coordinates rejected before drawing or saving"),Store.Write(0,Migrated));
     IFileManager::Get().DeleteDirectory(*Dir,false,true);
     return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueTideTrackingTest, "Roguelite.Expedition.Saves.TideTracking",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FRogueTideTrackingTest::RunTest(const FString&)
+{
+    const FString Dir=FPaths::ProjectSavedDir()/TEXT("Validation/SaveIO")/FGuid::NewGuid().ToString();
+    FRogueProfileStore Store(Dir);
+    FExpeditionProfile Profile;
+    auto& R=Profile.Saved.Record;
+    R.Id=FGuid::NewGuid();
+    R.Floor=2;
+    R.Setup.Role=1;
+    Profile.Saved.Player={3,4};
+    Profile.Saved.Dungeon={1,2};
+    for (const auto Route : {ERogueRoute::Sweep,ERogueRoute::Stab,ERogueRoute::Precision,ERogueRoute::Skirmish})
+    {
+        const int32 Goal=RogueProfile::TideGoal(Route);
+        FExpeditionSetup S;
+        S.Role=Route==ERogueRoute::Precision || Route==ERogueRoute::Skirmish;
+        TestTrue(TEXT("Campaign supports both goals for its own profession"),S.CanTrack(Goal));
+        S.Role^=1;
+        TestFalse(TEXT("Other role cannot select this objective"),S.CanTrack(Goal));
+        S.Role^=1;
+        S.Challenge=EExpeditionChallenge::Timed;
+        TestFalse(TEXT("First region time trial never offers a second region objective"),S.CanTrack(Goal));
+        S.Challenge=EExpeditionChallenge::Region;
+        for (int32 I=1; I<=3; ++I)
+        {
+            S.Region=I;
+            TestEqual(TEXT("Regional run actually visits the required region"),S.CanTrack(Goal),I==2);
+        }
+    }
+    TestFalse(TEXT("Unselected route has no recommendation"),R.Setup.CanTrack(RogueProfile::TideGoal(ERogueRoute::None)));
+    FSurveyStop Start;
+    Start.Floor=2;
+    Start.Name=TEXT("堤岸入口");
+    R.Visit(Start);
+    R.Setup.Goal=5;
+    R.bGoalMet=true;
+    TArray<uint8> Data;
+    FMemoryWriter Old(Data,true);
+    Profile.Serialize(Old,2);
+    FExpeditionProfile FromOld;
+    FromOld.Saved.Record.TideProgress=2;
+    FMemoryReader Load(Data,true);
+    FromOld.Serialize(Load,2);
+    TestTrue(TEXT("A v2 record keeps its goal and route, without invented tide progress"),
+        !Load.IsError() && Load.AtEnd() && FromOld.IsValid() && FromOld.Saved.Record.bGoalMet &&
+        FromOld.Saved.Record.Setup.Goal==5 && FromOld.Saved.Record.TideProgress==0 &&
+        FromOld.Saved.Record.Stops.Num()==1 && FromOld.Saved.Record.Id==R.Id);
+
+    R.Setup.Goal=RogueProfile::TideGoal(ERogueRoute::Precision);
+    Profile.Setup=R.Setup;
+    R.bGoalMet=false;
+    TestFalse(TEXT("Doing the action too early cannot bank progress"),R.CountTideUse(1,ERogueRoute::Precision));
+    TestFalse(TEXT("The other route does not count"),R.CountTideUse(2,ERogueRoute::Skirmish));
+    TestTrue(TEXT("Uses in two separate rooms stack"),
+        R.CountTideUse(2,ERogueRoute::Precision) && !R.bGoalMet && R.TideProgress==1);
+    R.Room=3;
+    TestTrue(TEXT("Still one enhanced reload to go"),R.CountTideUse(2,ERogueRoute::Precision) && !R.bGoalMet && R.TideProgress==2);
+    FExpeditionProfile Restored;
+    TestTrue(TEXT("Safe point preserves partial progress"),Store.Write(0,Profile) &&
+        Store.Read(0,Restored)==FRogueProfileStore::ELoad::Ready && Restored.Saved.Record.TideProgress==2);
+    auto& Next=Restored.Saved.Record;
+    TestTrue(TEXT("Three uses complete the goal once without financial rewards"),
+        Next.CountTideUse(2,ERogueRoute::Precision) && Next.bGoalMet &&
+        !Next.CountTideUse(2,ERogueRoute::Precision) && Next.TideProgress==3 &&
+        Next.Earned==0 && Restored.Points==0 && Store.Write(0,Restored));
+    Restored.History.Add(Next);
+    Restored.History[0].TideProgress=1;
+    TestFalse(TEXT("Invalid completion state never overwrites the last good snapshot"),Store.Write(0,Restored));
+    TestTrue(TEXT("Previous valid progress is readable"),
+        Store.Read(0,Profile)==FRogueProfileStore::ELoad::Ready && Profile.Saved.Record.bGoalMet &&
+        Profile.Saved.Record.Details().Contains(TEXT("精准强化换弹")));
+    IFileManager::Get().DeleteDirectory(*Dir,false,true);
+    return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueBlueprintLedgerTest, "Roguelite.Expedition.Saves.Blueprints",

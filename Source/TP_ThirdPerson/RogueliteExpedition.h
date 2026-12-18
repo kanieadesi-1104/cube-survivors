@@ -45,6 +45,7 @@ namespace RogueExpedition
     void DiscoverRelic(const UObject* Context, int32 Id);
     // Trials: sweep, chain, deflect, manual reload, close-range transfer, distinct targets.
     void Trial(const UObject* Context, int32 Id, int32 Count = 1);
+    void RouteUsed(ARoguelitePlayerCharacter* Hero);
     void Threat(const UObject* Context, const FVector& Origin, const FString& Source, const FString& Attack);
     void Hit(const UObject* Context, float Absorbed, float Lost);
     void Sound(const UObject* Context, FName Cue, const FVector& Position = FVector::ZeroVector);

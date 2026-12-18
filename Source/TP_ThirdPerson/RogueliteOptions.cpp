@@ -1,5 +1,6 @@
 #include "RogueliteJourney.h"
 #include "Engine/Engine.h"
+#include "Containers/Ticker.h"
 #include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerInput.h"
 #include "Kismet/GameplayStatics.h"
@@ -88,9 +89,22 @@ namespace RogueUI
             Video.SaveSettings();
             OpenSettings(PC,0,Row);
         };
-        P->Accept=[Finish](int32 I){Finish(I==0);};
+        P->Accept=[Finish,Deadline=P->RevertAt](int32 I){Finish(I==0 && FPlatformTime::Seconds()<Deadline);};
         P->Cancel=[Finish](){Finish(false);};
         PC.ShowPage(P,ERogueliteMenuScreen::Settings);
+        // A minimized or non-drawing viewport may not tick Slate. Keep the
+        // rollback on the engine's real-time clock even while the world is
+        // paused. A cancelled preview must never close a later preview.
+        const TWeakPtr<FExpeditionPage> Pending=P;
+        const TWeakObjectPtr<ARoguelitePlayerController> Owner=&PC;
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Owner,Pending](float)
+        {
+            const auto Preview=Pending.Pin();
+            auto* Controller=Owner.Get();
+            if (!Preview || !Controller || Controller->Page!=Preview || IsEngineExitRequested()) return false;
+            if (FPlatformTime::Seconds()>=Preview->RevertAt) Controller->BackPage();
+            return Controller->Page==Preview;
+        }),.05f);
     }
 
     static void Rebind(ARoguelitePlayerController& PC,bool Pad,int32 I,ESurveyAction Act)

@@ -81,7 +81,7 @@ namespace RogueBuildMenu
         Page.Title = TEXT("本局构筑");
         Page.Subtitle = FString::Printf(TEXT("%s    ·    等级 %d    ·    %d 金"), *Hero.GetRoleLabel(), Hero.GetLevel(), Hero.GetGold());
         Page.Add(TEXT("职业路线与精通"), Hero.GetRouteRules(), Hero.GetRoute() == ERogueRoute::None ?
-            FString(TEXT("未选择")) : FString::Printf(TEXT("%d 次"), Hero.GetRouteTriggers()));
+            FString(TEXT("未选择")) : FString::Printf(TEXT("触发 %d 次"),Hero.GetRouteTriggers()));
         Page.Add(TEXT("武器家族"), Hero.GetWeaponReadout(), Hero.GetWeaponName());
         const FString Skill = FHero::SkillLabel(Hero.GetRole(), Hero.GetSkillIndex());
         Page.Add(TEXT("技能与爆发"), Skill + TEXT("\n") + FHero::SkillDescription(Hero.GetRole(), Hero.GetSkillIndex()) +
@@ -100,7 +100,9 @@ namespace RogueBuildMenu
         Page.Add(TEXT("角色数值与收支"), Hero.GetVitalReadout(), FString::Printf(TEXT("%d 金"), Hero.GetGold()));
         const auto* Session=RogueJourney::Get(&Hero);
         const auto& Setup=Session && Session->IsRecording()?Session->Active.Setup:Session?Session->Profile.Setup:FExpeditionSetup();
-        Page.Add(TEXT("目标与深层规则"),RogueUI::Plan(Setup)+TEXT("\n\n")+RogueProfile::RuleText(Setup.Depth),
+        const FString GoalText=Setup.Goal>=RogueProfile::FirstTideGoal ?
+            RogueUI::TidePlan(Setup.Goal) : RogueUI::Plan(Setup);
+        Page.Add(TEXT("目标与深层规则"),GoalText+TEXT("\n\n")+RogueProfile::RuleText(Setup.Depth),
             RogueProfile::ChallengeName(Setup.Challenge));
         Page.Add(bFromPause ? TEXT("返回暂停菜单") : TEXT("继续游戏"));
     }

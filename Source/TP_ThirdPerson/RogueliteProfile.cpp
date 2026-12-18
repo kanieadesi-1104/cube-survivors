@@ -159,12 +159,30 @@ bool FExpeditionSetup::IsValid() const
         if (Weapon[I] < I*3 || Weapon[I] >= I*3+3 || Form[I] < 0 || Form[I] > 2 || Skill[I] < 0 ||
             Skill[I] > 1 || Outfit[I] < 0 || Outfit[I] > 3) return false;
     return Role >= 0 && Role <= 1 && Depth >= 0 && Depth <= 5 && Region >= 1 && Region <= 3 &&
-        Goal >= 0 && Goal <= 12 && uint8(Challenge) <= uint8(EExpeditionChallenge::Timed);
+        Goal >= 0 && Goal <= RogueProfile::LastGoal && uint8(Challenge) <= uint8(EExpeditionChallenge::Timed);
+}
+
+int32 RogueProfile::TideGoal(ERogueRoute Route)
+{
+    return Route>=ERogueRoute::Sweep && Route<=ERogueRoute::Skirmish ?
+        FirstTideGoal+(int32(Route)-int32(ERogueRoute::Sweep)) : INDEX_NONE;
+}
+
+FString RogueProfile::TideAction(int32 Goal)
+{
+    switch (Goal)
+    {
+    case 13: return TEXT("横扫回体");
+    case 14: return TEXT("连刺后省力闪避");
+    case 15: return TEXT("精准强化换弹");
+    case 16: return TEXT("游击加速移动");
+    default: return {};
+    }
 }
 
 bool FExpeditionSetup::CanTrack(int32 Id) const
 {
-    if (Id<0 || Id>12) return false;
+    if (Id<0 || Id>RogueProfile::LastGoal) return false;
     if (Id==0) return true;
     if (Id<=6) return Role==(Id-1)/3;
     const bool bRegion=Challenge==EExpeditionChallenge::Region;
@@ -172,6 +190,16 @@ bool FExpeditionSetup::CanTrack(int32 Id) const
     if (Id<=9) return !bTimed && (!bRegion || Region>=2);
     if (Id==10) return !bTimed && (!bRegion || Region==1);
     if (Id==11) return !bTimed && !bRegion;
+    if (Id>=RogueProfile::FirstTideGoal)
+        return (Id-RogueProfile::FirstTideGoal)/2==Role && !bTimed && (!bRegion || Region==2);
+    return true;
+}
+
+bool FExpeditionRecord::CountTideUse(int32 Region, ERogueRoute Route)
+{
+    if (Region!=2 || bGoalMet || Setup.Goal<RogueProfile::FirstTideGoal ||
+        Setup.Goal!=RogueProfile::TideGoal(Route) || !Setup.CanTrack(Setup.Goal)) return false;
+    bGoalMet=++TideProgress>=RogueProfile::TideTarget;
     return true;
 }
 
@@ -236,10 +264,18 @@ void FExpeditionRecord::Serialize(FArchive& Ar,int32 Schema)
         bGoalMet=false;
         Stops.Reset();
     }
+    if (Schema>=3) Ar << TideProgress;
+    else if (Ar.IsLoading()) TideProgress=0;
 }
 
 bool FExpeditionRecord::IsValid() const
 {
+    if (TideProgress<0 || TideProgress>RogueProfile::TideTarget) return false;
+    if (Setup.Goal>=RogueProfile::FirstTideGoal)
+    {
+        if (!Setup.CanTrack(Setup.Goal) || bGoalMet!=(TideProgress==RogueProfile::TideTarget)) return false;
+    }
+    else if (TideProgress) return false;
     if (Ledger.Num()>128 || Acquired.Num()>96 || Stops.Num()>RogueProfile::StopLimit ||
         EarlierStops<0 || EarlierStops>MAX_int32-RogueProfile::StopLimit) return false;
     float Last=0;
@@ -271,6 +307,9 @@ FString FExpeditionRecord::Details() const
         *Summary(), *RogueProfile::DisplayTime(Time), *RogueProfile::ChallengeName(Setup.Challenge), Setup.Depth, Seed, Retries, Rules, Level, Kills, Triggers, Earned,
         GoldIn, GoldOut, Flags ? TEXT("辅助") : TEXT("标准"), Flags & 1 ? TEXT("  减伤") : TEXT(""), Flags & 2 ? TEXT("  延长预警") : TEXT(""),
         *(Build.IsEmpty()?Equipment:Build));
+    if (Setup.Goal>=RogueProfile::FirstTideGoal)
+        Result+=FString::Printf(TEXT("\n潮汐回廊    %s    %d / %d    %s"),*RogueProfile::TideAction(Setup.Goal),
+            TideProgress,RogueProfile::TideTarget,bGoalMet?TEXT("达成"):TEXT("未达成"));
     if (!Reason.IsEmpty()) Result += TEXT("\n") + Reason;
     if (Acquired.Num()) Result += TEXT("\n\n获得顺序\n") + FString::Join(Acquired, TEXT("  ›  "));
     return Result;

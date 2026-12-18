@@ -280,20 +280,22 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
             Color = ShieldColor;
             Near = 460;
         }
+        else if (const int32 To=PC && PC->MapFloor==D->GetFloorNumber() ?
+            SurveyMap::NextStep(*D,PC->PinnedRoom) : INDEX_NONE; To!=INDEX_NONE)
+        {
+            // Once the player has pinned a reachable destination, guide the
+            // next traversable leg even if they leave a chest for the return.
+            const auto& Next = D->GetRooms()[To];
+            Goal = D->GetRouteWaypoint(To,From);
+            Label = Known(Next) ? D->GetPlaceName(Next) : SurveyMap::Kind(Next);
+            Color = ShieldColor;
+            Near = 8; // A tight approach to cover may need a very short leg.
+        }
         else if (Room->RewardChest.IsValid() && Room->RewardChest->CanInteract())
         {
             Goal = Room->RewardChest->GetActorLocation();
             Label = Room->RewardChest->GetTier()>=2 ? TEXT("金箱") : TEXT("宝箱");
             Height = 135;
-        }
-        else if (PC && PC->MapFloor==D->GetFloorNumber() && SurveyMap::NextStep(*D,PC->PinnedRoom)!=INDEX_NONE)
-        {
-            const int32 To = SurveyMap::NextStep(*D,PC->PinnedRoom);
-            const auto& Next = D->GetRooms()[To];
-            Goal = (Next.Center+Room->Center)*.5;
-            Label = Known(Next) ? D->GetPlaceName(Next) : SurveyMap::Kind(Next);
-            Color = ShieldColor;
-            Near = 60;
         }
         else if (Room->Type == ERogueliteRoomType::Boss && Room->EventMarker.IsValid() && !Room->EventMarker->IsHidden())
         {
@@ -325,7 +327,11 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
     FVector2D Mark;
     const auto Middle = LayoutSize*.5;
     const bool bAhead = ProjectHUD(Goal+FVector(0,0,Height), Mark);
-    const bool bInside=bAhead && Mark.X>95 && Mark.X<LayoutSize.X-95 && Mark.Y>150 && Mark.Y<LayoutSize.Y-193;
+    // The objective card and minimap occupy the upper corners even when
+    // the tracked goal grows to another line. Include the full caption.
+    const auto TopLimit=[this](double X){ return X<448 || X>LayoutSize.X-300 ? 184. : 150.; };
+    const bool bInside=bAhead && Mark.X>102 && Mark.X<LayoutSize.X-102 &&
+        Mark.Y>TopLimit(Mark.X)+(bOverSign?48.:0.) && Mark.Y<LayoutSize.Y-193;
     if (bInside)
     {
         if (!bOverSign)
@@ -338,8 +344,11 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
     {
         FVector2D Unit = bAhead ? (Mark-Middle).GetSafeNormal() : Direction((Goal-From).Rotation().Yaw - PlayerOwner->GetControlRotation().Yaw);
         if (Unit.IsNearlyZero()) Unit = {0,-1};
-        const double Scale = FMath::Min((Middle.X-92)/FMath::Max(.01,FMath::Abs(Unit.X)),(Middle.Y-165)/FMath::Max(.01,FMath::Abs(Unit.Y)));
-        Mark = Middle + Unit*Scale;
+        const double Side=(Middle.X-103)/FMath::Max(.01,FMath::Abs(Unit.X));
+        const double Vertical=FMath::Max(.01,FMath::Abs(Unit.Y));
+        const double Limit=Unit.Y>0 ? 195. : 154.;
+        Mark=Middle+Unit*FMath::Min(Side,(Middle.Y-Limit)/Vertical);
+        if (Mark.Y<TopLimit(Mark.X)) Mark=Middle+Unit*((Middle.Y-184.)/Vertical);
         ChevronHUD(Mark,Unit,10,Ink,6);
         ChevronHUD(Mark,Unit,10,Color,3);
     }
@@ -347,7 +356,7 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
     const float Span = FMath::Min(182.f,TextSpan(CaptionText,13,true)+18);
     // The gold 3D sign already marks the post. Keep the label above it
     // and leave the speaker, their face and the approach lane clear.
-    const float Offset=bInside && bOverSign?-62.f:16.f;
+    const float Offset=bInside && bOverSign?-62.f:Mark.Y>LayoutSize.Y-237?-48.f:16.f;
     RectHUD(Mark+FVector2D(-Span*.5,Offset), {Span,28}, Ink);
     FitText(CaptionText, Mark+FVector2D(0,Offset+4),Span-12,13,Color,true,true);
 }

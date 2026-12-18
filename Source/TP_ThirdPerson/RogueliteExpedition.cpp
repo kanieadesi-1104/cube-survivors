@@ -151,6 +151,18 @@ FString URogueliteJourney::TrackedGoal(const ARoguelitePlayerCharacter& Hero) co
     if (!IsRecording()) return {};
     const int32 Id=Active.Setup.Goal;
     if (Id<=0) return {};
+    if (Id>=RogueProfile::FirstTideGoal)
+    {
+        const auto* Game=GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+        const auto* D=Game?Game->GetDungeon():nullptr;
+        const auto Selected=Hero.GetRoute();
+        const TCHAR* State=Active.bGoalMet ? TEXT("达成") :
+            D && D->GetFloorNumber()>2 ? TEXT("已错过") :
+            Selected!=ERogueRoute::None && RogueProfile::TideGoal(Selected)!=Id ? TEXT("路线不符") :
+            Selected==ERogueRoute::None ? TEXT("首箱选路线") : TEXT("潮汐回廊");
+        return FString::Printf(TEXT("%s   ·   %s   %d/%d"),State,*RogueProfile::TideAction(Id),
+            Active.TideProgress,RogueProfile::TideTarget);
+    }
     if (Id>6)
     {
         const FString Prefix=Active.bGoalMet?TEXT("达成   "):TEXT("目标   ");
@@ -453,6 +465,21 @@ namespace RogueExpedition
         if (J->Active.Setup.Goal==12 && !(J->Profile.Relics&(1u<<Id))) J->Active.bGoalMet=true;
         J->Profile.Relics |= 1u << Id;
         J->bDirty = true;
+    }
+
+    void RouteUsed(ARoguelitePlayerCharacter* Hero)
+    {
+        auto* J=RogueJourney::Get(Hero);
+        if (!J || !J->IsRecording() || J->Active.Setup.Goal<RogueProfile::FirstTideGoal) return;
+        const auto* Mode=Hero->GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+        const auto* D=Mode?Mode->GetDungeon():nullptr;
+        if (!D || Mode->IsRunOver() || !J->Active.CountTideUse(D->GetFloorNumber(),Hero->GetRoute())) return;
+        J->bDirty=true;
+        if (J->Active.bGoalMet)
+        {
+            RogueSession::Remember(*J,TEXT("潮汐目标达成    ")+RogueProfile::TideAction(J->Active.Setup.Goal));
+            Sound(Hero,TEXT("Upgrade"));
+        }
     }
 
     void Trial(const UObject* C, int32 Id, int32 Count)

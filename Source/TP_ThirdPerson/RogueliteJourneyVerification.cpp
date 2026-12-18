@@ -416,6 +416,31 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Shot(TEXT("defeat")); Next(42,.64); break;
     case 42:
     {
+        const int32 Goal=RogueProfile::TideGoal(Hero->GetRoute());
+        if (Goal!=INDEX_NONE)
+        {
+            const int32 Row=bEnding ? 7 : 6;
+            PC->FocusPage(Row);
+            const auto& Original=Journey->Active;
+            const int32 Prior=Original.Setup.Goal;
+            const int32 Count=Journey->Profile.History.Num();
+            const bool bAvailable=PC->Page && PC->Page->Items.IsValidIndex(Row) &&
+                PC->Page->Items[Row].Title.Contains(TEXT("下次目标"));
+            Check(bAvailable,TEXT("result offers the actual route as a next objective"));
+            if (!bAvailable) { Next(113); break; }
+            TapJourney(EKeys::Enter);
+            FExpeditionProfile Reopened;
+            const bool bRead=FRogueProfileStore().Read(Journey->Slot,Reopened)==FRogueProfileStore::ELoad::Ready;
+            Check(bRead && Reopened.Setup.Goal==Goal && Journey->Profile.Setup.Goal==Goal &&
+                Reopened.History.Num()==Count && Count>0 && Reopened.History[0].Setup.Goal==Prior &&
+                Reopened.History[0].Id==Original.Id && Original.Setup.Goal==Prior,
+                TEXT("tracking a next-run action never rewrites history or grants progress"));
+            Shot(TEXT("next-goal"));
+        }
+        Next(113,.37); break;
+    }
+    case 113:
+    {
         PC->FocusPage(4);
         TapJourney(EKeys::Enter);
         Check(PC->Page && PC->Page->Title==TEXT("档案馆"),TEXT("the result opens this profile's archive"));

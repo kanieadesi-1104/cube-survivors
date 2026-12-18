@@ -266,6 +266,11 @@ void ARogueliteHUD::DrawCamp(const ARoguelitePlayerCharacter* Hero) const
     static const TCHAR* Signs[]={TEXT("剑士"),TEXT("枪手"),TEXT("出发"),TEXT("任务台"),TEXT("工坊"),TEXT("档案馆"),TEXT("观景台")};
     struct FSite { int32 Id; double Range; FVector2D Point; };
     TArray<FSite,TInlineAllocator<7>> Sites;
+    // Keep the practice board, its counter target and the enemy silhouette
+    // clear. Nearby facilities remain identifiable when walking up to them.
+    const auto* Practice=J?J->PracticeTarget.Get():nullptr;
+    FVector2D Partner;
+    const bool bRehearsal=Practice && ProjectHUD(Practice->GetActorLocation(),Partner);
     for (TActorIterator<ARogueliteCampStation> It(GetWorld());It;++It)
     {
         const int32 Id=It->GetKind();
@@ -274,6 +279,9 @@ void ARogueliteHUD::DrawCamp(const ARoguelitePlayerCharacter* Hero) const
         if (Id<0 || Id>=7 || Range>2020 || !ProjectHUD(It->GetActorLocation()+FVector(0,0,Id==2?181:Id>=3?222:165),At)) continue;
         if (At.X<53 || At.X>LayoutSize.X-53 || At.Y<62 || At.Y>LayoutSize.Y*.68 ||
             (At.X<335 && At.Y<119) || (At.X>LayoutSize.X-204 && At.Y<88)) continue;
+        if (bRehearsal && Range>275 &&
+            ((FMath::Abs(At.X-Partner.X)<158 && At.Y>Partner.Y-190 && At.Y<Partner.Y+100) ||
+             (At.Y<115 && FMath::Abs(At.X-LayoutSize.X*.5)<320))) continue;
         Sites.Add({Id,Range,At});
     }
     Sites.Sort([](const FSite& A,const FSite& B){return A.Range<B.Range;});

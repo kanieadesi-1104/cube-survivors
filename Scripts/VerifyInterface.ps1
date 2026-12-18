@@ -44,7 +44,7 @@ foreach ($i in 0,1) {
     $body=if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw -Encoding utf8 }else{''}
     $complete=[regex]::Match($body,"INTERFACE COMPLETE process=$i cases=(\d+) failures=0\b")
     $bad=@([regex]::Matches($body,'(INTERFACE FAIL|Fatal error:|Assertion failed:|Handled ensure|Unhandled Exception)[^\r\n]*')|ForEach-Object Value)
-    $min=if ($i) {9} else {23}
+    $min=if ($i) {11} elseif ($Rendered) {39} else {35}
     $count=[regex]::Matches($body,"INTERFACE PASS process=$i ").Count
     if (!$complete.Success -or $count -lt $min -or $count -ne [int]$complete.Groups[1].Value) {$bad+="Incomplete interface assertions in process $i"}
     if ($timeout -or $child.ExitCode -or $body -notmatch 'LogExit: Exiting\.') { $bad+="Unclean exit for process $i" }
@@ -67,5 +67,5 @@ if ($Rendered) {
 }
 $proof.Passed=$proof.Runs.Count -eq 2 -and !$proof.Failures.Count
 $proof|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $path 'Interface.json') -Encoding utf8
-$proof.Runs | Format-Table Process,Count,Elapsed,Summary,Look -Wrap
+$proof.Runs | ForEach-Object { [pscustomobject]$_ } | Format-Table Process,Count,Elapsed,Summary,Look -Wrap
 if (!$proof.Passed) { $proof.Failures;throw 'Interface audit failed' }

@@ -81,6 +81,7 @@ if ($Rendered) {
     if ($Ending) {
         $required+=@('second-chapter','third-chapter','axis-launch','locked-1','locked-2','locked-3','ending-axis','ending-silence','ending-mill','ending-bridges','ending-helm','ending-chart','victory','credits','route-book','practice-wedge','practice-response','practice-ring')
     } else { $required+=@('last-hit','rescue-hook','rescue-lift','defeat') }
+    if (!$ReturnAfterGuardian) { $required+='next-goal' }
     $missing=@($required | Where-Object { "$_.png" -notin $result.Images })
     if ($missing.Count) {
         $passed=$false
