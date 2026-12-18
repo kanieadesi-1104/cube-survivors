@@ -87,8 +87,9 @@ FString ARogueliteDungeon::GetInteractionHint() const
 
 FString ARogueliteDungeon::GetObjectiveText() const
 {
-    if (!bStarted || !Rooms.IsValidIndex(CurrentRoomId)) return {};
+    if (!Rooms.IsValidIndex(CurrentRoomId)) return {};
     const FRogueliteRoom& Room = Rooms[CurrentRoomId];
+    if (!bStarted && Room.Type!=ERogueliteRoomType::Event && Room.Type!=ERogueliteRoomType::Shop) return {};
     const auto* Player = HeroInRoom(CurrentRoomId);
     if (TrialRoom != INDEX_NONE) return TEXT("试用中，交互或离开归还");
     if (IsEventRunning())
@@ -293,8 +294,7 @@ void ARogueliteDungeon::DamageEscort(ARogueliteEnemy* Source)
     if (auto* Player = HeroInRoom(ActiveRoomId))
         Player->SetStatusMessage(EscortHealth>0 ? FString::Printf(TEXT("记录员受击 · 耐久 %d / 3"),EscortHealth) :
             FString(TEXT("记录员已撤离 · 清理余敌")));
-    auto& Room = Rooms[ActiveRoomId];
-    if (EscortHealth == 0 && Room.EventActor.IsValid()) Room.EventActor->SetActorHiddenInGame(true);
+    SetEventMarker(Rooms[ActiveRoomId]);
 }
 
 void ARogueliteDungeon::TickEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player, float DeltaSeconds)
@@ -324,6 +324,7 @@ void ARogueliteDungeon::TickEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacte
         if (bGrounded && EventStep < 3 && FVector::Dist2D(Pos,RogueRegion::BridgePoint(Room,EventStep+1)) < 207)
         {
             ++EventStep;
+            SetEventMarker(Room);
             RogueExpedition::Sound(this,TEXT("Upgrade"),Pos);
             ARoguelitePresentation::Pulse(GetWorld(),RogueRegion::BridgePoint(Room,EventStep),172,FLinearColor(.2f,.96f,.53f));
         }
@@ -337,7 +338,8 @@ void ARogueliteDungeon::TickEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacte
         {
             HoldTime = FMath::Min(16.f,HoldTime+DeltaSeconds);
             bEventWon = HoldTime >= 16;
-            if (Room.EventActor.IsValid()) Room.EventActor->SetActorLocation(Target+FVector(0,0,3*FMath::Sin(HoldTime*11)));
+            if (Room.EventActor.IsValid() && GetEscortLocation(Target))
+                Room.EventActor->SetActorLocation(Target+FVector(0,0,3*FMath::Sin(HoldTime*11)));
         }
         break;
     }

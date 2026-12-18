@@ -2,7 +2,6 @@
 #include "RogueliteDungeon.h"
 #include "RogueliteRegionPlans.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "HAL/IConsoleManager.h"
 
 namespace RogueRegionArt
 {
@@ -14,44 +13,6 @@ namespace RogueRegionArt
         const FColor Deep(27,61,80), Blue(47,91,112), Verdigris(57,132,137), Ivory(199,192,150);
         const FColor Brass(187,141,74), Beam(97,75,64), Sail(169,87,64), Wick(238,188,93);
         const FColor Coal(47,46,53), Steel(88,79,77), Rust(144,72,51), Alloy(179,109,62), Melt(229,130,61);
-
-        bool FineDetail()
-        {
-            static IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
-            return !Quality || Quality->GetInt()>0;
-        }
-
-        // Positive X points out of the room. Y follows the wall. Localising
-        // the brush keeps portal clearance independent of the map's rotation.
-        struct FBrush
-        {
-            TArray<FBlock>& Parts;
-            FVector Origin;
-            FRotator Turn{FRotator::ZeroRotator};
-
-            void Put(double X,double Y,double Z,double W,double D,double H,FColor Color,
-                double Roll=0,double Yaw=0,float Light=0) const
-            {
-                Parts.Add(FBlock{Origin+Turn.RotateVector(FVector(X,Y,Z)),FVector(W,D,H),
-                    FRotator(0,Turn.Yaw+Yaw,Roll),Color,Light});
-            }
-            void Bar(FVector From,FVector To,double Depth,double Width,FColor Color) const
-            {
-                const FVector Axis = Turn.RotateVector(To-From);
-                Parts.Add(FBlock{Origin+Turn.RotateVector((From+To)*.5),FVector(Axis.Size(),Depth,Width),
-                    Axis.Rotation(),Color});
-            }
-            void Arch(double X,double Y,double Z,double Radius,int32 Count,int32 Pieces,FColor Tint,
-                double Depth,double Width) const
-            {
-                for (int32 I=0;I<Pieces;++I)
-                {
-                    const double Angle = (I+.5)*2.*PI/Count;
-                    Put(X,Y+Radius*FMath::Cos(Angle),Z+Radius*FMath::Sin(Angle),Depth,
-                        Width,2.05*Radius*FMath::Tan(PI/Count),Tint,-FMath::RadiansToDegrees(Angle));
-                }
-            }
-        };
 
         // Very low relief, with hard seams only on the metal and dressed stone.
         // The spaces between the courses show the darker bed, not the base mesh.
@@ -104,7 +65,7 @@ namespace RogueRegionArt
 
         // Shadows in the vegetation are hand-coloured instead of depending on
         // small, flickering dynamic shadows at the player's feet.
-        void Bank(const FBrush& B,double Reach,int32 Sign,FRandomStream& Noise)
+        void Bank(const FBrush& B,const FBrush& Chips,double Reach,int32 Sign,FRandomStream& Noise)
         {
             const double Y=Sign*Reach*Noise.FRandRange(.52f,.86f);
             const double X=-Noise.FRandRange(96,171);
@@ -117,11 +78,10 @@ namespace RogueRegionArt
                 B.Put(U,V,Size*.35,Size*1.3,Size,Size*.72,J%2 ? Pine : FColor(56,84,64),0,14*J);
                 B.Put(U-2,V,Size*.755,Size,Size*.72,Size*.18,J%2 ? Leaf : FColor(92,112,72),0,14*J);
             }
-            if (!FineDetail()) return;
             for (int32 I=0;I<10;++I)
             {
                 const double U=X-Noise.FRandRange(55,206), V=Y+Noise.FRandRange(-114,118);
-                B.Put(U,V,3.4,Noise.FRandRange(14,33),Noise.FRandRange(7,18),1.9,
+                Chips.Put(U,V,3.4,Noise.FRandRange(14,33),Noise.FRandRange(7,18),1.9,
                     I%3 ? FColor(70,89,59) : FColor(127,122,65),0,49*I);
             }
         }
@@ -190,6 +150,16 @@ namespace RogueRegionArt
             case 0: case 10:
                 BrokenGate(B,A,Scene==0 ? 0 : 171);
                 Tree(B,-A-237,386,.82,-1);
+                if (Scene==0)
+                {
+                    // The entry road looks through the breach at the same
+                    // two brass collars as the hammer in the guardian court.
+                    B.Bar(FVector(129,-106,548),FVector(129,16,1061),75,71,Cedar);
+                    B.Put(129,12,1036,173,435,151,Slate,13);
+                    B.Put(121,14,1084,191,447,51,Ashlar,13);
+                    for (int32 S : {-1,1})
+                        B.Put(125,12+S*143,1039-S*33,212,36,178,Brass,13);
+                }
                 break;
             case 1:
                 for (int32 S : {-1,1})
@@ -662,12 +632,38 @@ namespace RogueRegionArt
         }
     }
 
+    // Sluices share the blocking dam's orientation and sit on its broad
+    // face. The special cross-channel piers drain just beside the bridge.
+    static FBrush Outfall(TArray<FBlock>& Parts,FVector Origin,const RogueRegion::FFeature& Dam)
+    {
+        const bool AlongX=Dam.Size.X>Dam.Size.Y;
+        const FRotator Turn(0,AlongX ? (Dam.Base.Y<0 ? 90 : -90) : (Dam.Base.X<0 ? 0 : 180),0);
+        FVector Position=Origin+Dam.Base+Turn.Vector()*(AlongX ? Dam.Size.Y*.5 : Dam.Size.X*.5);
+        if (Dam.Base.Y==0.) Position.Y+=Dam.Base.X<0 ? -277 : 277;
+        return FBrush{Parts,Position,Turn};
+    }
+
     void Compose(const TArray<FRogueliteRoom>& Rooms,const FRogueliteRoom& Site,int32 Floor,
-        int32 Seed,TArray<FBlock>& Surface,TArray<FBlock>& Outline)
+        int32 Seed,TArray<FBlock>& Surface,TArray<FBlock>& Outline,TArray<FBlock>& Detail)
     {
         if (Floor<1 || Floor>3 || Site.Neighbors.IsEmpty()) return;
         FRandomStream Noise(int32(uint32(Seed) ^ (uint32(Site.Id+1)*0x7f4a7c15u) ^ uint32(Floor*1943)));
         Bed(FBrush{Surface,Site.Center},Site,Floor,Noise);
+        if (Floor==2)
+        {
+            for (const auto& Dam : RogueRegion::Features(Floor,Site))
+            {
+                if (Dam.Type!=RogueRegion::EFeature::Dam) continue;
+                const FBrush B=Outfall(Detail,Site.Center,Dam);
+                const double Height=Dam.Size.Z-47;
+                B.Put(9,0,Height,22,131,39,Deep);
+                B.Put(14,0,Height+21,34,141,9,Brass);
+                for (int32 Lane=-2; Lane<=2; ++Lane)
+                    B.Put(21,Lane*18,Height*.5,9,16,Height,Lane%2 ? Verdigris : FColor(65,149,163));
+                for (int32 S : {-1,1}) B.Put(17,S*54,Height-13,29,12,58,Steel);
+                B.Put(33,0,5,51,106,3,FColor(95,162,166));
+            }
+        }
         FVector Forward=(Rooms[Site.Neighbors[0]].Center-Site.Center).GetSafeNormal2D();
         if (Site.Type!=R::Start) Forward=-Forward;
         const int32 Scene = Feature(Site);
@@ -679,6 +675,7 @@ namespace RogueRegionArt
             const double Span = Face%2 ? Site.HalfExtent.X : Site.HalfExtent.Y;
             const FVector Rim=Site.Center+Out*Distance;
             const FBrush B{Outline,Rim,Turn};
+            const FBrush Trim{Detail,Rim,Turn};
             const bool Front=FVector::DotProduct(Forward,Out)>.9;
             const bool Neighbor=Rooms.ContainsByPredicate([&](const FRogueliteRoom& Other)
                 { return FVector::DistSquared2D(Other.Center,Site.Center+Out*RogueRegion::Spacing)<1; });
@@ -694,19 +691,19 @@ namespace RogueRegionArt
             if (Site.Type!=R::Passage)
             {
                 const int32 Hand=(Face+Site.Id)%2 ? 1 : -1;
-                Relief(B,Floor,(Face+Scene+Site.Id)%3,Hand*Span*.476);
+                Relief((Face+Site.Id)%2 ? Trim : B,Floor,(Face+Scene+Site.Id)%3,Hand*Span*.476);
             }
             if (!Neighbor && Site.Type!=R::Passage)
             {
                 const int32 Sign=((Face+Site.Id)%2) ? -1 : 1;
                 Hinterland(B,Floor,Span,Sign,Noise);
-                if (FineDetail() && Front) Hinterland(B,Floor,Span,-Sign,Noise);
+                if (Front) Hinterland(Trim,Floor,Span,-Sign,Noise);
             }
             if (Floor==1 && Site.Type!=R::Passage)
             {
                 for (int32 Sign : {-1,1})
                 {
-                    Bank(FBrush{Surface,Rim,Turn},Span,Sign,Noise);
+                    Bank(FBrush{Surface,Rim,Turn},Trim,Span,Sign,Noise);
                     const double Canopy = Sign*Span*(.51+.04*((Site.Id+Face)%5));
                     B.Put(-74,Canopy,501,91,205,43,Pine);
                     B.Put(-69,Canopy-34*Sign,531,89,161,24,Leaf);
@@ -739,25 +736,49 @@ namespace RogueRegionArt
             return FTransform(FRotator(13,Index*71,14),At,FVector(.054,.048,.102)*Size);
         }
 
-        void Ripple(const FBrush& B,double X,double Y,int32 Index)
+        void Ripple(const FBrush& B,double X,double Y,int32 Index,double Time)
         {
             // Warmer broken lines represent the lit glass. The longer blue
             // facets on either side echo the brass housing and pier.
             for (int32 J=-3;J<=3;++J)
             {
-                const double Width=112-17*FMath::Abs(J);
-                const double V=Y+J*19;
-                const double U=X+14*FMath::Sin(Index+J*1.8);
+                const double Wave=Index+J*1.8+Time*1.75;
+                const double Width=112-17*FMath::Abs(J)+11*FMath::Sin(Wave);
+                const double V=Y+J*19+2.8*FMath::Sin(Wave*1.7);
+                const double U=X+14*FMath::Sin(Wave);
                 B.Put(U,V,4.03,Width,10,1.02,FMath::Abs(J)>1 ? FColor(68,130,137) :
-                    J==0 ? FColor(166,147,89) : FColor(107,136,115),0);
+                    J==0 ? FColor(192,160,91) : FColor(107,136,115),0);
+            }
+        }
+
+        void WaterMotion(const FRogueliteRoom& Site,TArray<FBlock>& Parts,const FVector& Origin,double Time)
+        {
+            const FBrush Marks{Parts,Origin};
+            int32 Index=0;
+            for (int32 S : {-1,1}) for (int32 End : {-1,1})
+                Ripple(Marks,End*.747*Site.HalfExtent.X,S*.598*Site.HalfExtent.Y,Index++,Time);
+            for (const auto& F : RogueRegion::Features(2,Site))
+            {
+                if (F.Type!=RogueRegion::EFeature::Dam && F.Type!=RogueRegion::EFeature::Quay) continue;
+                const double Y=FMath::Clamp(FMath::Abs(F.Base.Y)+F.Size.Y*.5+85,351.,.61*Site.HalfExtent.Y);
+                Ripple(Marks,F.Base.X,F.Base.Y<0 ? -Y : Y,Index++,Time);
+                if (F.Type!=RogueRegion::EFeature::Dam) continue;
+                const FBrush B=Outfall(Parts,Origin,F);
+                for (int32 Lane=-2; Lane<=2; ++Lane)
+                {
+                    const double T=FMath::Fmod(Time*(.89+.07*Lane)+.41*(Lane+3)+Index,1.);
+                    const double Fall=.37*T+.63*T*T;
+                    B.Put(27+4*Fall,Lane*18,14+(F.Size.Z-66)*(1-Fall),5,12,
+                        3+21*FMath::Sin(PI*T),FColor(141,206,204));
+                    B.Put(39+12*T,Lane*19,7.82,8+12*T,14,1.8,FColor(98,171,180));
+                }
             }
         }
     }
 
     void MovingDetails(const FRogueliteRoom& Site,int32 Floor,TArray<FBlock>& Parts)
     {
-        if (Floor<1 || Floor>3 || Site.Type==R::Passage || !FineDetail()) return;
-        const FBrush Marks{Parts,Site.Center};
+        if (Floor<1 || Floor>3 || Site.Type==R::Passage) return;
         if (Floor==1)
         {
             for (int32 Face=0;Face<4;++Face)
@@ -778,19 +799,7 @@ namespace RogueRegionArt
                 }
             }
         }
-        else if (Floor==2)
-        {
-            int32 Index=0;
-            for (int32 S : {-1,1})
-                for (int32 End : {-1,1}) Ripple(Marks,End*.713*Site.HalfExtent.X,S*.598*Site.HalfExtent.Y,Index++);
-            for (const auto& F : RogueRegion::Features(Floor,Site))
-            {
-                if (F.Type!=RogueRegion::EFeature::Dam && F.Type!=RogueRegion::EFeature::Quay) continue;
-                const double X=F.Base.X;
-                const double Y=FMath::Clamp(FMath::Abs(F.Base.Y)+F.Size.Y*.5+85,351.,.61*Site.HalfExtent.Y);
-                Ripple(Marks,X,F.Base.Y<0 ? -Y : Y,Index++);
-            }
-        }
+        else if (Floor==2) WaterMotion(Site,Parts,Site.Center,Site.Id);
         else
         {
             for (int32 I=0;I<20;++I)
@@ -804,24 +813,29 @@ namespace RogueRegionArt
 
     void Animate(AActor& Group,const FRogueliteRoom& Site,int32 Floor,float Time,float Delta)
     {
-        const bool Enabled = FineDetail();
-        if (Group.IsHidden()==Enabled) Group.SetActorHiddenInGame(!Enabled);
-        if (!Enabled) return;
+        if (Delta<=0.f || Group.IsHidden()) return;
         const double Cycle=Time+Site.Id;
-        if (Floor==3)
+        if (Floor==2 || Floor==3)
         {
             // One batched update for the occupied room, at most 24 Hz.
             if (FMath::FloorToInt(Time*24)==FMath::FloorToInt((Time-Delta)*24)) return;
             auto* Mesh=Group.FindComponentByClass<UInstancedStaticMeshComponent>();
             if (!Mesh) return;
-            TArray<FTransform,TInlineAllocator<20>> Next;
-            for (int32 I=0;I<Mesh->GetInstanceCount();++I) Next.Add(EmberAt(Site,I,Cycle));
+            TArray<FTransform,TInlineAllocator<96>> Next;
+            if (Floor==2)
+            {
+                TArray<FBlock> Stream;
+                Stream.Reserve(Mesh->GetInstanceCount());
+                WaterMotion(Site,Stream,FVector::ZeroVector,Cycle);
+                if (Stream.Num()!=Mesh->GetInstanceCount()) return;
+                for (const auto& Piece : Stream) Next.Emplace(Piece.Facing,Piece.Where,Piece.Size/100.);
+            }
+            else for (int32 I=0;I<Mesh->GetInstanceCount();++I) Next.Add(EmberAt(Site,I,Cycle));
             Mesh->BatchUpdateInstancesTransforms(0,TArrayView<const FTransform>(Next.GetData(),Next.Num()),false,true,true);
             return;
         }
         const double Breeze=FMath::Sin(Cycle*1.7)+.41*FMath::Sin(Cycle*3.2+1.7);
-        const FVector Offset=Floor==1 ? FVector(3*Breeze,2*Breeze,2.7*FMath::Sin(Cycle)) :
-            FVector(8*Breeze,4*FMath::Sin(Cycle*2.1),.10*FMath::Sin(Cycle*1.9));
+        const FVector Offset(3*Breeze,2*Breeze,2.7*FMath::Sin(Cycle));
         Group.SetActorLocationAndRotation(Site.Center+Offset,FRotator(0,.15*Breeze,0));
     }
 }

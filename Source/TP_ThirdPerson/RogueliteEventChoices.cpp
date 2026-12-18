@@ -56,6 +56,7 @@ void ARogueliteDungeon::PrepareEventChoices(FRogueliteRoom& Room, ARoguelitePlay
     case 0: case 4:
         Room.Choices[0] = RogueRegion::PickWeapon(Player,Stream);
         Room.Choices[1] = RogueRegion::PickWeapon(Player,Stream,Room.Choices[0]);
+        if (Room.EventId==0) SetEventMarker(Room);
         break;
     case 2: case 3:
         Room.Choices[0] = RogueRegion::PickCircuit(Player,Stream,true);

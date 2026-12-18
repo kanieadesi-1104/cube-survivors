@@ -99,6 +99,7 @@ void ARogueliteRoomDoor::Tick(float DeltaSeconds)
 ARogueliteDungeon::ARogueliteDungeon()
 {
     PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bTickEvenWhenPaused = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
 }
 
@@ -111,7 +112,7 @@ void ARogueliteDungeon::Generate(ARogueliteGameMode* OwnerMode, int32 Seed)
     RunSeed = Seed;
     FloorNumber = FMath::Clamp(RogueExpedition::StartRegion(this), 1, GetTotalFloors());
     Depth = FMath::Clamp(RogueExpedition::Depth(this), 0, 5);
-    GenerateFloor(FParse::Param(FCommandLine::Get(), TEXT("fallbackmap")));
+    GenerateFloor(!UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("fallbackmap")));
 }
 
 void ARogueliteDungeon::GenerateFloor(bool bForceFallback)
@@ -202,7 +203,7 @@ void ARogueliteDungeon::BuildGeometry()
     static constexpr float Energy[]={2.48f,2.29f,2.14f,2.46f};
     static const FColor Day[]={{255,242,208},{199,232,255},{255,196,152},{239,219,255}};
     static const FColor Bounce[]={{168,208,255},{255,226,191},{136,164,255},{145,201,255}};
-    static constexpr float Exposure[]={.55f,.5f,.64f,.54f};
+    static constexpr float Exposure[]={.55f,.5f,.94f,.54f};
     const int32 Area=FMath::Clamp(FloorNumber-1,0,3);
     // Lighting the lanes manually prevents the camera from washing out the
     // floor as it emerges from a gate and keeps warnings stable while aiming.
@@ -244,7 +245,7 @@ void ARogueliteDungeon::BuildGeometry()
         Source->SetMobility(EComponentMobility::Movable);
         Source->SetCastShadows(false);
         Source->SetLightColor(FLinearColor(Bounce[Area]));
-        Source->SetIntensity(Area==2?1.42f:1.12f);
+        Source->SetIntensity(Area==2?1.75f:1.12f);
         Geometry.Add(Fill);
     }
     FBox Extents(ForceInit);
@@ -272,7 +273,7 @@ void ARogueliteDungeon::StartRun()
     {
         DestroyFloor();
         FloorNumber = RequestedFloor;
-        GenerateFloor(FParse::Param(FCommandLine::Get(),TEXT("fallbackmap")));
+        GenerateFloor(!UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(),TEXT("fallbackmap")));
     }
     Depth = FMath::Clamp(RogueExpedition::Depth(this),0,5);
     bStarted = true;
@@ -302,6 +303,12 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if (!bStarted || !Mode) return;
+    if (GetWorld()->IsPaused())
+    {
+        // Only the non-interactive backdrop follows real time in a menu.
+        TickScenery(0.f);
+        return;
+    }
     auto* Player=Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
     if (!Player || Player->IsDead() || Mode->IsRunOver())
     {
@@ -460,6 +467,7 @@ void ARogueliteDungeon::ActivateRoom(int32 RoomId, ARoguelitePlayerCharacter* Pl
 
     ResetHazards();
     Player->BeginCombatRoom(Room.Type == ERogueliteRoomType::Combat && !Room.bElite);
+    if (auto* J=RogueJourney::Get(this); J && J->IsRecording()) J->BeginTrials(FloorNumber,RoomId);
     ActiveRoomId=RoomId; Room.State=ERogueliteRoomState::Sealing; Room.PendingEnemies=Room.EnemyCount;
     Room.bDeploymentComplete=false; Room.FailureReason.Empty(); StateElapsed=0;
     UpdateDoors(); Player->SetStatusMessage(TEXT("房门正在升起 · 准备战斗"));
@@ -669,7 +677,7 @@ bool ARogueliteDungeon::FindPressurePoint(const FRogueliteRoom& Room, int32 Inde
         }
         if (!bFound) return false;
     }
-    if (FParse::Param(FCommandLine::Get(), TEXT("v8telemetry")))
+    if (!UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("v8telemetry")))
         UE_LOG(LogTemp, Display, TEXT("V8_FORMATION floor=%d room=%d wave=%d type=%d staged=%d source=%s distance=%.1f slot=%d lead=%d originalPath=%.1f path=%.1f approach=%.2f"),
             FloorNumber, Room.Id, Room.WaveNumber, int32(Type), int32(bStaging), bAuthored ? TEXT("authored") : TEXT("navigation"),
             FVector::Dist2D(OutLocation, Anchor), Index, int32(bVanguard), OriginalPathLength, FinalPath, FMath::Max(0., FinalPath - AttackRange) / Speed);
@@ -979,6 +987,7 @@ void ARogueliteDungeon::OnBossLootCollected()
 }
 void ARogueliteDungeon::DestroyFloor()
 {
+    ARoguelitePresentation::ResetTransientEffects(GetWorld());
     ResetHazards();
     for (const auto& Room : Rooms)
         for (const auto& Foe : Room.Enemies) if (Foe.IsValid()) Foe->Destroy();
@@ -1004,6 +1013,8 @@ void ARogueliteDungeon::DestroyFloor()
     TrialRoom = ActiveRoomId = INDEX_NONE;
     CurrentRoomId = 0;
     SceneryClock = 0;
+    RegionAmbientClock = 0;
+    bSceneryDetailed = true;
 }
 
 void ARogueliteDungeon::AdvanceFloor(ARoguelitePlayerCharacter* Player)
@@ -1016,7 +1027,7 @@ void ARogueliteDungeon::AdvanceFloor(ARoguelitePlayerCharacter* Player)
     ++FloorNumber;
     bForgeEligible = false;
     for (int32 I=0; I<18; ++I) bForgeEligible |= Player->GetCircuitRank(I) == 1;
-    GenerateFloor(FParse::Param(FCommandLine::Get(),TEXT("fallbackmap")));
+    GenerateFloor(!UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(),TEXT("fallbackmap")));
     Player->GetCharacterMovement()->StopMovementImmediately();
     Player->SetActorLocation(FVector(0,0,100), false, nullptr, ETeleportType::TeleportPhysics);
     StartRun();
@@ -1158,6 +1169,7 @@ bool ARogueliteDungeon::ValidateNavigation() const
 }
 bool ARogueliteDungeon::DebugFailNextDeployment()
 {
-    if(!FParse::Param(FCommandLine::Get(),TEXT("dungeonverify")) && !FParse::Param(FCommandLine::Get(),TEXT("dungeonfaults"))) return false;
+    if (UE_BUILD_SHIPPING || (!FParse::Param(FCommandLine::Get(),TEXT("dungeonverify")) &&
+        !FParse::Param(FCommandLine::Get(),TEXT("dungeonfaults")))) return false;
     bFailNextDeployment=true; return true;
 }

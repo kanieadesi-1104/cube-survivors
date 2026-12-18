@@ -255,8 +255,27 @@ void ARogueliteCampaignVerification::ObserveCore(ARogueliteEnemy* Core)
         Check(Locked==HeldWedges+1 && Core->GetBossPhase()==FMath::Min(3,Locked+1) && !Mode->IsRunOver(),
             FString::Printf(TEXT("one full E hold locked wedge %d, previous progress intact"),Locked));
         HeldWedges = Locked;
-        Delay = StepAge+.10f;
+        Delay = StepAge+.47f;
         return;
+    }
+    if (Locked>0 && Delay>0)
+    {
+        int32 Sectors=0, Docked=0;
+        bool Accurate=true;
+        for (const auto& Part : Dungeon->MovingProps)
+        {
+            auto* Actor=Part.Actor.Get();
+            if (!Actor || !Actor->ActorHasTag(TEXT("AtriumFragment"))) continue;
+            ++Sectors;
+            const bool Joined=Actor->ActorHasTag(TEXT("AtriumDocked"));
+            const double Angle=(Part.Home-Dungeon->Rooms[0].Center).Rotation().Yaw;
+            const int32 Required=FMath::Abs(Angle)<60 ? 3 : Angle<0 ? 1 : 2;
+            Accurate &= (Required<=Locked)==Joined && Actor->GetActorLocation().Equals(Part.Home,.1)==Joined;
+            Docked+=Joined;
+        }
+        Check(Accurate && Sectors==12 && Docked==Locked*4,
+            FString::Printf(TEXT("atrium ring locks=%d joined=%d/%d"),Locked,Docked,Sectors));
+        Delay=0;
     }
     if (Locked == 3)
     {

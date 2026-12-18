@@ -9,14 +9,42 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
 
 namespace
 {
     const FName PavingBatch(TEXT("RegionPaving"));
     const FName VistaBatch(TEXT("RegionVista"));
     const FName AmbientBatch(TEXT("RegionAmbient"));
+    const FName StreamBatch(TEXT("RegionCurrent"));
     const FName GatewayBatch(TEXT("RegionGateway"));
+    const FName DetailBatch(TEXT("RegionDetail"));
+    const FName ServiceBatch(TEXT("RegionService"));
+    const FName BladeRack(TEXT("TrialBlades"));
+    const FName RifleRack(TEXT("TrialRifles"));
+    const FName ElitePlaque(TEXT("EliteTrailMarker"));
+    const FName EventPlaque(TEXT("EventTrailMarker"));
+    const FName MainPlaque(TEXT("MainTrailMarker"));
+    const FName SidePlaque(TEXT("SideTrailMarker"));
+    const FName AxisFragment(TEXT("AtriumFragment"));
+    const FName AxisDocked(TEXT("AtriumDocked"));
+    const FName EscortTicks[] = {TEXT("EscortShield1"),TEXT("EscortShield2"),TEXT("EscortShield3")};
+
+    FVector BridgeBeacon(const FRogueliteRoom& Room, int32 Visited)
+    {
+        if (Room.EventState!=ERogueEventState::Running)
+            return RogueRegion::ServicePoint(Room)+FVector(0,0,269);
+        const int32 Next=FMath::Clamp(Visited+1,1,4);
+        return RogueRegion::BridgePoint(Room,Next)+FVector(0,0,Next==4 ? 176 : 109);
+    }
+
+    bool WantsSceneryDetail()
+    {
+        static const auto* Effects=IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
+        return !Effects || Effects->GetInt()>0;
+    }
 
     // Decorative batches never block combat traces. Large overhangs shorten the
     // spring arm instead of letting the camera enter a tree crown or awning.
@@ -54,9 +82,15 @@ namespace
         void Add(const TCHAR* Shape, FVector Position, FVector Dimensions, FRotator Rotation,
                  FColor Paint, FName GroupTag = NAME_None, float Light = 0.f)
         {
+            const bool bService = GroupTag==ServiceBatch || GroupTag==BladeRack || GroupTag==RifleRack;
             const bool bDressing = GroupTag==PavingBatch || GroupTag==VistaBatch || GroupTag==AmbientBatch ||
-                GroupTag==GatewayBatch;
-            const bool bCamera = !bDressing && Dimensions.GetMax() >= 270 && Dimensions.Z >= 85 &&
+                GroupTag==GatewayBatch || GroupTag==DetailBatch || GroupTag==AxisFragment || bService;
+            // Looking away from a portal can place the lens behind its sign.
+            // Probe the whole backing plate once. Fine glyphs, blade tips and
+            // the floor arrows stay out of both camera and gameplay queries.
+            const bool bSign = Dimensions.Y>=150 && Dimensions.Z>=100 &&
+                (GroupTag==ElitePlaque || GroupTag==EventPlaque || GroupTag==MainPlaque || GroupTag==SidePlaque);
+            const bool bCamera = !bDressing && (bSign || (Dimensions.GetMax() >= 270 && Dimensions.Z >= 85)) &&
                 Owner->GetRootComponent()->GetMobility()==EComponentMobility::Static;
             const FString Key = FString::Printf(TEXT("%s.%s.%d"), Shape, *GroupTag.ToString(),int32(bCamera));
             FBatch& Batch = Groups.FindOrAdd(Key);
@@ -81,6 +115,7 @@ namespace
                     // out of the shadow cascades and the spring arm.
                     Group->SetCastShadow(false);
                     Group->SetCullDistances(0,GroupTag==VistaBatch ? 23500 : GroupTag==PavingBatch ? 16100 : 9400);
+                    if (GroupTag==DetailBatch) Group->SetVisibility(WantsSceneryDetail());
                 }
                 Group->SetStaticMesh(Mesh);
                 if (bCamera)
@@ -96,7 +131,11 @@ namespace
             }
             Batch.Transforms.Emplace(Rotation,Position,Dimensions/100.);
             const FLinearColor Tint(Paint);
-            const float Glow = Light+(bDressing ? .006f : .024f);
+            // A small baked-in bounce keeps silhouettes and masonry legible
+            // when the random route places them directly against the key.
+            const bool Backdrop=GroupTag==VistaBatch || GroupTag==DetailBatch || GroupTag==GatewayBatch || bService;
+            const float Glow = Light+(Backdrop ? .107f : GroupTag.IsNone() && Dimensions.Z>=120 ? .071f :
+                bDressing ? .006f : .024f);
             Batch.Pigments.Append({Tint.R,Tint.G,Tint.B,Tint.R*Glow,Tint.G*Glow,Tint.B*Glow});
         }
 
@@ -230,10 +269,16 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
     Root->RegisterComponent();
     FRegionDecor Decor(Scenery);
 
-    TArray<RogueRegionArt::FBlock> Inlays, Skyline;
-    RogueRegionArt::Compose(Rooms,Room,FloorNumber,RunSeed,Inlays,Skyline);
+    if (Room.Id==0) bSceneryDetailed=WantsSceneryDetail();
+    TArray<RogueRegionArt::FBlock> Inlays, Skyline, Details;
+    RogueRegionArt::Compose(Rooms,Room,FloorNumber,RunSeed,Inlays,Skyline,Details);
     Decor.Append(Inlays,PavingBatch);
     Decor.Append(Skyline,VistaBatch);
+    if (!Details.IsEmpty())
+    {
+        Scenery->Tags.Add(DetailBatch);
+        Decor.Append(Details,DetailBatch);
+    }
 
     const FVector Up = FVector::UpVector;
     const double W = Room.HalfExtent.X, H = Room.HalfExtent.Y;
@@ -677,15 +722,17 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
         const FName Tag = Main ? TEXT("MainTrailMarker") : TEXT("SideTrailMarker");
         const float Edge = FMath::Abs(Out.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
         const FVector Portal = Room.Center + Out*(Edge-38);
-        // Keep the emblem out of the spring arm's swept volume when viewed
-        // from either side, above a solid door post instead of in free air.
+        // Keep the emblem off the door axis. Its camera-only backing plate
+        // catches oblique views from the room without blocking a shot.
         const FVector Signpost = Portal-Out*57+Side*369+Up*337;
         if (Adjacent.bElite)
         {
             for (int32 EdgeSign : {-1,1})
             {
                 const FVector Spike = Signpost+Side*(369*(EdgeSign-1));
-                Decor.Add(TEXT("Cube"),Spike,FVector(19,183,116),Out.Rotation(),Soot,TEXT("EliteTrailMarker"));
+                // The inner edge stays 5 cm outside the 520 cm opening.
+                // The outer lip protects both centred and shoulder cameras.
+                Decor.Add(TEXT("Cube"),Spike,FVector(19,208,116),Out.Rotation(),Soot,TEXT("EliteTrailMarker"));
                 for (int32 Tooth=-1; Tooth<=1; ++Tooth)
                     Decor.Add(TEXT("Cube"),Spike-Out*14+Side*(Tooth*51)+Up*(FMath::Abs(Tooth)*18-9),
                         FVector(16,44,44),FRotator(0,Out.Rotation().Yaw,45),FColor(233,118,72),TEXT("EliteTrailMarker"),.3f);
@@ -763,6 +810,54 @@ namespace
         return FRegionDecor(Piece);
     }
 
+    // Twelve articulated pieces form the rim beyond the arena wall. Each
+    // coloured arc faces its own wedge. No panel is a playable platform.
+    int32 ArcAt(const FVector& Offset)
+    {
+        const double Angle=Offset.Rotation().Yaw;
+        return FMath::Abs(Angle)<60 ? 2 : Angle<0 ? 0 : 1;
+    }
+
+    AActor* BuildRimSector(UWorld* World,TArray<TObjectPtr<AActor>>& Parts,const FVector& Center,const FVector& Home)
+    {
+        FRegionDecor Frame=NewRegionAssembly(World,Parts,Home,true);
+        if (!Frame.Owner) return nullptr;
+        Frame.Owner->Tags.Add(AxisFragment);
+        const FVector Radial=(Home-Center).GetSafeNormal2D();
+        const FRotator Direction=Radial.Rotation();
+        const FColor Border(66,83,108),Plate(101,116,134),Cap(202,179,129);
+        const FColor Sector[]={FColor(180,203,117),FColor(86,206,221),FColor(245,143,82)};
+        const int32 Arc=ArcAt(Radial);
+        const FColor Mark=Sector[Arc];
+        auto Part=[&](double X,double Y,double Z,FVector Size,FColor Color,double Roll=0,float Glow=.08f)
+        {
+            Frame.Add(TEXT("Cube"),Home+Direction.RotateVector(FVector(X,Y,Z)),Size,
+                FRotator(0,Direction.Yaw,Roll),Color,AxisFragment,Glow);
+        };
+        Part(0,0,0,FVector(194,1184,67),Border);
+        Part(0,0,39,FVector(212,1228,23),Plate);
+        Part(-101,0,17,FVector(17,1214,17),Mark,0,.29f);
+        for (int32 S : {-1,1})
+        {
+            Part(0,S*593,-11,FVector(219,59,74),Cap);
+            Part(0,S*619,-7,FVector(116,36,43),Mark,0,.22f);
+            for (int32 K=0; K<3; ++K)
+                Part(-97,S*(203+K*117),-9,FVector(24,74,21),Plate);
+        }
+        Part(-105,0,-1,FVector(23,95,95),Border,45);
+        Part(-121,0,-1,FVector(20,61,61),Mark,45,.33f);
+        for (int32 I=0;I<=Arc;++I)
+            Part(-139,24*I-12*Arc,-1,FVector(12,9,27),Cap,0,.25f);
+        return Frame.Owner;
+    }
+
+    FVector HoverSector(const FVector& Home,const FVector& Center,double Time)
+    {
+        const FVector Axis=(Home-Center).GetSafeNormal2D();
+        const double Phase=FMath::DegreesToRadians(Axis.Rotation().Yaw)*7.;
+        return Home+Axis*(72+12*FMath::Cos(Time*.8+Phase))+FVector(0,0,131+39*FMath::Sin(Time+Phase));
+    }
+
     // These are prebuilt end states, switched by the saved event outcome. The
     // moving record keeper and the active guardian wedge have their own actors.
     const FName FixedBridge(TEXT("BridgeRepaired"));
@@ -786,6 +881,14 @@ namespace
         switch (Room.EventId)
         {
         case 0:
+            // Maps can be generated at the title screen before a class has
+            // been chosen. Reveal the matching set when stock is rolled.
+            for (bool Gunner : {false,true})
+            {
+                TArray<RogueRegionArt::FBlock> Rack;
+                RogueRegionArt::ServiceProps(Room,1,Gunner,Rack);
+                After.Append(Rack,Gunner ? RifleRack : BladeRack);
+            }
             // The keeper hangs the returned scabbard horizontally on the rack.
             Part(Site+FVector(44,0,132),FVector(23,268,29),Pale,EventDone,FRotator(0,0,-18));
             Part(Site+FVector(44,95,104),FVector(27,24,107),Green,EventDone,FRotator(0,0,-18));
@@ -824,8 +927,8 @@ namespace
             }
             break;
         case 6:
-            Part(Site+FVector(236,0,175),FVector(141,66,46),Green,EventDone);
-            for (int32 S : {-1,1}) Part(Site+FVector(236,S*72,164),FVector(137,23,28),Pale,EventDone);
+            Part(Site+FVector(217,0,250),FVector(59,95,33),Green,EventDone);
+            for (int32 S : {-1,1}) Part(Site+FVector(217,S*34,250),FVector(67,13,39),Pale,EventDone);
             break;
         case 7:
             for (int32 K=0; K<4; ++K)
@@ -924,6 +1027,7 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
         if (Motion.Owner)
         {
             Motion.Owner->Tags.Add(AmbientBatch);
+            Motion.Owner->SetActorHiddenInGame(!bSceneryDetailed);
             Motion.Append(Details,AmbientBatch);
             MovingProps.Add(FMotionProp{Motion.Owner,Room.Center,Room.Id,0,0,0});
         }
@@ -937,7 +1041,8 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
             const FVector Channel = Room.Center+FVector(0,Side*Room.HalfExtent.Y*(Tide ? .414 : .805),Tide ? 4.1 : 2.81);
             FRegionDecor Flow = NewRegionAssembly(GetWorld(),Geometry,Channel,true);
             if (!Flow.Owner) continue;
-            Flow.Owner->Tags.Add(TEXT("RegionCurrent"));
+            Flow.Owner->Tags.Add(StreamBatch);
+            Flow.Owner->SetActorHiddenInGame(!bSceneryDetailed);
             for (int32 I=-3; I<=3; ++I)
             {
                 const FVector Here = Channel+FVector(I*Span,0,0);
@@ -1052,7 +1157,18 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
             Part(FVector(-5,S*43,91),FVector(27,22,60),Coat);
             Part(FVector(-8,S*43,56),FVector(19,22,18),Sand);
         }
-        if (bMoving) Room.EventActor = Body.Owner;
+        if (bMoving)
+        {
+            Room.EventActor = Body.Owner;
+            // One independently visible brass-framed diamond per remaining
+            // guard point. The whole row follows the guide's moving assembly.
+            for (int32 I=0; I<3; ++I)
+            {
+                const FVector P=Base+FVector(0,33*(I-1),232);
+                Body.Add(TEXT("Cube"),P,FVector(22,22,22),FRotator(0,0,45),Gold,EscortTicks[I],.19f);
+                Body.Add(TEXT("Cube"),P,FVector(26,14,14),FRotator(0,0,45),Teal,EscortTicks[I],.71f);
+            }
+        }
     };
     if (Room.Type == R::Start)
     {
@@ -1147,9 +1263,13 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
         {
             for (int32 K=0; K<12; ++K)
             {
-                const FRotator Rot(0,K*30,0);
-                const FVector Position = Center+Rot.Vector()*2340+Up*(645+(K%3)*89);
-                AddMobile(Position,FVector(260,281,66),K%3==0 ? Gold : K%3==1 ? Teal : Accent,32,5);
+                const FRotator Rot(0,15+K*30,0);
+                const FVector Home=Center+Rot.Vector()*2390+Up*568;
+                if (AActor* Frame=BuildRimSector(GetWorld(),Geometry,Center,Home))
+                {
+                    Frame->SetActorLocation(HoverSector(Home,Center,0));
+                    MovingProps.Add(FMotionProp{Frame,Home,Room.Id,0,0,0});
+                }
             }
         }
         Ring(Site+Up*15,244,20,Gold);
@@ -1166,6 +1286,12 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
                 if (Slot == FloorNumber) Room.EventActor = Wedge;
             }
         }
+    }
+    if (Room.Type==R::Shop || (Room.Type==R::Event && Id!=0))
+    {
+        Details.Reset();
+        RogueRegionArt::ServiceProps(Room,FloorNumber,false,Details);
+        Decor.Append(Details,ServiceBatch);
     }
     if (Room.Type == R::Shop || Id == 0)
     {
@@ -1252,11 +1378,7 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
         case 0:
             MakeBox(Site+FVector(112,0,29),FVector(60,403,58),0,FLinearColor(Oak));
             for (int32 S : {-1,1})
-            {
                 Block(Site+FVector(96,S*186,105),FVector(33,31,210),Oak);
-                Block(Site+FVector(74,S*77,133),FVector(21,37,166),S>0 ? Gold : Teal,FRotator(0,0,S*15));
-                Block(Site+FVector(74,S*62,178),FVector(32,76,16),Ink);
-            }
             for (int32 K : {59,142}) Block(Site+FVector(97,0,K),FVector(20,378,25),Oak);
             break;
         case 1:
@@ -1285,8 +1407,6 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
             {
                 Wheel(Site+FVector(150,S*431,231),169);
                 for (int32 J=-3; J<=3; ++J) Block(Site+FVector(193,S*431+J*64,155),FVector(55,48,306),S<0 ? Teal : Gold);
-                for (int32 J : {-1,1})
-                    Block(Site+FVector(76,S*431,236),FVector(29,105,23),Glow,FRotator(0,0,S<0 ? J*45+45 : J*43));
             }
             break;
         case 4:
@@ -1302,7 +1422,6 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
             for (int32 K=-1; K<=1; ++K)
             {
                 Block(Chart+FVector(K*40,K*106,125),FVector(75,85,9),K==0 ? Gold : K<0 ? Teal : Accent);
-                Block(Chart+FVector(K*40,K*106,154),FVector(29,26,57+K*14),Ink);
             }
             break;
         }
@@ -1313,7 +1432,7 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
             for (int32 S : {-1,1})
             {
                 Block(Anvil+FVector(105,S*149,184),FVector(57,54,246),Truss);
-                AddMobile(Anvil+FVector(65,S*72,192),FVector(71,62,65),Glow,19,21);
+                AddMobile(Anvil+FVector(62,S*105,192),FVector(47,42,41),Glow,15,21);
             }
             break;
         }
@@ -1366,9 +1485,13 @@ void ARogueliteDungeon::SetEventMarker(FRogueliteRoom& Room)
         return;
     }
     const bool bClosed = Room.EventState >= S::Complete;
-    Room.EventMarker->SetActorHiddenInGame(Room.EventState == S::Running);
+    const bool Running=Room.EventState==S::Running;
+    const bool Bridge=Room.EventId==1;
+    Room.EventMarker->SetActorHiddenInGame(Running && !Bridge);
+    if (Bridge) Room.EventMarker->SetActorLocation(BridgeBeacon(Room,EventStep));
     const FLinearColor Color = Room.EventState == S::Complete ? FLinearColor(.14f,.82f,.38f) :
-        bClosed ? FLinearColor(.3f,.32f,.34f) : Room.EventState == S::Prize ? FLinearColor(.18f,.79f,.91f) : FLinearColor(1,.64f,.13f);
+        bClosed ? FLinearColor(.3f,.32f,.34f) : Room.EventState == S::Prize || (Running && Bridge) ?
+        FLinearColor(.18f,.79f,.91f) : FLinearColor(1,.64f,.13f);
     TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(Room.EventMarker.Get());
     const float Strength = bClosed ? .08f : .42f;
     const float Paint[] = {Color.R,Color.G,Color.B,Color.R*Strength,Color.G*Strength,Color.B*Strength};
@@ -1377,14 +1500,26 @@ void ARogueliteDungeon::SetEventMarker(FRogueliteRoom& Room)
     if (!Room.EventActor.IsValid()) return;
     if (Room.EventId==2)
     {
-        Room.EventActor->SetActorHiddenInGame(bClosed);
-        if (!bClosed) Room.EventActor->SetActorLocation(RogueRegion::ServicePoint(Room)+FVector(0,0,80));
+        Room.EventActor->SetActorHiddenInGame(bClosed || (Running && EscortHealth<=0));
+        if (!bClosed && !Running) Room.EventActor->SetActorLocation(RogueRegion::ServicePoint(Room)+FVector(0,0,80));
+        TInlineComponentArray<UInstancedStaticMeshComponent*> Guard(Room.EventActor.Get());
+        for (auto* Piece : Guard)
+            for (int32 I=0; I<3; ++I)
+                if (Piece->ComponentHasTag(EscortTicks[I])) Piece->SetVisibility(Running && I<EscortHealth);
         return;
     }
     const bool Completed = Room.EventState==S::Complete;
     TInlineComponentArray<UInstancedStaticMeshComponent*> Changes(Room.EventActor.Get());
     for (auto* Piece : Changes)
     {
+        if (Piece->ComponentHasTag(BladeRack) || Piece->ComponentHasTag(RifleRack))
+        {
+            const auto* PC=GetWorld()->GetFirstPlayerController();
+            const auto* Hero=PC ? Cast<ARoguelitePlayerCharacter>(PC->GetPawn()) : nullptr;
+            const bool Gunner=Room.Choices[0]>=0 ? Room.Choices[0]>=9 : Hero && Hero->GetRole()==ERogueliteRole::Gunner;
+            Piece->SetVisibility(Piece->ComponentHasTag(Gunner ? RifleRack : BladeRack));
+            continue;
+        }
         const bool Show = Piece->ComponentHasTag(EventStopped) ? bClosed && !Completed :
             Completed && (!Piece->ComponentHasTag(EventFirst) || Room.ResultIndex==1) &&
                          (!Piece->ComponentHasTag(EventSecond) || Room.ResultIndex==2);
@@ -1400,41 +1535,101 @@ void ARogueliteDungeon::SetEventMarker(FRogueliteRoom& Room)
     }
 }
 
+void ARogueliteDungeon::ApplySceneryDetail(bool bEnabled)
+{
+    if (bSceneryDetailed==bEnabled) return;
+    bSceneryDetailed=bEnabled;
+    // These are the same actors and transforms before and after a quality
+    // change. Keep architectural silhouettes, trail plaques, ramps, encounter
+    // fixtures and the active event's markers independent of these layers.
+    for (AActor* Actor : Geometry)
+    {
+        if (!IsValid(Actor)) continue;
+        if (Actor->ActorHasTag(AmbientBatch) || Actor->ActorHasTag(StreamBatch))
+            Actor->SetActorHiddenInGame(!bEnabled);
+        else if (Actor->ActorHasTag(DetailBatch))
+        {
+            TInlineComponentArray<UInstancedStaticMeshComponent*> Parts(Actor);
+            for (auto* Piece : Parts)
+                if (Piece->ComponentHasTag(DetailBatch)) Piece->SetVisibility(bEnabled);
+        }
+    }
+}
+
 void ARogueliteDungeon::TickScenery(float DeltaSeconds)
 {
+    ApplySceneryDetail(WantsSceneryDetail());
+    const bool Paused=GetWorld()->IsPaused();
+    const auto* Viewer=Cast<ARoguelitePlayerController>(GetWorld()->GetFirstPlayerController());
+    const bool Reduced=Viewer && (Viewer->Controls.bLowFlash || Viewer->Controls.Shake<=0.f);
+    // Game time stops at the selection screen. Only the decorative layer
+    // advances, at half speed. Reduced-motion and Low leave it still.
+    const float AmbientDelta=!bSceneryDetailed ? 0.f : Paused ? (Reduced ? 0.f :
+        float(FMath::Clamp(FApp::GetDeltaTime(),0.,.05)*.5)) : DeltaSeconds*(Reduced ? .43f : 1.f);
+    RegionAmbientClock+=AmbientDelta;
+    if (Paused && AmbientDelta<=0) return;
     // The chest commits the grant before its lid shuts. Show the earned
     // stone now while keeping the exit unavailable until the animation ends.
-    if (CurrentRoomId==4 && !bRegionExitReady && Rooms.IsValidIndex(4))
+    if (!Paused && CurrentRoomId==4 && !bRegionExitReady && Rooms.IsValidIndex(4))
     {
         auto& Guard = Rooms[4];
         if (Guard.EventActor.IsValid() && Guard.EventActor->IsHidden() && IsRewardClaimed(4))
             Guard.EventActor->SetActorHiddenInGame(false);
     }
-    SceneryClock += DeltaSeconds;
+    if (!Paused) SceneryClock += DeltaSeconds;
+    int32 LockedArcs=0;
+    if (!Paused && IsFinalArena())
+    {
+        if (bFinalDefeated) LockedArcs=3;
+        else if (Mode && IsValid(Mode->GetBoss())) LockedArcs=Mode->GetBoss()->GetLockedWedges();
+    }
     for (const FMotionProp& Part : MovingProps)
     {
         AActor* Actor = Part.Actor.Get();
         if (!Actor || Part.RoomId != CurrentRoomId) continue;
         if (Actor->ActorHasTag(AmbientBatch))
         {
-            RogueRegionArt::Animate(*Actor,Rooms[Part.RoomId],FloorNumber,SceneryClock,DeltaSeconds);
+            RogueRegionArt::Animate(*Actor,Rooms[Part.RoomId],FloorNumber,RegionAmbientClock,AmbientDelta);
             continue;
         }
         if (Actor->IsHidden()) continue;
-        if (Actor->ActorHasTag(TEXT("RegionCurrent")))
+        if (Actor->ActorHasTag(StreamBatch))
         {
             const FRogueliteRoom& Here = Rooms[Part.RoomId];
             const double Span = Here.HalfExtent.X*.19;
             // The tide reverses smoothly. The identical embers in the two
             // covered foundry channels can circulate continuously.
             const double Travel = FloorNumber==2 ?
-                Span*.45*FMath::Sin(SceneryClock*Part.Speed/(Span*.45)+Part.Home.Y*.012) :
-                FMath::Fmod(double(SceneryClock)*Part.Speed,Span)-.5*Span;
+                Span*.45*FMath::Sin(RegionAmbientClock*Part.Speed/(Span*.45)+Part.Home.Y*.012) :
+                FMath::Fmod(double(RegionAmbientClock)*Part.Speed,Span)-.5*Span;
             Actor->SetActorLocation(Part.Home+FVector(Part.Home.Y>Here.Center.Y ? Travel : -Travel,0,0));
             continue;
         }
+        if (Paused) continue;
+        if (Actor->ActorHasTag(AxisFragment))
+        {
+            const FVector Origin=Rooms[Part.RoomId].Center;
+            if (LockedArcs>ArcAt(Part.Home-Origin))
+            {
+                if (Actor->ActorHasTag(AxisDocked)) continue;
+                const FVector Next=Reduced || bFinalDefeated ? Part.Home :
+                    FMath::VInterpConstantTo(Actor->GetActorLocation(),Part.Home,DeltaSeconds,718.);
+                Actor->SetActorLocation(Next);
+                if (Next.Equals(Part.Home,.1)) Actor->Tags.Add(AxisDocked);
+            }
+            else
+            {
+                Actor->Tags.Remove(AxisDocked);
+                if (!Reduced) Actor->SetActorLocation(HoverSector(Part.Home,Origin,SceneryClock));
+            }
+            continue;
+        }
         if (Part.Bob != 0)
-            Actor->SetActorLocation(Part.Home+FVector(0,0,Part.Bob*FMath::Sin(SceneryClock*Part.Speed + Part.Home.X*.01)));
+        {
+            const auto& Here=Rooms[Part.RoomId];
+            const FVector Anchor=Here.EventId==1 && Here.EventMarker.Get()==Actor ? BridgeBeacon(Here,EventStep) : Part.Home;
+            Actor->SetActorLocation(Anchor+FVector(0,0,Part.Bob*FMath::Sin(SceneryClock*Part.Speed + Part.Home.X*.01)));
+        }
         if (Part.Spin != 0)
             Actor->AddActorLocalRotation(Part.Spin < 0 ? FRotator(0,0,Part.Spin*DeltaSeconds) : FRotator(0,Part.Spin*DeltaSeconds,0));
     }

@@ -105,6 +105,8 @@ public:
     void Generate(ARogueliteGameMode* OwnerMode, int32 Seed);
     void StartRun();
     bool IsAwaitingRegionChoice() const { return bAwaitingRegionChoice; }
+    bool IsRegionExitReady() const { return bRegionExitReady; }
+    int32 GetDepth() const { return Depth; }
     void ContinueAfterRegion();
     void StayInRegion();
     bool IsSafeToSave() const;
@@ -219,6 +221,7 @@ private:
     void ResetHazards();
     void TickHazards(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player, float DeltaSeconds);
     void TickScenery(float DeltaSeconds);
+    void ApplySceneryDetail(bool bEnabled);
     void CancelInvalidEscorts(FRogueliteRoom& Room);
     void Restock(ARoguelitePlayerCharacter& Player);
     void OpenStation(int32 Page = 0, FString Message = {});
@@ -285,6 +288,8 @@ private:
     float HazardSpan = 0;
     int32 HazardIndex = 0;
     float SceneryClock = 0;
+    float RegionAmbientClock = 0;
+    bool bSceneryDetailed = true;
     bool bHazardArmed = false;
     bool bForgeEligible = false;
     bool bChartNextStation = false;

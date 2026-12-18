@@ -12,6 +12,9 @@ AActor* SpawnRogueliteRegionSky(UWorld& World, int32 FloorNumber)
     if (!Sphere || !Material) return nullptr;
     AStaticMeshActor* Sky = World.SpawnActor<AStaticMeshActor>();
     if (!Sky) return nullptr;
+    // Sky materials share the far depth plane. Hide the preloaded region's
+    // sky as well as its lamps while the camp or the homecoming is visible.
+    if (FloorNumber>=1 && FloorNumber<=4) Sky->Tags.Add(TEXT("SurveyDaylight"));
     UStaticMeshComponent* Mesh = Sky->GetStaticMeshComponent();
     Mesh->SetMobility(EComponentMobility::Movable);
     Mesh->SetCanEverAffectNavigation(false);

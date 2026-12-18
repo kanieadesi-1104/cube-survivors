@@ -3,6 +3,7 @@
 #include "RogueliteRegionArt.h"
 #include "RogueliteRegionPlans.h"
 #include "RogueliteMVP.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Tests/AutomationCommon.h"
 #include "Misc/AutomationTest.h"
@@ -46,16 +47,46 @@ namespace RogueDungeonTests
         return true;
     }
 
+    bool CheckService(const FRogueliteRoom& Room,int32 Floor)
+    {
+        TArray<RogueRegionArt::FBlock> Parts;
+        RogueRegionArt::ServiceProps(Room,Floor,false,Parts);
+        if (Parts.Num()<8) return false;
+        if (Room.EventId==0)
+        {
+            TArray<RogueRegionArt::FBlock> Rifles;
+            RogueRegionArt::ServiceProps(Room,Floor,true,Rifles);
+            if (Rifles.Num()<8) return false;
+            bool Different=Rifles.Num()!=Parts.Num();
+            for (int32 K=0; !Different && K<Parts.Num(); ++K)
+                Different=Rifles[K].Size!=Parts[K].Size || Rifles[K].Where!=Parts[K].Where;
+            if (!Different) return false;
+            Parts.Append(MoveTemp(Rifles));
+        }
+        for (const auto& Part : Parts)
+        {
+            if (Part.Where.ContainsNaN() || Part.Size.GetMin()<=0 || Part.Size.ContainsNaN() ||
+                Part.Facing.ContainsNaN()) return false;
+            const FBox Local=FBox(Part.Size*-.5,Part.Size*.5).TransformBy(FTransform(Part.Facing,Part.Where-Room.Center));
+            const FVector Ends=Local.GetCenter().GetAbs()+Local.GetExtent();
+            if (Ends.X>Room.HalfExtent.X-120 || Ends.Y>Room.HalfExtent.Y-120) return false;
+            // Keep the pressure trial's moving safety quadrants unobstructed.
+            if (Room.EventId==7 && Local.ComputeSquaredDistanceToPoint(FVector(0,0,Local.GetCenter().Z))<980.*980.)
+                return false;
+        }
+        return true;
+    }
+
     // Project the front elevation into the camera's frame at the entry.
     // Only pieces above the wall cap count towards the landmark. Side-wall
     // variation and distant structures cannot make two identical fronts pass.
     bool CheckDressing(const TArray<FRogueliteRoom>& Plan,const FRogueliteRoom& Room,
         int32 Level,int32 Seed,FString& Elevation)
     {
-        TArray<RogueRegionArt::FBlock> Surface, Outline, Movement;
-        RogueRegionArt::Compose(Plan,Room,Level,Seed,Surface,Outline);
+        TArray<RogueRegionArt::FBlock> Surface, Outline, Detail, Movement;
+        RogueRegionArt::Compose(Plan,Room,Level,Seed,Surface,Outline,Detail);
         RogueRegionArt::MovingDetails(Room,Level,Movement);
-        if (Surface.IsEmpty() || Outline.IsEmpty()) return false;
+        if (Surface.IsEmpty() || Outline.IsEmpty() || Detail.IsEmpty() || Movement.IsEmpty()) return false;
         const FVector Front=(Room.Center-Plan[Room.Neighbors[0]].Center).GetSafeNormal2D();
         const FVector Across(-Front.Y,Front.X,0);
         const double Rim=FMath::Abs(Front.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
@@ -68,7 +99,7 @@ namespace RogueDungeonTests
             const FVector Bounds=AlongX ? FVector(185,228,198) : FVector(228,185,198);
             Portals.Emplace(Center-Bounds,Center+Bounds);
         }
-        for (const auto* Layer : {&Surface,&Outline,&Movement})
+        for (const auto* Layer : {&Surface,&Outline,&Detail,&Movement})
         {
             for (const auto& Part : *Layer)
             {
@@ -135,6 +166,12 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
         {
             if (Room.Type != R::Combat && Room.Type != R::Boss)
             {
+                if ((Room.Type==R::Event || Room.Type==R::Shop) && !RogueDungeonTests::CheckService(Room,Level))
+                {
+                    AddError(FString::Printf(TEXT("事件或驿站物件缺失或侵入门口和危险圈 · 区域 %d 房 %d 事件 %d"),
+                        Level,Room.Id,Room.EventId));
+                    return false;
+                }
                 if (Room.EventId==2 || Room.EventId==4 || Room.EventId==6)
                 {
                     if (Room.SpawnPoints.Num()!=20 || !RogueDungeonTests::HasClearance(Level,Room))
@@ -276,12 +313,21 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
     {
         TArray<uint8> Invalid;
         auto& Corrupt = D->Rooms[8];
+        Corrupt.EventState = S::Available;
+        {
+            FMemoryWriter OldReceipt(Invalid,true);
+            D->SerializeExpedition(OldReceipt);
+            TestTrue(TEXT("拒绝可交互事件残留结算选项"),OldReceipt.IsError());
+        }
+        Invalid.Reset();
         Corrupt.EventState = S::Prize;
+        Corrupt.ResultIndex = 0;
         // No tide event may have an unclaimed paid prize without its weapon pair.
         FMemoryWriter Writer(Invalid,true);
         D->SerializeExpedition(Writer);
         TestTrue(TEXT("拒绝缺失候选的待领取事件"),Writer.IsError());
         Corrupt.EventState = S::Complete;
+        Corrupt.ResultIndex = 2;
     }
     int32 Closed = 0;
     for (ARogueliteRoomDoor* Door : D->Doors)
@@ -344,6 +390,46 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
             D->IsRewardClaimed(4) && !D->Rooms[4].RewardChest.IsValid() &&
             D->Rooms[4].EventActor.IsValid() && !D->Rooms[4].EventActor->IsHidden() &&
             D->Doors[D->Rooms[4].DoorIds[0]]->IsOpen());
+    }
+    D->DestroyFloor();
+
+    // No player is possessed yet. A resumed level must use the stored
+    // offers, not a default pawn class or the title screen's last choice.
+    D->WedgeCount = 0;
+    int32 RackId = INDEX_NONE;
+    for (int32 Seed=0; Seed<100 && RackId==INDEX_NONE; ++Seed)
+    {
+        D->RunSeed=Seed;
+        if (!D->PreviewLayout(Seed,D->Rooms,D->bUsedFallback,false,1,false,D->Depth)) return false;
+        for (int32 Id : {8,9}) if (D->Rooms[Id].EventId==0) RackId=Id;
+    }
+    if (!TestTrue(TEXT("存在失落武器架测试区"),D->Rooms.IsValidIndex(RackId))) return false;
+    D->CurrentRoomId=RackId;
+    D->Rooms[RackId].bDiscovered=true;
+    D->Rooms[RackId].State=R::Cleared;
+    for (int32 First : {10,1})
+    {
+        D->Rooms[RackId].Choices[0]=First;
+        D->Rooms[RackId].Choices[1]=First+1;
+        TArray<uint8> Offers;
+        {
+            FMemoryWriter Write(Offers,true);
+            D->SerializeExpedition(Write);
+            if (!TestFalse(TEXT("保存未决试用品"),Write.IsError())) return false;
+        }
+        FMemoryReader Read(Offers,true);
+        D->SerializeExpedition(Read);
+        if (!TestTrue(TEXT("重建武器架与未决候选"),!Read.IsError() && Read.AtEnd() &&
+            D->Rooms.IsValidIndex(RackId) && D->Rooms[RackId].EventActor.IsValid())) return false;
+        TInlineComponentArray<UInstancedStaticMeshComponent*> Gear(D->Rooms[RackId].EventActor.Get());
+        int32 Visible=0;
+        for (const auto* Piece : Gear)
+            if (Piece->IsVisible() && (Piece->ComponentHasTag(TEXT("TrialRifles")) || Piece->ComponentHasTag(TEXT("TrialBlades"))))
+            {
+                ++Visible;
+                TestEqual(TEXT("架上武器与持久候选职业一致"),Piece->ComponentHasTag(TEXT("TrialRifles")),First>=9);
+            }
+        TestEqual(TEXT("两种外观仅显示一种"),Visible,1);
     }
     D->DestroyFloor();
 

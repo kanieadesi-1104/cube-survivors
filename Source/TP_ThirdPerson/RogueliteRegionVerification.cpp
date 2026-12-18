@@ -321,6 +321,14 @@ bool ARogueliteCampaignVerification::CaptureSurveyViews()
         const FString File = FString::Printf(TEXT("scene-%02d-%s"),KeyId,Kind);
         Shot(*File);
         const FVector Eye = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : Player->GetPawnViewLocation();
+        // The record keeper faces away from a west-side elite sign on the
+        // fixed map. Its back once filled the whole frame at normal pitch.
+        if (Room.EventId==2 && Rooms[6].Center.X<Room.Center.X && Room.Neighbors.Contains(6))
+        {
+            const double Inset=Eye.X-Room.Center.X+Room.HalfExtent.X;
+            Check(Inset>116 && FVector::Dist2D(Eye,Player->GetActorLocation())>250,
+                FString::Printf(TEXT("EVENT_MEDIA escort lens clears elite sign inset=%.1f"),Inset));
+        }
         UE_LOG(LogTemp,Display,TEXT("EVENT_MEDIA scene=%02d level=%d seed=%d room=%d template=%d event=%d eye=%s"),
             KeyId,Floor,Dungeon->RunSeed,RoomId,Room.TemplateIndex,Room.EventId,*Eye.ToCompactString());
         CapturedScenes.Add(KeyId);
@@ -596,7 +604,9 @@ void ARogueliteCampaignVerification::AuditFloor()
     }
     Check(HitFeature > 0, FString::Printf(TEXT("REGION_V7 terrain collision %s physical=%d"),*Feature.ToString(),HitFeature));
     int32 Landmarks = 0, MainMarkers = 0, SideMarkers = 0, BadBatches = 0;
-    int32 Beds = 0, Facades = 0, Gateways = 0, Motions = 0, InvalidDecor = 0;
+    int32 Beds = 0, Facades = 0, Gateways = 0, Services = 0, InvalidDecor = 0;
+    TArray<const UInstancedStaticMeshComponent*> Accents, Permanent;
+    TArray<const AActor*> AmbientActors, Streams;
     const UInstancedStaticMeshComponent* EntryDetail = nullptr;
     TSet<const AActor*> MainLinks, SideLinks;
     TArray<FVector> Emblems;
@@ -611,8 +621,11 @@ void ARogueliteCampaignVerification::AuditFloor()
             const bool Inlay = Mesh->ComponentHasTag(TEXT("RegionPaving"));
             const bool Skyline = Mesh->ComponentHasTag(TEXT("RegionVista"));
             const bool Gateway = Mesh->ComponentHasTag(TEXT("RegionGateway"));
+            const bool Trial = Mesh->ComponentHasTag(TEXT("TrialBlades")) || Mesh->ComponentHasTag(TEXT("TrialRifles"));
+            const bool Service = Mesh->ComponentHasTag(TEXT("RegionService")) || (Trial && Mesh->IsVisible());
+            const bool Secondary = Mesh->ComponentHasTag(TEXT("RegionDetail"));
             const bool Animated = Mesh->ComponentHasTag(TEXT("RegionAmbient"));
-            if (Inlay || Skyline || Gateway || Animated)
+            if (Inlay || Skyline || Gateway || Service || Secondary || Animated)
             {
                 if (!Mesh->GetMaterial(0) || Mesh->NumCustomDataFloats!=6 || !Mesh->GetInstanceCount() ||
                     Mesh->PerInstanceSMCustomData.Num()!=Mesh->GetInstanceCount()*6 ||
@@ -621,11 +634,15 @@ void ARogueliteCampaignVerification::AuditFloor()
                 Beds+=Inlay;
                 Facades+=Skyline;
                 Gateways+=Gateway;
+                Services+=Service;
+                if (Secondary) Accents.Add(Mesh);
+                if (Inlay || Skyline || Gateway || Service) Permanent.Add(Mesh);
                 if (Animated && It->ActorHasTag(TEXT("RegionAmbient")))
                 {
-                    ++Motions;
+                    AmbientActors.Add(*It);
                     if (FVector::Dist2D(It->GetActorLocation(),Rooms[0].Center)<45) EntryDetail=Mesh;
                 }
+                if (Animated && It->ActorHasTag(TEXT("RegionCurrent"))) Streams.Add(*It);
             }
             if (MainRoad) MainLinks.Add(*It);
             if (Branch) SideLinks.Add(*It);
@@ -650,9 +667,33 @@ void ARogueliteCampaignVerification::AuditFloor()
     Check(Landmarks && MainMarkers && SideMarkers,FString::Printf(TEXT("REGION_V7 live instances landmark=%d main=%d side=%d"),Landmarks,MainMarkers,SideMarkers));
     const auto* Effects=IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
     const bool Detailed=!Effects || Effects->GetInt()>0;
-    Check(Beds==Rooms.Num() && Facades==10 && Gateways==1 && Motions==(Detailed?10:0) && InvalidDecor==0,
-        FString::Printf(TEXT("REGION_V7 visual batches floor=%d beds=%d outlines=%d entry=%d motion=%d invalid=%d"),
-            Floor,Beds,Facades,Gateways,Motions,InvalidDecor));
+    auto CorrectVisibility=[&](bool Enabled)
+    {
+        if (Dungeon->bSceneryDetailed!=Enabled || Accents.Num()!=10 || AmbientActors.Num()!=10) return false;
+        if (Streams.Num()!=(Floor==1 ? 0 : 2*Rooms.Num())) return false;
+        for (const auto* Mesh : Permanent) if (!IsValid(Mesh) || !Mesh->IsVisible()) return false;
+        for (const auto* Mesh : Accents) if (!IsValid(Mesh) || Mesh->IsVisible()!=Enabled) return false;
+        for (const auto* Actor : AmbientActors) if (!IsValid(Actor) || Actor->IsHidden()==Enabled) return false;
+        for (const auto* Actor : Streams) if (!IsValid(Actor) || Actor->IsHidden()==Enabled) return false;
+        return true;
+    };
+    Check(Beds==Rooms.Num() && Facades==10 && Gateways==1 && CorrectVisibility(Detailed) && InvalidDecor==0,
+        FString::Printf(TEXT("REGION_V7 visual batches floor=%d beds=%d outlines=%d entry=%d detail=%d motion=%d invalid=%d"),
+            Floor,Beds,Facades,Gateways,Accents.Num(),AmbientActors.Num(),InvalidDecor));
+    Check(Services==3,FString::Printf(TEXT("REGION_V7 permanent shop and two event props floor=%d count=%d"),Floor,Services));
+    if (bEventAudit)
+    {
+        const FString Signature=Dungeon->GetGenerationSignature();
+        const int32 Parts=Dungeon->Geometry.Num();
+        Dungeon->ApplySceneryDetail(false);
+        const bool Low=CorrectVisibility(false);
+        Dungeon->ApplySceneryDetail(true);
+        const bool High=CorrectVisibility(true);
+        Dungeon->ApplySceneryDetail(Detailed);
+        Check(Low && High && CorrectVisibility(Detailed) && Parts==Dungeon->Geometry.Num() &&
+            Dungeon->GetGenerationSignature()==Signature,
+            FString::Printf(TEXT("REGION_V7 detail toggles live floor=%d low=%d high=%d same actors and route"),Floor,Low,High));
+    }
     if (bEventAudit && Detailed)
     {
         FTransform Before, After;
@@ -688,6 +729,33 @@ void ARogueliteCampaignVerification::AuditFloor()
     Check(SideLinks.Num()==6 && MainLinks.Num()+SideLinks.Num()==Dungeon->GetDoors().Num() && BadBatches==0 &&
         SideSigns==4,FString::Printf(TEXT("REGION_V7 signs clear of camera=%d/4 main_links=%d side_links=%d bad_batches=%d"),
             SideSigns,MainLinks.Num(),SideLinks.Num(),BadBatches));
+    int32 Plaques=0, Protected=0;
+    for (const auto& Room : Rooms) for (int32 Link : Room.Neighbors)
+    {
+        const auto& Target=Rooms[Link];
+        if (!Target.bElite && Target.Type!=ERogueliteRoomType::Shop && Target.Type!=ERogueliteRoomType::Event) continue;
+        const FVector Out=(Target.Center-Room.Center).GetSafeNormal2D();
+        const FVector Side(-Out.Y,Out.X,0);
+        const double Extent=FMath::Abs(Out.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
+        for (int32 Sign : {-1,1})
+        {
+            if (!Target.bElite && Sign<0) continue;
+            ++Plaques;
+            const FVector Center=Room.Center+Out*(Extent-95)+Side*(369*Sign)+FVector(0,0,337);
+            FHitResult Hit;
+            const bool Blocked=GetWorld()->SweepSingleByChannel(Hit,Center-Out*223,Center+Out*104,FQuat::Identity,
+                ECC_Camera,FCollisionShape::MakeSphere(18),FCollisionQueryParams(SCENE_QUERY_STAT(PlaqueCamera),false,Player));
+            const auto* Board=Hit.GetComponent();
+            const bool Correct=Blocked && Board && Hit.Distance<=202 && !Board->CanEverAffectNavigation() &&
+                Board->GetCollisionResponseToChannel(ECC_Pawn)==ECR_Ignore &&
+                Board->GetCollisionResponseToChannel(ECC_Visibility)==ECR_Ignore;
+            Protected+=Correct;
+            if (!Correct) UE_LOG(LogTemp,Warning,TEXT("REGION_V7 plaque lens room=%d link=%d side=%d actor=%s hit=%s distance=%.1f"),
+                Room.Id,Link,Sign,*GetNameSafe(Hit.GetActor()),*GetNameSafe(Board),Hit.Distance);
+        }
+    }
+    Check(Plaques>=10 && Plaques==Protected,
+        FString::Printf(TEXT("REGION_V7 sign camera guards=%d/%d gameplay channels clear"),Protected,Plaques));
 }
 
 bool ARogueliteCampaignVerification::SetInspectionCamera(FVector Eye, FVector Target, float FieldOfView)

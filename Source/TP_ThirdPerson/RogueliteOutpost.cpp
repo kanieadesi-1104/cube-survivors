@@ -192,7 +192,8 @@ void ARogueliteOutpost::Tick(float DeltaSeconds)
         if (J && ((J->Profile.Stories | (J->Profile.bRepaired?16u:0))!=LastStories || J->Profile.Blueprints!=LastBlueprints || J->Profile.Trials!=LastTrials))
             Paint(J->Profile);
     }
-    const double Flicker=FMath::Sin(Age*11)*.1+FMath::Sin(Age*17)*.064+FMath::Cos(Age*27)*.035;
+    const bool bCalm=PC && PC->Controls.bLowFlash;
+    const double Flicker=bCalm?0.:FMath::Sin(Age*11)*.1+FMath::Sin(Age*17)*.064+FMath::Cos(Age*27)*.035;
     if (Lights.Num()>0) Lights[0]->SetIntensity(270*(1+Flicker));
     using namespace Outpost;
     if (bHomecoming || (LastStories&(8u|16u)))

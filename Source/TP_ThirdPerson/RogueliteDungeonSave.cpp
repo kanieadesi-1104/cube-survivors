@@ -31,6 +31,10 @@ namespace RogueDungeonSave
             const S Stage = S(EventState);
             if (Outcome>3 || Stage==S::Running || Stage>S::Abandoned) return false;
             if (Event==INDEX_NONE) return Stage==S::Available && !Outcome && A<0 && B<0;
+            // Outcome belongs only to a settled choice. In particular a
+            // purchased but unclaimed prize cannot also contain a receipt.
+            if (Stage!=S::Complete && Outcome) return false;
+            if (Outcome==3 && Event!=0 && Event!=2 && Event!=4 && Event!=7) return false;
             if (Stage==S::Prize && Event!=2 && Event!=4 && Event!=6 && Event!=7) return false;
             if (Stage==S::Failed && Event!=2 && Event!=4 && Event!=7) return false;
             if (Stage!=S::Available && !bCleared) return false;

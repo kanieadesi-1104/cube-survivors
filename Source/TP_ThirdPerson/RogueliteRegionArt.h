@@ -18,8 +18,46 @@ namespace RogueRegionArt
         float Glow = 0.f;
     };
 
+    // Positive X points out of the room. Y follows the wall. Localising
+    // the brush keeps portal clearance independent of the map's rotation.
+    struct FBrush
+    {
+        TArray<FBlock>& Parts;
+        FVector Origin;
+        FRotator Turn{FRotator::ZeroRotator};
+
+        void Put(double X,double Y,double Z,double W,double D,double H,FColor Color,
+            double Roll=0,double Yaw=0,float Light=0) const
+        {
+            Parts.Add(FBlock{Origin+Turn.RotateVector(FVector(X,Y,Z)),FVector(W,D,H),
+                FRotator(0,Turn.Yaw+Yaw,Roll),Color,Light});
+        }
+        void Bar(FVector From,FVector To,double Depth,double Width,FColor Color) const
+        {
+            const FVector Axis = Turn.RotateVector(To-From);
+            Parts.Add(FBlock{Origin+Turn.RotateVector((From+To)*.5),FVector(Axis.Size(),Depth,Width),
+                Axis.Rotation(),Color});
+        }
+        void Arch(double X,double Y,double Z,double Radius,int32 Count,int32 Pieces,FColor Tint,
+            double Depth,double Width) const
+        {
+            for (int32 I=0;I<Pieces;++I)
+            {
+                const double Angle = (I+.5)*2.*PI/Count;
+                Put(X,Y+Radius*FMath::Cos(Angle),Z+Radius*FMath::Sin(Angle),Depth,
+                    Width,2.05*Radius*FMath::Tan(PI/Count),Tint,-FMath::RadiansToDegrees(Angle));
+            }
+        }
+    };
+
+    // Shared service silhouettes remain visible even on Low. Their single
+    // non-colliding batch never participates in pickup or capsule queries.
+    void ServiceProps(const FRogueliteRoom& Site,int32 Floor,bool bGunner,TArray<FBlock>& Parts);
+
+    // Generate every layer with the same random stream at all quality levels.
+    // A graphics change only toggles the last layer and the moving details.
     void Compose(const TArray<FRogueliteRoom>& Rooms,const FRogueliteRoom& Site,int32 Floor,
-        int32 Seed,TArray<FBlock>& Surface,TArray<FBlock>& Outline);
+        int32 Seed,TArray<FBlock>& Surface,TArray<FBlock>& Outline,TArray<FBlock>& Detail);
     void MovingDetails(const FRogueliteRoom& Site,int32 Floor,TArray<FBlock>& Parts);
     void Animate(AActor& Group,const FRogueliteRoom& Site,int32 Floor,float Time,float Delta);
 }

@@ -3,6 +3,7 @@
 #include "RogueliteMVP.h"
 #include "RogueliteFrontEnd.h"
 #include "RogueliteRegionPlans.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -11,6 +12,22 @@
 
 namespace
 {
+    bool GuideShowsHealth(const FRogueliteRoom& Room,int32 Health)
+    {
+        if (!Room.EventActor.IsValid() || Room.EventActor->IsHidden()!=(Health==0)) return false;
+        TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(Room.EventActor.Get());
+        int32 Signals=0;
+        for (const auto* Group : Groups)
+            for (int32 K=1; K<=3; ++K)
+                if (Group->ComponentHasTag(FName(*FString::Printf(TEXT("EscortShield%d"),K))))
+                {
+                    if (Group->IsVisible()!=(K<=Health) || Group->GetInstanceCount()<2 ||
+                        Group->GetCollisionEnabled()!=ECollisionEnabled::NoCollision || Group->CanEverAffectNavigation()) return false;
+                    ++Signals;
+                }
+        return Signals==3;
+    }
+
     // A restored shop and a revisited trial rack each own exactly one practice
     // target. A target in a different room must never attract the player's aim.
     bool CheckPracticeTarget(ARoguelitePlayerCharacter& Hero,const FRogueliteRoom& Room)
@@ -68,6 +85,9 @@ bool ARogueliteCampaignVerification::JumpBridge(FRogueliteRoom& Room, int32 Land
     const double Miss = FVector::Dist2D(Player->GetActorLocation(),Goal);
     UE_LOG(LogTemp, Display, TEXT("EVENT_VERIFY jump=%d short=%d flight=%.2f speed=%.1f miss=%.1f"),
         Landing,bMiss,Flight,Horizontal.Size2D()*(bMiss ? .5 : 1.),Miss);
+    const int32 Next=bMiss ? 0 : FMath::Min(4,Landing+1);
+    if (!Room.EventMarker.IsValid() || Room.EventMarker->IsHidden() ||
+        FVector::Dist2D(Room.EventMarker->GetActorLocation(),RogueRegion::BridgePoint(Room,Next))>1.) return false;
     if (bMiss) return !Dungeon->IsEventRunning() && Room.EventState==ERogueEventState::Available && Flight>1.f;
     return Flight>1.f && Movement->IsMovingOnGround() && Miss<100 &&
         Dungeon->IsEventRunning() && Dungeon->EventStep==FMath::Min(3,Landing);
@@ -252,6 +272,22 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
     if (!Begin()) { Reset(); return; }
     if (Kind==0)
     {
+        int32 Racks=0, VisibleRacks=0, Matching=0;
+        if (Room.EventActor.IsValid())
+        {
+            TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(Room.EventActor.Get());
+            for (const auto* Group : Groups)
+            {
+                const bool Rifle=Group->ComponentHasTag(TEXT("TrialRifles"));
+                if (!Rifle && !Group->ComponentHasTag(TEXT("TrialBlades"))) continue;
+                ++Racks;
+                if (!Group->IsVisible()) continue;
+                ++VisibleRacks;
+                Matching+=Rifle==(Player->GetRole()==ERogueliteRole::Gunner) &&
+                    Rifle==(Room.Choices[0]>=9) && Rifle==(Room.Choices[1]>=9);
+            }
+        }
+        Check(Racks==2 && VisibleRacks==1 && Matching==1,TEXT("rack displays the two offers for the chosen profession"));
         for (int32 I : {0,1})
         {
             const int32 Id = Room.Choices[I];
@@ -310,6 +346,28 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
         for (int32 Gate : Room.DoorIds) Sealed &= Dungeon->GetDoors()[Gate]->WantsSealed();
         Check(Sealed,TEXT("challenge seals both sides and suppresses unsafe saves"));
         Dungeon->TryInteract(Player);
+        if (PC->Page && GetWorld()->IsPaused())
+        {
+            // Drive the same paused tick as the menu. A large supplied delta
+            // must never advance a challenge or the hazard's impact phase.
+            const float Elapsed=Dungeon->EventTime, Held=Dungeon->HoldTime, WarningAge=Dungeon->HazardClock;
+            const float PropTime=Dungeon->SceneryClock, DetailTime=Dungeon->RegionAmbientClock;
+            const FVector At=Player->GetActorLocation();
+            const int32 Pending=Room.PendingEnemies;
+            const TGuardValue<float> EnableMotion(PC->Controls.Shake,1.f);
+            const TGuardValue<bool> NormalFlash(PC->Controls.bLowFlash,false);
+            Dungeon->Tick(3.f);
+            const float Animated=Dungeon->RegionAmbientClock;
+            PC->Controls.bLowFlash=true;
+            Dungeon->Tick(4.f);
+            Check(Dungeon->IsEventRunning() && Elapsed==Dungeon->EventTime && Held==Dungeon->HoldTime &&
+                WarningAge==Dungeon->HazardClock && PropTime==Dungeon->SceneryClock &&
+                At.Equals(Player->GetActorLocation()) && Room.PendingEnemies==Pending &&
+                (Dungeon->bSceneryDetailed ? Animated>DetailTime : Animated==DetailTime) &&
+                Animated==Dungeon->RegionAmbientClock,
+                FString::Printf(TEXT("event=%d pause freezes challenge and devices, reduced motion freezes scenery"),Kind));
+        }
+        else Check(false,TEXT("challenge exit confirmation must pause the game world"));
         Pick(1);
         Ended(S::Abandoned);
 
@@ -411,12 +469,14 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
                 }
                 if (Kind==2 && !Attempt)
                 {
+                    Check(GuideShowsHealth(Room,3),TEXT("three live diamonds follow the record keeper"));
                     for (int32 Hit=0; Hit<3; ++Hit)
                     {
                         Dungeon->EscortDamagedAt = -1;
                         Dungeon->DamageEscort(Room.Enemies[0].Get());
                         Dungeon->DamageEscort(Room.Enemies[0].Get());
-                        Check(Dungeon->EscortHealth==2-Hit,TEXT("one guard impact counts once during the escort grace interval"));
+                        Check(Dungeon->EscortHealth==2-Hit && GuideShowsHealth(Room,2-Hit),
+                            TEXT("one guard impact counts once during the escort grace interval"));
                     }
                     FVector Target;
                     Check(!Dungeon->GetEscortLocation(Target) && Dungeon->IsEventRunning(),TEXT("retreat still requires clearing surviving guards"));
@@ -430,7 +490,9 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
                         Place(Target-FVector(0,0,80));
                         Dungeon->TickEvent(Room,*Player,3.25f);
                     }
-                    Check(Dungeon->HoldTime==16.f,TEXT("record keeper reaches the end only when accompanied"));
+                    Check(Dungeon->HoldTime==16.f && Room.EventActor.IsValid() &&
+                        FVector::Dist2D(Room.EventActor->GetActorLocation(),Room.Center+FVector(850,0,0))<1.,
+                        TEXT("record keeper reaches the end only when accompanied"));
                 }
                 else if (Kind==4) Dungeon->TickEvent(Room,*Player,25.f);
                 int32 Vulnerable = 0;
