@@ -3,6 +3,7 @@
 #include "RogueliteMVP.h"
 #include "RogueliteRegionPlans.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -305,6 +306,9 @@ bool ARogueliteCampaignVerification::CaptureSurveyViews()
             // Survey mode suppresses encounter activation, so its regular
             // Tick cannot refresh the location label as the capsule moves.
             Dungeon->CurrentRoomId = Room.Id;
+            Player->SetStatusMessage(FString());
+            if (auto* Target=RogueRegion::SpawnPracticeTarget(GetWorld(),Room))
+                Dungeon->Geometry.Add(Target);
             Place(Ground);
             PC->SetViewTarget(Player);
             PC->SetControlRotation(FRotator(Pitch,Facing.Rotation().Yaw,0));
@@ -312,6 +316,7 @@ bool ARogueliteCampaignVerification::CaptureSurveyViews()
             SceneStarted = StepAge;
             return false;
         }
+        if (!Dungeon->bStarted) Dungeon->TickScenery(GetWorld()->GetDeltaSeconds());
         if (StepAge-SceneStarted<.58f) return false;
         const FString File = FString::Printf(TEXT("scene-%02d-%s"),KeyId,Kind);
         Shot(*File);
@@ -591,6 +596,8 @@ void ARogueliteCampaignVerification::AuditFloor()
     }
     Check(HitFeature > 0, FString::Printf(TEXT("REGION_V7 terrain collision %s physical=%d"),*Feature.ToString(),HitFeature));
     int32 Landmarks = 0, MainMarkers = 0, SideMarkers = 0, BadBatches = 0;
+    int32 Beds = 0, Facades = 0, Gateways = 0, Motions = 0, InvalidDecor = 0;
+    const UInstancedStaticMeshComponent* EntryDetail = nullptr;
     TSet<const AActor*> MainLinks, SideLinks;
     TArray<FVector> Emblems;
     for (TActorIterator<AActor> It(GetWorld()); It; ++It)
@@ -601,6 +608,25 @@ void ARogueliteCampaignVerification::AuditFloor()
             const bool MainRoad = Mesh->ComponentHasTag(TEXT("MainConnector"));
             const bool Branch = Mesh->ComponentHasTag(TEXT("SideConnector"));
             const bool EventSign = Mesh->ComponentHasTag(TEXT("EventTrailMarker"));
+            const bool Inlay = Mesh->ComponentHasTag(TEXT("RegionPaving"));
+            const bool Skyline = Mesh->ComponentHasTag(TEXT("RegionVista"));
+            const bool Gateway = Mesh->ComponentHasTag(TEXT("RegionGateway"));
+            const bool Animated = Mesh->ComponentHasTag(TEXT("RegionAmbient"));
+            if (Inlay || Skyline || Gateway || Animated)
+            {
+                if (!Mesh->GetMaterial(0) || Mesh->NumCustomDataFloats!=6 || !Mesh->GetInstanceCount() ||
+                    Mesh->PerInstanceSMCustomData.Num()!=Mesh->GetInstanceCount()*6 ||
+                    Mesh->CanEverAffectNavigation() || Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision ||
+                    Mesh->CastShadow) ++InvalidDecor;
+                Beds+=Inlay;
+                Facades+=Skyline;
+                Gateways+=Gateway;
+                if (Animated && It->ActorHasTag(TEXT("RegionAmbient")))
+                {
+                    ++Motions;
+                    if (FVector::Dist2D(It->GetActorLocation(),Rooms[0].Center)<45) EntryDetail=Mesh;
+                }
+            }
             if (MainRoad) MainLinks.Add(*It);
             if (Branch) SideLinks.Add(*It);
             if (EventSign)
@@ -622,6 +648,20 @@ void ARogueliteCampaignVerification::AuditFloor()
         }
     }
     Check(Landmarks && MainMarkers && SideMarkers,FString::Printf(TEXT("REGION_V7 live instances landmark=%d main=%d side=%d"),Landmarks,MainMarkers,SideMarkers));
+    const auto* Effects=IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
+    const bool Detailed=!Effects || Effects->GetInt()>0;
+    Check(Beds==Rooms.Num() && Facades==10 && Gateways==1 && Motions==(Detailed?10:0) && InvalidDecor==0,
+        FString::Printf(TEXT("REGION_V7 visual batches floor=%d beds=%d outlines=%d entry=%d motion=%d invalid=%d"),
+            Floor,Beds,Facades,Gateways,Motions,InvalidDecor));
+    if (bEventAudit && Detailed)
+    {
+        FTransform Before, After;
+        const bool Sampled=EntryDetail && EntryDetail->GetInstanceTransform(0,Before,true);
+        Dungeon->TickScenery(.271f);
+        Check(Sampled && EntryDetail->GetInstanceTransform(0,After,true) &&
+            !After.GetLocation().Equals(Before.GetLocation(),.001) && !After.ContainsNaN(),
+            FString::Printf(TEXT("REGION_V7 ambient movement floor=%d present and finite"),Floor));
+    }
     // Both entries to each event need a readable plaque alongside the
     // passage. Keeping its inner edge outside the opening also avoids a
     // foreground sign obscuring the view from the next room's camera.

@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "RogueliteDungeon.h"
+#include "RogueliteRegionArt.h"
 #include "RogueliteRegionPlans.h"
 #include "RogueliteMVP.h"
 #include "Engine/World.h"
@@ -44,6 +45,56 @@ namespace RogueDungeonTests
         }
         return true;
     }
+
+    // Project the front elevation into the camera's frame at the entry.
+    // Only pieces above the wall cap count towards the landmark. Side-wall
+    // variation and distant structures cannot make two identical fronts pass.
+    bool CheckDressing(const TArray<FRogueliteRoom>& Plan,const FRogueliteRoom& Room,
+        int32 Level,int32 Seed,FString& Elevation)
+    {
+        TArray<RogueRegionArt::FBlock> Surface, Outline, Movement;
+        RogueRegionArt::Compose(Plan,Room,Level,Seed,Surface,Outline);
+        RogueRegionArt::MovingDetails(Room,Level,Movement);
+        if (Surface.IsEmpty() || Outline.IsEmpty()) return false;
+        const FVector Front=(Room.Center-Plan[Room.Neighbors[0]].Center).GetSafeNormal2D();
+        const FVector Across(-Front.Y,Front.X,0);
+        const double Rim=FMath::Abs(Front.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
+        TArray<FBox> Portals;
+        for (int32 Link : Room.Neighbors)
+        {
+            const FVector Out=(Plan[Link].Center-Room.Center).GetSafeNormal2D();
+            const bool AlongX=FMath::Abs(Out.X)>.5;
+            const FVector Center=Room.Center+Out*(AlongX ? Room.HalfExtent.X : Room.HalfExtent.Y)+FVector(0,0,198);
+            const FVector Bounds=AlongX ? FVector(185,228,198) : FVector(228,185,198);
+            Portals.Emplace(Center-Bounds,Center+Bounds);
+        }
+        for (const auto* Layer : {&Surface,&Outline,&Movement})
+        {
+            for (const auto& Part : *Layer)
+            {
+                if (Part.Where.ContainsNaN() || Part.Size.ContainsNaN() || Part.Size.GetMin()<=0 ||
+                    Part.Facing.ContainsNaN()) return false;
+                const FVector P=Part.Where-Room.Center;
+                const FBox Bounds=FBox(Part.Size*-.5,Part.Size*.5).TransformBy(FTransform(Part.Facing,Part.Where));
+                if (Layer==&Surface)
+                {
+                    if (Bounds.Max.Z>3 && FMath::Abs(P.X)<Room.HalfExtent.X*.72 &&
+                        FMath::Abs(P.Y)<Room.HalfExtent.Y*.72) return false;
+                    continue;
+                }
+                if (Bounds.Max.Z>8)
+                    for (const FBox& Portal : Portals)
+                        if (Bounds.Intersect(Portal)) return false;
+                if (Layer==&Outline && P.Z>(Level==1 ? 565 : 835) &&
+                    FMath::Abs(FVector::DotProduct(P,Front)-Rim)<200)
+                {
+                    Elevation+=FString::Printf(TEXT("%.0f,%.0f,%.0f,%.0f/"),
+                        FVector::DotProduct(P,Across),P.Z,Part.Size.Y,Part.Size.Z);
+                }
+            }
+        }
+        return !Elevation.IsEmpty();
+    }
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueDistrictPlanTest, "Roguelite.Expedition.Dungeon.GraphAndWaves",
@@ -54,6 +105,8 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
     using R = ERogueliteRoomType;
     using E = ERogueliteEnemyType;
     TSet<int32> Arenas, EliteSites, Events, Species, Sizes;
+    TSet<int32> CheckedDressing;
+    TSet<FString> Elevations[3];
     int32 Layouts = 0, NumWaves = 0;
     for (int32 Level=1; Level<=3; ++Level) for (int32 Seed=0; Seed<100; ++Seed) for (bool Forced : {false,true})
     {
@@ -104,6 +157,20 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
             }
             if (Room.bElite) EliteSites.Add(2*(Level-1)+Room.TemplateIndex);
             else if (Room.Type == R::Combat) Arenas.Add(8*(Level-1)+Room.TemplateIndex);
+            const int32 ArtId=(Level-1)*10+Room.TemplateIndex+(Room.bElite ? 8 : 0);
+            if (Room.Type==R::Combat && !CheckedDressing.Contains(ArtId))
+            {
+                FString Elevation;
+                if (!RogueDungeonTests::CheckDressing(A,Room,Level,Seed,Elevation) ||
+                    Elevations[Level-1].Contains(Elevation))
+                {
+                    AddError(FString::Printf(TEXT("战场天际线、门口净空或地表异常 · 区域 %d 样式 %d 种子 %d"),
+                        Level,ArtId%10,Seed));
+                    return false;
+                }
+                Elevations[Level-1].Add(MoveTemp(Elevation));
+                CheckedDressing.Add(ArtId);
+            }
             if ((Room.bElite && Room.WaveCount != 3) || Room.WaveCount < 2 || Room.WaveCount>4) return false;
             const int32 Waves = Room.WaveCount;
             for (int32 Wave=1; Wave<=Waves; ++Wave)
@@ -131,6 +198,7 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
     TestEqual(TEXT("十到十二个节点均可出现"),Sizes.Num(),3);
     TestEqual(TEXT("普通场地"),Arenas.Num(),24);
     TestEqual(TEXT("精英场地"),EliteSites.Num(),6);
+    TestEqual(TEXT("三地区各有十个不同的正面地标，装饰避开门口与中央"),CheckedDressing.Num(),30);
     TestEqual(TEXT("事件"),Events.Num(),9);
     TestEqual(TEXT("十八普通、六精英和三守卫"),Species.Num(),27);
     TArray<FRogueliteRoom> Final;

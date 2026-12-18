@@ -78,7 +78,7 @@ void ARogueliteDungeon::ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunctio
         const int32 Old = Hero->GetCircuitId(I);
         const int32 Grade = Hero->GetCircuitRank(Old);
         Slots.Add({TEXT("移除 ")+Hero->CircuitLabel(Old,Grade),Hero->GetCircuitComparison(Id,Rank,I),
-            Old >= 18 ? TEXT("放弃组合") : TEXT("替换")});
+            Old >= 18 ? TEXT("放弃组合") : TEXT("替换"),true,ESurveyEmblem::Circuit,Old,Grade});
     }
     const TWeakObjectPtr<ARogueliteDungeon> Weak(this);
     const int32 At = CurrentRoomId;
@@ -110,6 +110,7 @@ void ARogueliteDungeon::ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunctio
 void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
 {
     using P = ARoguelitePlayerCharacter;
+    using Icon = ESurveyEmblem;
     P* Hero = HeroInRoom(7);
     if (!Hero || ActiveRoomId != INDEX_NONE || TrialRoom != INDEX_NONE || !IsNearService(Rooms[7],Hero->GetActorLocation())) return;
     const int32 Balance = Hero->GetGold(), Heal = Depth >= 3 ? 1 : 2;
@@ -129,15 +130,15 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
     {
         Options.Add({FloorNumber == 1 ? TEXT("树荫补给") : FloorNumber == 2 ? TEXT("岸灯补给") : TEXT("炉旁补给"),
             FString::Printf(TEXT("回复 %d 生命，本区一次"),Heal),
-            Station.bFreeHeal ? TEXT("已领取") : Wounded ? TEXT("免费") : TEXT("生命已满"),Wounded && !Station.bFreeHeal});
+            Station.bFreeHeal ? TEXT("已领取") : Wounded ? TEXT("免费") : TEXT("生命已满"),Wounded && !Station.bFreeHeal,Icon::Heal});
         Options.Add({bShipment ? TEXT("商人 · 货船到港") : TEXT("商人"),
             bShipment ? TEXT("航图指引货船抵达。未售出的武器可先试用，再决定是否购买。另售治疗与回路。") :
-            TEXT("额外治疗、回路和武器变体。可花 30 金刷新一次。"),TEXT("查看货架")});
+            TEXT("额外治疗、回路和武器变体。可花 30 金刷新一次。"),TEXT("查看货架"),true,Icon::Coins});
         Options.Add({TEXT("切换为 ")+P::SkillLabel(Profession,Other),SkillReady ? P::SkillDescription(Profession,Other)+TEXT(" · 更换后需等待完整冷却") :
             TEXT("当前职业击败首位守卫后解锁。"),SkillReady ? TEXT("免费") : TEXT("未解锁"),SkillReady});
         Options.Add({TEXT("调整回路顺序"),TEXT("交换两个插槽，按新的顺序轮换赋能。"),TEXT("调整")});
         if (FloorNumber >= 2) Options.Add({TEXT("组合台"),TEXT("两片 II 阶回路组合为一片，腾出一个槽。"),TEXT("查看配方")});
-        Options.Add({TEXT("保存并退出"),TEXT("从本驿站继续，保留本局装备、冷却和交易。"),TEXT("返回标题")});
+        Options.Add({TEXT("保存并退出"),TEXT("从本驿站继续，保留本局装备、冷却和交易。"),TEXT("返回标题"),true,Icon::Keep});
     }
     else if (Page == 1)
     {
@@ -150,23 +151,26 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
         };
         Options.Add({TEXT("额外治疗"),TEXT("恢复 3 生命，每站一次。"),
             !Wounded && !Station.bPaidHeal ? FString(TEXT("生命已满")) : Price(60,Station.bPaidHeal),
-            Wounded && !Station.bPaidHeal && Balance>=60});
+            Wounded && !Station.bPaidHeal && Balance>=60,Icon::Heal});
         Options.Add({Id < 0 ? FString(TEXT("暂无回路")) : P::CircuitLabel(Id,FMath::Min(2,Rank)),
             Station.bCircuitSold ? P::CircuitDescription(Id,Rank) :
                 Rank > 2 ? FString(TEXT("已达最高阶。")) : Hero->GetCircuitComparison(Id,Rank),
-            Price(Cost,Station.bCircuitSold),!Station.bCircuitSold && Rank<=2 && Balance>=Cost});
+            Price(Cost,Station.bCircuitSold),!Station.bCircuitSold && Rank<=2 && Balance>=Cost,
+            Id>=0 ? Icon::Circuit : Icon::Choice,FMath::Max(0,Id),Id<0 ? 0 : FMath::Min(2,Rank)});
         Options.Add({Weapon < 0 ? FString(TEXT("暂无变体")) : P::WeaponLabel(Weapon/3,Weapon%3),
             RogueRegion::WeaponTrade(*Hero,Weapon),Price(90,Station.bWeaponSold),
-            !Station.bWeaponSold && bNewWeapon && Balance>=90});
+            !Station.bWeaponSold && bNewWeapon && Balance>=90,Weapon>=0 ? Icon::Weapon : Icon::Choice,
+            FMath::Max(0,Weapon)/3,FMath::Max(0,Weapon)%3});
         Options.Add({TEXT("刷新货架"),TEXT("更换未售出的回路和变体。已购买的商品不会补货。"),
             Station.bRefreshed ? FString(TEXT("已刷新")) : Price(30,false),
-            !Station.bRefreshed && (!Station.bWeaponSold || !Station.bCircuitSold) && Balance>=30});
+            !Station.bRefreshed && (!Station.bWeaponSold || !Station.bCircuitSold) && Balance>=30,Icon::Coins});
         if (bShipment)
         {
             Options.Add({Weapon < 0 ? FString(TEXT("暂无试用品")) : TEXT("试用 ")+P::WeaponLabel(Weapon/3,Weapon%3),
                 TEXT("在右侧木靶试招。交互或离站时归还。要带走这件武器，请归还后在货架购买。"),
                 Station.bWeaponSold ? TEXT("已售罄") : bNewWeapon ? TEXT("免费试用") : TEXT("已装备"),
-                !Station.bWeaponSold && bNewWeapon});
+                !Station.bWeaponSold && bNewWeapon,Weapon>=0 ? Icon::Weapon : Icon::Choice,
+                FMath::Max(0,Weapon)/3,FMath::Max(0,Weapon)%3});
         }
         Options.Add({TEXT("返回驿站"),TEXT("保留当前货架与余额。"),TEXT("返回")});
     }
@@ -195,7 +199,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
             const bool bReady = Hero->CanCombineCircuits(Recipe,FloorNumber);
             Options.Add({P::CircuitLabel(18+Recipe),FString::Printf(TEXT("消耗%s · %s · 腾出一槽"),
                 Materials[Recipe],*P::CircuitDescription(18+Recipe)),Hero->HasCombinedCircuits() ? TEXT("本局已组合") :
-                bReady ? TEXT("180 金") : TEXT("材料未齐"),bReady && Balance>=180});
+                bReady ? TEXT("180 金") : TEXT("材料未齐"),bReady && Balance>=180,Icon::Circuit,18+Recipe,2});
         }
         Options.Add({TEXT("返回驿站"),TEXT("每局只能组合一次。替换掉组合回路也不会返还机会。"),TEXT("返回")});
     }

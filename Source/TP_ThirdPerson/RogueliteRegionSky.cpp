@@ -24,19 +24,24 @@ AActor* SpawnRogueliteRegionSky(UWorld& World, int32 FloorNumber)
     UMaterialInstanceDynamic* MID = Mesh->CreateDynamicMaterialInstance(0, Material);
     if (MID)
     {
-        struct FPalette { FColor Horizon, Zenith, DistantRidge, NearRidge; };
+        struct FPalette { FColor Horizon, Zenith, DistantRidge, NearRidge, Cloud, Sun; int32 Elevation; };
         const FPalette Palettes[] = {
-            { FColor(108,118,165), FColor(12,21,52), FColor(53,70,105), FColor(33,50,81) },
-            { FColor(215,222,183), FColor(105,165,188), FColor(153,175,155), FColor(108,141,126) },
-            { FColor(178,206,211), FColor(85,129,171), FColor(130,164,179), FColor(96,134,155) },
-            { FColor(226,166,126), FColor(98,83,119), FColor(170,121,115), FColor(119,88,98) },
-            { FColor(229,187,142), FColor(55,76,119), FColor(139,155,173), FColor(77,102,126) }
+            { {91,111,166}, {9,21,57}, {53,74,113}, {34,53,81}, {71,87,138}, {0,0,0}, 41 },
+            { {181,206,186}, {70,142,185}, {107,156,144}, {65,111,107}, {216,225,210}, {248,214,150}, 42 },
+            { {152,192,208}, {37,94,153}, {93,135,168}, {56,99,131}, {207,221,246}, {148,200,242}, 54 },
+            { {219,134,95}, {62,60,109}, {151,92,89}, {84,62,81}, {214,148,124}, {255,162,93}, 37 },
+            { {206,154,117}, {56,56,126}, {130,109,143}, {83,69,115}, {234,190,166}, {247,185,149}, 49 },
+            { {240,173,136}, {80,110,175}, {154,123,136}, {89,83,118}, {232,177,158}, {251,179,105}, 41 }
         };
-        const FPalette& P = Palettes[FMath::Clamp(FloorNumber,0,4)];
+        const FPalette& P = Palettes[FMath::Clamp(FloorNumber,0,5)];
         MID->SetVectorParameterValue(TEXT("Horizon"), FLinearColor(P.Horizon));
         MID->SetVectorParameterValue(TEXT("Zenith"), FLinearColor(P.Zenith));
         MID->SetVectorParameterValue(TEXT("DistantRidge"), FLinearColor(P.DistantRidge));
         MID->SetVectorParameterValue(TEXT("NearRidge"), FLinearColor(P.NearRidge));
+        MID->SetVectorParameterValue(TEXT("CloudLight"), FLinearColor(P.Cloud));
+        MID->SetVectorParameterValue(TEXT("Sunlight"), FLinearColor(P.Sun));
+        const FVector Direction=-FRotator(-P.Elevation,-34,0).Vector();
+        MID->SetVectorParameterValue(TEXT("SunDirection"), FLinearColor(Direction.X,Direction.Y,Direction.Z));
     }
     return Sky;
 }

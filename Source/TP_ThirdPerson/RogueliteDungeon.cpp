@@ -18,6 +18,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -200,7 +201,31 @@ void ARogueliteDungeon::BuildGeometry()
     static constexpr float Pitch[]={-42,-54,-37,-49};
     static constexpr float Energy[]={2.48f,2.29f,2.14f,2.46f};
     static const FColor Day[]={{255,242,208},{199,232,255},{255,196,152},{239,219,255}};
+    static const FColor Bounce[]={{168,208,255},{255,226,191},{136,164,255},{145,201,255}};
+    static constexpr float Exposure[]={.55f,.5f,.64f,.54f};
     const int32 Area=FMath::Clamp(FloorNumber-1,0,3);
+    // Lighting the lanes manually prevents the camera from washing out the
+    // floor as it emerges from a gate and keeps warnings stable while aiming.
+    // The camp temporarily takes precedence over this volume at priority 25.
+    if (auto* Volume=GetWorld()->SpawnActor<APostProcessVolume>())
+    {
+        Volume->bUnbound=true;
+        Volume->Priority=10;
+        auto& Post=Volume->Settings;
+        Post.bOverride_AutoExposureMethod=true;
+        Post.AutoExposureMethod=AEM_Manual;
+        Post.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
+        Post.AutoExposureApplyPhysicalCameraExposure=false;
+        Post.bOverride_AutoExposureBias=true;
+        Post.AutoExposureBias=Exposure[Area];
+        Post.bOverride_BloomIntensity=true;
+        Post.BloomIntensity=.20f;
+        Post.bOverride_VignetteIntensity=true;
+        Post.VignetteIntensity=.20f;
+        Post.bOverride_LensFlareIntensity=true;
+        Post.LensFlareIntensity=0;
+        Geometry.Add(Volume);
+    }
     if (ADirectionalLight* Sun=GetWorld()->SpawnActor<ADirectionalLight>(FVector(0,0,1200),FRotator(Pitch[Area],-34,0)))
     {
         Sun->Tags.Add(TEXT("SurveyDaylight"));
@@ -212,6 +237,16 @@ void ARogueliteDungeon::BuildGeometry()
     }
     if (ASkyLight* Sky = GetWorld()->SpawnActor<ASkyLight>())
     { Sky->Tags.Add(TEXT("SurveyDaylight")); Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable); Sky->GetLightComponent()->SetIntensity(1.2f); Sky->GetLightComponent()->RecaptureSky(); Geometry.Add(Sky); }
+    if (auto* Fill=GetWorld()->SpawnActor<ADirectionalLight>(FVector(0,0,1450),FRotator(-22,146,0)))
+    {
+        Fill->Tags.Add(TEXT("SurveyDaylight"));
+        auto* Source=Fill->GetLightComponent();
+        Source->SetMobility(EComponentMobility::Movable);
+        Source->SetCastShadows(false);
+        Source->SetLightColor(FLinearColor(Bounce[Area]));
+        Source->SetIntensity(Area==2?1.42f:1.12f);
+        Geometry.Add(Fill);
+    }
     FBox Extents(ForceInit);
     for (const FRogueliteRoom& Room : Rooms) { Extents+=Room.Center-FVector(Room.HalfExtent.X+200,Room.HalfExtent.Y+200,300); Extents+=Room.Center+FVector(Room.HalfExtent.X+200,Room.HalfExtent.Y+200,1100); }
     if (ANavMeshBoundsVolume* Bounds = GetWorld()->SpawnActor<ANavMeshBoundsVolume>(Extents.GetCenter(),FRotator::ZeroRotator))

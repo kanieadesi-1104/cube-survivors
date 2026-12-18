@@ -105,7 +105,15 @@ void ARogueliteCampaignVerification::AuditPrizeReloads()
             Dungeon->Rooms[RoomId].EventState==ERogueEventState::Prize &&
             (Pending.Event==6 || Dungeon->Rooms[RoomId].Choices[0]==Pending.Item);
         Check(Restored,FString::Printf(TEXT("event=%d pending prize and payment restored"),Pending.Event));
-        if (!Restored || !Dungeon->TryInteract(Player) || !Pick(0)) continue;
+        if (!Restored || !Dungeon->TryInteract(Player)) continue;
+        const auto ExpectedIcon = Pending.Event==4 ? ESurveyEmblem::Weapon :
+            Pending.Event==7 ? ESurveyEmblem::Relic : ESurveyEmblem::Circuit;
+        const int32 ExpectedMotif = Pending.Event==4 ? Pending.Item/3 : Pending.Item;
+        const int32 ExpectedRank = Pending.Event==4 ? Pending.Item%3 : Pending.Event==2 ? 1 : Pending.Event==6 ? 2 : 0;
+        Check(Selectable(0) && PC->Page->Items[0].Emblem==ExpectedIcon &&
+            PC->Page->Items[0].Motif==ExpectedMotif && PC->Page->Items[0].Rank==ExpectedRank,
+            FString::Printf(TEXT("event=%d restored card depicts the pending item and rank"),Pending.Event));
+        if (!Pick(0)) continue;
         auto HasItem = [&]()
         {
             if (Pending.Event==2) return Player->GetCircuitRank(Pending.Item)==1;
@@ -524,6 +532,14 @@ void ARogueliteCampaignVerification::AuditTrading()
     Pick(1);
     Check(PC->Page && PC->Page->Items.Num()==3 && Player->GetGold()==Wallet+540 &&
         !Dungeon->Station.bCircuitSold,TEXT("full circuit board shows three comparisons before any charge"));
+    bool CorrectSlots = PC->Page && PC->Page->Items.Num()==3;
+    for (int32 I=0;I<3 && CorrectSlots;++I)
+    {
+        const auto& Item=PC->Page->Items[I];
+        CorrectSlots=Item.Emblem==ESurveyEmblem::Circuit && Item.Motif==Player->GetCircuitId(I) &&
+            Item.Rank==Player->GetCircuitRank(Item.Motif);
+    }
+    Check(CorrectSlots,TEXT("each replacement card shows the actual circuit and rank that would be removed"));
     PC->BackPage();
     Check(!PC->Page && Player->GetGold()==Wallet+540 && Player->GetCircuitId(2)==9 &&
         !Dungeon->Station.bCircuitSold,TEXT("cancelled slot replacement preserves wallet and stock"));

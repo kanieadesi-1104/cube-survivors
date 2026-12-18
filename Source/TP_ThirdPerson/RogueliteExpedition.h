@@ -4,6 +4,8 @@
 class ARoguelitePlayerCharacter;
 class ARogueliteEnemy;
 
+enum class ESurveyEmblem : uint8 { Choice, Route, Advance, Circuit, Relic, Heal, Coins, Keep, Weapon, Travel };
+
 // UI data is a preview only. The owner revalidates the selection at commit time.
 struct FExpeditionOption
 {
@@ -11,6 +13,9 @@ struct FExpeditionOption
     FString Detail;
     FString Tag;
     bool bEnabled = true;
+    ESurveyEmblem Emblem = ESurveyEmblem::Choice;
+    int32 Motif = 0;
+    int32 Rank = 0;
 };
 
 enum class EExpeditionChallenge : uint8 { Campaign, FixedBuild, Region, Timed };

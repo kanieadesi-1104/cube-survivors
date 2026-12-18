@@ -22,11 +22,11 @@ namespace RogueRegion
     const TCHAR* EventBrief(int32 EventId)
     {
         static const TCHAR* Hints[] = {
-            TEXT("试用两把武器，任选一件免费带走"),TEXT("30 秒内跳过三段短台 · 失败扣 1 生命"),
-            TEXT("护送换回路，或标路得 20 金"),TEXT("左闸回复 2 生命，右闸领取 I 阶回路"),
-            TEXT("修复费 40 金，或限时守住绞盘"),TEXT("查看三个地标，标记精英或下一站"),
-            TEXT("升阶一片回路 · 100 金或迎战护卫"),TEXT("回复 3 生命，或冒险坚持 20 秒"),
-            TEXT("交换遗物或领取 30 金")
+            TEXT("试用两件，免费带走一件"),TEXT("30 秒过桥，失败扣 1 生命"),
+            TEXT("护送换回路，标路得 20 金"),TEXT("左闸补 2 生命，右闸给回路"),
+            TEXT("花 40 金修复或守点打捞"),TEXT("标记精英或追踪货船"),
+            TEXT("花 100 金或迎战护卫升阶"),TEXT("补 3 生命或挑战高压"),
+            TEXT("换遗物或领 30 金")
         };
         return EventId >= 0 && EventId < 9 ? Hints[EventId] : TEXT("");
     }
@@ -90,44 +90,45 @@ FString ARogueliteDungeon::GetObjectiveText() const
     if (!bStarted || !Rooms.IsValidIndex(CurrentRoomId)) return {};
     const FRogueliteRoom& Room = Rooms[CurrentRoomId];
     const auto* Player = HeroInRoom(CurrentRoomId);
-    if (TrialRoom != INDEX_NONE) return TEXT("试用中 · 可攻击木靶，离开时归还");
+    if (TrialRoom != INDEX_NONE) return TEXT("试用中，交互或离开归还");
     if (IsEventRunning())
     {
         switch (Room.EventId)
         {
-        case 1: return FString::Printf(TEXT("踏上短台 %d / 3 · %.1f 秒 · 到对岸拉绞盘"),EventStep,FMath::Max(0.f,30-EventTime));
+        case 1: return FString::Printf(TEXT("短台 %d/3  剩 %.1f 秒 · 到对岸拉绞盘"),EventStep,FMath::Max(0.f,30-EventTime));
         case 2: return EscortHealth <= 0 ? FString(TEXT("记录员已撤离 · 清除伏击")) :
-            FString::Printf(TEXT("护送耐久 %d / 3 · 跟随记录员 %d%% · 清除伏击"),EscortHealth,FMath::RoundToInt(HoldTime*100/16));
-        case 4: return FString::Printf(TEXT("圈内 %.1f / 25 秒 · 剩余 %.1f 秒 · 清除护卫"),HoldTime,FMath::Max(0.f,45-EventTime));
+            FString::Printf(TEXT("耐久 %d/3  护送 %d%% · 跟紧记录员，清除伏击"),EscortHealth,FMath::RoundToInt(HoldTime*100/16));
+        case 4: return FString::Printf(TEXT("圈内 %.1f/25 秒 · 剩 %.1f 秒，清除护卫"),HoldTime,FMath::Max(0.f,45-EventTime));
         case 6: return TEXT("击败锻台护卫，升阶一片回路");
-        case 7: return FString::Printf(TEXT("留在黄铜环内，避开喷气 · 剩余 %.1f 秒"),FMath::Max(0.f,20-EventTime));
+        case 7: return FString::Printf(TEXT("留在环内躲喷气 · 剩 %.1f 秒"),FMath::Max(0.f,20-EventTime));
         default: return {};
         }
     }
     if (ActiveRoomId != INDEX_NONE) return {};
     if (Room.Type == ERogueliteRoomType::Event)
     {
-        if (Room.EventState == ERogueEventState::Complete) return TEXT("事件已完成 · 可沿双纹回到主路");
+        if (Room.EventState == ERogueEventState::Complete) return TEXT("事件完成，沿双纹回主路");
         if (Room.EventState == ERogueEventState::Abandoned) return TEXT("已放弃 · 通路开放");
         if (Room.EventState == ERogueEventState::Failed) return TEXT("挑战失败 · 通路开放");
         if (Room.EventState == ERogueEventState::Prize) return TEXT("奖励待领取 · 靠近标记选择");
         return RogueRegion::EventBrief(Room.EventId);
     }
     if (Room.Type == ERogueliteRoomType::Shop)
-        return Station.bFreeHeal ? TEXT("整备后沿金纹前进 · 右侧可试武器") : TEXT("中央补给台 · 本区免费治疗尚未领取");
-    if (IsFinalArena()) return TEXT("三楔已归位 · 可先观察场地，返回起点确认开战");
+        return Station.bFreeHeal ? TEXT("右侧练习，沿金纹出发") : TEXT("中央补给台可免费治疗");
+    if (IsFinalArena()) return TEXT("观察楔台后回起点开战");
     if (Room.Type == ERogueliteRoomType::Boss && bRegionExitReady)
         return FloorNumber == 3 ? TEXT("前往三色楔座，开启界轴中庭") : TEXT("前往金纹出口，继续勘探");
     if (Room.bRewardGranted && !IsRewardClaimed(CurrentRoomId))
         return FloorNumber==2 && Room.Type==ERogueliteRoomType::Combat && !Room.bElite && Room.TemplateIndex==7 ?
             TEXT("前往高堤领取宝箱") : TEXT("前往中央领取宝箱");
     if (Player && (Room.Id == 1 || Room.Id == 2))
-        return Room.Id == 1 ? TEXT("金纹直达主路 · 双纹通往支房和事件") : TEXT("金纹通往驿站 · 锯齿门内有精英与遗物");
+        return Room.Id == 1 ? TEXT("金纹走主路，双纹探支线") : TEXT("金纹到驿站，锯齿门有精英");
     return {};
 }
 
 bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
 {
+    using Icon = ESurveyEmblem;
     if (!Player || Player != HeroInRoom(CurrentRoomId) || bAwaitingRegionChoice) return false;
     FRogueliteRoom& Room = Rooms[CurrentRoomId];
     const TWeakObjectPtr<ARogueliteDungeon> Weak(this);
@@ -142,7 +143,7 @@ bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
         {
             const int32 Id = Room.Id;
             RogueExpedition::Choose(this,GetPlaceName(Room),GetObjectiveText(),
-                {{TEXT("继续挑战"),TEXT("恢复计时与战斗。"),TEXT("继续")},
+                {{TEXT("继续挑战"),TEXT("恢复计时与战斗。"),TEXT("继续"),true,Icon::Keep},
                  {TEXT("放弃这次事件"),TEXT("立即开启出口，本局不再获得这次事件的奖励。"),TEXT("放弃")}},
                 [Weak,Id](int32 I)
                 {
@@ -168,7 +169,7 @@ bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
         if (!IsBossUnlocked() || bFinalConfirmed) return false;
         RogueExpedition::Choose(this,TEXT("界轴中庭"),TEXT("机枢装甲会在 70% 和 35% 锁定。跟随指引，长按交互 1 秒固定三座楔台。"),
             {{TEXT("启动机枢"),TEXT("战斗中退出将从准备区重新开始。"),TEXT("开战")},
-             {TEXT("继续观察"),TEXT("可以先查看构筑，熟悉三座楔台的位置。"),TEXT("返回")}},
+             {TEXT("继续观察"),TEXT("可以先查看构筑，熟悉三座楔台的位置。"),TEXT("返回"),true,Icon::Keep}},
             [Weak](int32 I)
             {
                 if (I || !Weak.IsValid() || !Weak->IsFinalArena() || Weak->bFinalConfirmed) return;
@@ -205,8 +206,8 @@ bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
     RogueExpedition::Choose(this,Floor==3 ? TEXT("定界楔座") : TEXT("区域出口"),
         FString::Printf(TEXT("尚有 %d 个宝箱和 %d 份事件奖励未领取。离开后无法返回本区。"),Unclaimed,Prizes),
         {{Floor == 3 ? TEXT("嵌入三枚定界楔") : TEXT("前往下一地区"),
-            Floor == 3 ? TEXT("抵达中庭后可先检查构筑，确认后才开战。") : TEXT("携带本局钱包与装备通过出口。"),TEXT("继续")},
-         {TEXT("留在本区"),TEXT("可以继续探索支线与领取宝箱。"),TEXT("返回")}},
+            Floor == 3 ? TEXT("抵达中庭后可先检查构筑，确认后才开战。") : TEXT("携带本局钱包与装备通过出口。"),TEXT("继续"),true,Icon::Travel},
+         {TEXT("留在本区"),TEXT("可以继续探索支线与领取宝箱。"),TEXT("返回"),true,Icon::Keep}},
         [Weak,Floor](int32 I)
         {
             if (I || !Weak.IsValid() || Weak->FloorNumber != Floor) return;

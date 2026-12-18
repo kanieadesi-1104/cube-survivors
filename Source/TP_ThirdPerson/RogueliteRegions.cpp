@@ -1,5 +1,6 @@
 #include "RogueliteDungeon.h"
 #include "RogueliteMVP.h"
+#include "RogueliteRegionArt.h"
 #include "RogueliteRegionPlans.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
@@ -12,6 +13,11 @@
 
 namespace
 {
+    const FName PavingBatch(TEXT("RegionPaving"));
+    const FName VistaBatch(TEXT("RegionVista"));
+    const FName AmbientBatch(TEXT("RegionAmbient"));
+    const FName GatewayBatch(TEXT("RegionGateway"));
+
     // Decorative batches never block combat traces. Large overhangs shorten the
     // spring arm instead of letting the camera enter a tree crown or awning.
     struct FRegionDecor
@@ -48,7 +54,9 @@ namespace
         void Add(const TCHAR* Shape, FVector Position, FVector Dimensions, FRotator Rotation,
                  FColor Paint, FName GroupTag = NAME_None, float Light = 0.f)
         {
-            const bool bCamera = Dimensions.GetMax() >= 270 && Dimensions.Z >= 85 &&
+            const bool bDressing = GroupTag==PavingBatch || GroupTag==VistaBatch || GroupTag==AmbientBatch ||
+                GroupTag==GatewayBatch;
+            const bool bCamera = !bDressing && Dimensions.GetMax() >= 270 && Dimensions.Z >= 85 &&
                 Owner->GetRootComponent()->GetMobility()==EComponentMobility::Static;
             const FString Key = FString::Printf(TEXT("%s.%s.%d"), Shape, *GroupTag.ToString(),int32(bCamera));
             FBatch& Batch = Groups.FindOrAdd(Key);
@@ -67,6 +75,13 @@ namespace
                 Group->SetGenerateOverlapEvents(false);
                 Group->SetVisibleInRayTracing(false);
                 Group->SetReceivesDecals(false);
+                if (bDressing)
+                {
+                    // Leave visual seams, water highlights and far silhouettes
+                    // out of the shadow cascades and the spring arm.
+                    Group->SetCastShadow(false);
+                    Group->SetCullDistances(0,GroupTag==VistaBatch ? 23500 : GroupTag==PavingBatch ? 16100 : 9400);
+                }
                 Group->SetStaticMesh(Mesh);
                 if (bCamera)
                 {
@@ -81,8 +96,14 @@ namespace
             }
             Batch.Transforms.Emplace(Rotation,Position,Dimensions/100.);
             const FLinearColor Tint(Paint);
-            const float Glow = Light+.024f;
+            const float Glow = Light+(bDressing ? .006f : .024f);
             Batch.Pigments.Append({Tint.R,Tint.G,Tint.B,Tint.R*Glow,Tint.G*Glow,Tint.B*Glow});
+        }
+
+        void Append(const TArray<RogueRegionArt::FBlock>& Parts,FName Kind)
+        {
+            for (const auto& Piece : Parts)
+                Add(TEXT("Cube"),Piece.Where,Piece.Size,Piece.Facing,Piece.Tint,Kind,Piece.Glow);
         }
     };
 
@@ -209,12 +230,17 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
     Root->RegisterComponent();
     FRegionDecor Decor(Scenery);
 
+    TArray<RogueRegionArt::FBlock> Inlays, Skyline;
+    RogueRegionArt::Compose(Rooms,Room,FloorNumber,RunSeed,Inlays,Skyline);
+    Decor.Append(Inlays,PavingBatch);
+    Decor.Append(Skyline,VistaBatch);
+
     const FVector Up = FVector::UpVector;
     const double W = Room.HalfExtent.X, H = Room.HalfExtent.Y;
     auto At = [&](double X,double Y,double Z=0) { return Room.Center + FVector(X,Y,Z); };
     const FName Landmark(TEXT("AreaLandmark"));
     const FColor Pale(196,191,155), Brass(201,159,93), Stone(120,125,114), Moss(120,156,87), Bark(98,72,53);
-    const FColor Iron(92,81,78), Soot(56,56,64), Copper(178,105,65), Ember(231,116,47), Lake(49,117,131);
+    const FColor Iron(92,81,78), Soot(56,56,64), Copper(178,105,65), Ember(231,116,47), Lake(38,93,112);
     auto Cube = [&](FVector P,FVector Size,FColor Tint,float Yaw=0)
         { Decor.Add(TEXT("Cube"),P,Size,FRotator(0,Yaw,0),Tint,Landmark); };
     auto Ring = [&](FVector Pivot,double Radius,int32 Count,float Band,FColor Tint)
@@ -230,16 +256,19 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
         for (int32 Edge : {-1,1}) for (int32 I=-4; I<=4; ++I)
         {
             if (FMath::Abs(I*W*.18)<303) continue;
-            const FVector P = At(I*W*.18,Edge*H*(.866+.047*(I%2)),1);
-            Cube(P,FVector(349,156,1.8),FColor(83,122,75),I*3);
-            Cube(P+FVector(59,-Edge*64,.3),FVector(212,128,1.7),FColor(83,122,75));
-            Cube(P+FVector(-62,-Edge*39,.5),FVector(165,97,2),Moss);
+            const int32 Hue=(Room.Id+I*I+Edge+3)%4;
+            const FVector P = At(I*W*.18,Edge*H*(.834+.029*Hue),2.85);
+            Decor.Add(TEXT("Cube"),P,FVector(192+Hue*28,123,1.1),FRotator(0,I*3,0),
+                FColor(65,91,64),PavingBatch);
+            Decor.Add(TEXT("Cube"),P+FVector(-61,-Edge*54,.65),FVector(126,73,1.15),FRotator::ZeroRotator,
+                FColor(76,106,65),PavingBatch);
             for (int32 Sprig=-1; Sprig<=1; ++Sprig)
             {
                 const FVector Rootlet = P+FVector(Sprig*37-22,22*(Sprig%2),17);
-                Decor.Add(TEXT("Cube"),Rootlet,FVector(19,20,29+Sprig*10),FRotator(0,I*19,Sprig*19),
-                    FColor(79,128,68),Landmark);
-                Cube(Rootlet+Up*(16+Sprig*5),FVector(20,18,11),I%3==0 ? Pale : FColor(132,166,78));
+                Decor.Add(TEXT("Cube"),Rootlet,FVector(19,20,29+Sprig*10+Hue*3),FRotator(0,I*19,Sprig*19),
+                    FColor(67,113,62),PavingBatch);
+                Decor.Add(TEXT("Cube"),Rootlet+Up*(16+Sprig*5+Hue*1.5),FVector(20,18,11),FRotator::ZeroRotator,
+                    Hue==0 ? Pale : FColor(119,151,71),PavingBatch);
             }
         }
         if (Room.Type == ERogueliteRoomType::Boss)
@@ -254,14 +283,21 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
         const int32 Bridges = Room.Type == ERogueliteRoomType::Combat && !Room.bElite && Room.TemplateIndex == 3 ? 3 : 1;
         for (int32 Bank : {-1,1})
         {
-            Cube(At(0,Bank*H*.424,1.2),FVector(1.63*W,.55*H,2.3),Lake);
-            Cube(At(0,Bank*H*.625,2.35),FVector(1.63*W,.129*H,1),FColor(54,130,137));
-            Cube(At(0,Bank*H*.677,2.88),FVector(1.63*W,.024*H,1),FColor(79,152,155));
+            auto Water = [&](FVector Position,FVector Size,FColor Color,double Turn=0)
+                { Decor.Add(TEXT("Cube"),Position,Size,FRotator(0,Turn,0),Color,PavingBatch); };
+            Water(At(0,Bank*H*.424,1.65),FVector(1.63*W,.55*H,1),Lake);
+            Water(At(0,Bank*H*.625,2.23),FVector(1.63*W,.129*H,1),FColor(42,108,122));
+            Water(At(0,Bank*H*.677,2.76),FVector(1.63*W,.024*H,1),FColor(64,128,138));
+            for (int32 End : {-1,1})
+                ShoreLamp(Decor,At(End*.874*W,Bank*.598*H,1.2),.48);
             for (int32 I=-6; I<=6; ++I)
             {
-                Cube(At(I*W*.119,Bank*H*(.35+.09*(I%3)),3),FVector(102+6*I,8,1),FColor(132,195,194),7);
-                Cube(At(I*W*.128,Bank*H*.789,1.7),FVector(W*.125,H*.175,3.2),FColor(98,120,126));
-                Cube(At(I*W*.128,Bank*H*.699,4.5),FVector(11,29,5),FColor(72,94,101));
+                const int32 Bend=(I*I+I+Room.Id+Bank+2)%7;
+                const FVector Swell=At(I*W*.119,Bank*H*(.263+.041*Bend),2.69);
+                Water(Swell,FVector(188+7*I,56+4*Bend,.74),FColor(39,101,117),3*Bank);
+                Water(Swell+FVector(37,19,1.),FVector(93+7*I,9,.66),FColor(73,134,145),3*Bank);
+                Water(At(I*W*.128,Bank*H*.789,2.2),FVector(W*.125,H*.175,2.2),FColor(77,102,111));
+                Water(At(I*W*.128,Bank*H*.699,4.5),FVector(11,29,5),FColor(54,78,84));
             }
             Cube(At(0,Bank*H*.69,3),FVector(1.68*W,13,2),Brass);
         }
@@ -269,10 +305,11 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
         {
             const double Y = I==0 ? 0. : (I==1 ? .46 : -.46)*H;
             const double Span = I==0 ? 500 : 346;
-            if (AActor* Deck = MakeBox(At(0,Y,5),FVector(W*1.60,Span,10),0,FLinearColor(FColor(96,116,124))))
+            if (AActor* Deck = MakeBox(At(0,Y,5),FVector(W*1.60,Span,10),0,FLinearColor(FColor(66,86,97))))
                 Deck->Tags.Add(TEXT("TideBridge"));
             for (int32 K=-8; K<=8; ++K)
-                Cube(At(K*.091*W,Y,10.6),FVector(5,Span,1),FColor(137,164,160));
+                Decor.Add(TEXT("Cube"),At(K*.091*W,Y,10.63),FVector(W*.091-5,Span-42,1),
+                    FRotator::ZeroRotator,(K+Room.Id)%3 ? FColor(88,107,113) : FColor(94,111,115),PavingBatch);
             for (int32 S : {-1,1})
             {
                 Cube(At(0,Y+S*(Span*.5-12),11),FVector(W*1.59,13,2),Brass);
@@ -285,20 +322,17 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
     {
         for (int32 Bank : {-1,1})
         {
-            Cube(At(0,Bank*H*.805,2),FVector(W*1.62,157,4),Soot);
+            auto Grate = [&](FVector P,FVector Size,FColor Tint)
+                { Decor.Add(TEXT("Cube"),P,Size,FRotator::ZeroRotator,Tint,PavingBatch); };
+            Grate(At(0,Bank*H*.805,1.55),FVector(W*1.62,157,1.43),FColor(43,41,49));
+            const double Cell=FMath::Min(124.,W*.091-6.);
             for (int32 K=-8; K<=8; ++K)
             {
-                Cube(At(K*.091*W,Bank*H*.805,4.6),FVector(128,80,2),K%3 ? Copper : Ember);
-                Cube(At(K*.091*W,Bank*H*.805,6),FVector(24,160,3),Iron);
+                Grate(At(K*.091*W,Bank*H*.805,2.38),FVector(Cell,86,.91),K%3 ? FColor(128,61,36) : FColor(169,79,37));
+                Grate(At(K*.091*W,Bank*H*.805,3.66),FVector(24,132,1.68),Soot);
             }
             for (int32 Rail : {-1,1})
-                Cube(At(0,Bank*H*.805+Rail*70,6),FVector(W*1.62,14,4),Copper);
-        }
-        for (int32 I=-3; I<=3; ++I) for (int32 J=-3; J<=3; ++J)
-        {
-            if (FMath::Abs(I)+FMath::Abs(J)<2) continue;
-            Cube(At(I*.209*W,J*.211*H,1),FVector(W*.205,H*.207,1.7),(I+J)%2?FColor(87,73,67):FColor(93,80,75));
-            Cube(At((I*.209+.085)*W,(J*.211+.087)*H,2),FVector(13,13,2),Copper);
+                Grate(At(0,Bank*H*.805+Rail*70,4.04),FVector(W*1.62,14,1.99),Copper);
         }
     }
     else
@@ -357,7 +391,7 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 for (int32 Rail : {-1,1})
                     Decor.Add(TEXT("Cube"),Mid+FVector(0,Rail*(F.Size.Y*.5-25),1),FVector(Run,14,2),Turn,Pale);
                 for (int32 Step=-2; Step<=2; ++Step)
-                    Decor.Add(TEXT("Cube"),Mid+Turn.Vector()*(Step*Run/5.)+Up,FVector(6,F.Size.Y-50,2),Turn,
+                    Decor.Add(TEXT("Cube"),Mid+Turn.Vector()*(Step*Run/5.)+Up,FVector(6,F.Size.Y-72,2),Turn,
                         FloorNumber == 1 ? Stone : Brass);
                 Cube(Top+FVector(0,End*(F.Size.Y*.5-20),1),FVector(F.Size.X,14,2),Pale);
             }
@@ -536,15 +570,15 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                         FVector(39,Block-9,165+Rise),WallYaw,Phase==1?FColor(125,127,99):FColor(137,134,107));
                     Decor.Add(TEXT("Cube"),Bluff+Up*(494+Rise*.55),
                         FVector(93,Block+5,35+Rise*.8),WallYaw,FColor(108,142,80));
-                    if (Phase==1)
-                        Crown(Decor,Bluff+Up*537,WallYaw,.42,Sign);
+                    if (Phase==1 && (I+Face+Room.Id)%3)
+                        Crown(Decor,Bluff+Up*537,WallYaw,.31+.092*((I+Room.Id)%4),Sign);
                 }
                 Decor.Add(TEXT("Cube"),Pier-Out*10+Up*145,FVector(38,192,290),WallYaw,FColor(124,128,105));
                 Decor.Add(TEXT("Cube"),Pier-Out*11+Up*297,FVector(48,213,20),WallYaw,FColor(133,155,107));
                 if ((Face + (Sign>0)) % 2 == 0)
                 {
                     Decor.Add(TEXT("Cube"),Pier-Out*20+Up*437,FVector(72,83,283),WallYaw,FColor(108,86,59));
-                    Crown(Decor,Pier-Out*34+Up*599,WallYaw,1.21,Sign);
+                    Crown(Decor,Pier-Out*34+Up*599,WallYaw,.91+.17*((Room.Id+Face)%3),Sign);
                 }
             }
             else if (FloorNumber == 2)
@@ -562,9 +596,33 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 {
                     const FVector Grill = Bay+Side*(Post*Length*.32)-Out*24+Up*647;
                     Decor.Add(TEXT("Cube"),Grill,FVector(25,Length*.226,166),WallYaw,FColor(33,70,83));
-                    for (int32 Slot=-2; Slot<=2; ++Slot)
-                        Decor.Add(TEXT("Cube"),Grill+Side*(Slot*Length*.046)-Out*13,FVector(13,22,174),WallYaw,
-                            Slot==0 ? Brass : Lake);
+                    const int32 Pattern=Room.Type==ERogueliteRoomType::Passage ? 1 :
+                        (Post+Face*2+Room.TemplateIndex+Room.Id+1+(Sign>0))%5;
+                    if (Pattern==0 || Pattern==3)
+                    {
+                        // Lamp-lit harbour offices alternate with unlit panes.
+                        for (int32 Pane=-1; Pane<=1; ++Pane)
+                        {
+                            const bool Lit=Pattern==0 && Pane!=Sign;
+                            Decor.Add(TEXT("Cube"),Grill+Side*(Pane*Length*.071)-Out*22+Up*11,
+                                FVector(21,Length*.059,99),WallYaw,Lit ? FColor(202,163,99) : FColor(54,108,117),
+                                VistaBatch,Lit ? .056f : 0.f);
+                        }
+                        Decor.Add(TEXT("Cube"),Grill-Out*33-Up*57,FVector(33,Length*.237,17),WallYaw,
+                            Pattern==0 ? FColor(148,114,76) : Lake,VistaBatch);
+                    }
+                    else if (Pattern==2)
+                    {
+                        for (int32 Louver=-2; Louver<=2; ++Louver)
+                            Decor.Add(TEXT("Cube"),Grill-Out*16+Up*(Louver*31),
+                                FVector(21,Length*.207,18),WallYaw,FColor(74,124,132),VistaBatch);
+                    }
+                    else
+                    {
+                        for (int32 Slot=-2; Slot<=2; ++Slot)
+                            Decor.Add(TEXT("Cube"),Grill+Side*(Slot*Length*.046)-Out*13,FVector(13,22,174),WallYaw,
+                                Slot==0 ? Brass : Lake);
+                    }
                 }
                 ShoreLamp(Decor,Pier-Out*37+Up*428,.87);
                 if ((Face+Room.Id+(Sign>0))%3==0)
@@ -655,10 +713,10 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 {
                     const double Width = 125+Split*S;
                     Decor.Add(TEXT("Cube"),Paving+Side*(S*(128-Width*.5))+Up*2.4,FVector(Stride-8,Width,2.1),
-                        Out.Rotation(),(Step+S+1)%3 ? FColor(117,117,86) : FColor(126,121,91));
+                        Out.Rotation(),(Step+S+1)%3 ? FColor(110,108,83) : FColor(120,114,84),PavingBatch);
                     if ((Step+S+1)%3==0)
                         Decor.Add(TEXT("Cube"),Paving+Side*(S*154)+Up*1.4,FVector(Stride*.53,34,2),
-                            FRotator(0,Out.Rotation().Yaw+S*9,0),FColor(99,107,79));
+                            FRotator(0,Out.Rotation().Yaw+S*9,0),FColor(96,101,75),PavingBatch);
                 }
             }
         }
@@ -794,7 +852,7 @@ void ARogueliteDungeon::BuildConnector(const FRogueliteRoom& A, const FRoguelite
     const FVector Forward = (B.Center-A.Center).GetSafeNormal2D(), Side(-Forward.Y,Forward.X,0);
     const FRotator Rot = Forward.Rotation();
     const FColor Paint = Main ? FColor(235,184,84) : FColor(81,197,184);
-    const FColor Stone(139,132,110), Copper(181,127,81), Slag(76,70,70), Shore(99,145,155), Moss(97,143,83);
+    const FColor Stone(107,105,86), Copper(168,112,72), Slag(72,64,63), Shore(80,112,124), Moss(79,114,75);
     const FName Tag = Main ? TEXT("MainConnector") : TEXT("SideConnector");
     auto Block = [&](double X,double Y,double Z,FVector Size,FColor Color)
     {
@@ -858,13 +916,25 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
 {
     using R = ERogueliteRoomType;
     const int32 Id = Room.EventId;
+    TArray<RogueRegionArt::FBlock> Details;
+    RogueRegionArt::MovingDetails(Room,FloorNumber,Details);
+    if (!Details.IsEmpty())
+    {
+        FRegionDecor Motion = NewRegionAssembly(GetWorld(),Geometry,Room.Center,true);
+        if (Motion.Owner)
+        {
+            Motion.Owner->Tags.Add(AmbientBatch);
+            Motion.Append(Details,AmbientBatch);
+            MovingProps.Add(FMotionProp{Motion.Owner,Room.Center,Room.Id,0,0,0});
+        }
+    }
     if (FloorNumber==2 || FloorNumber==3)
     {
         const bool Tide = FloorNumber==2;
         const double Span = Room.HalfExtent.X*.19;
         for (int32 Side : {-1,1})
         {
-            const FVector Channel = Room.Center+FVector(0,Side*Room.HalfExtent.Y*(Tide ? .414 : .805),Tide ? 4.5 : 5.9);
+            const FVector Channel = Room.Center+FVector(0,Side*Room.HalfExtent.Y*(Tide ? .414 : .805),Tide ? 4.1 : 2.81);
             FRegionDecor Flow = NewRegionAssembly(GetWorld(),Geometry,Channel,true);
             if (!Flow.Owner) continue;
             Flow.Owner->Tags.Add(TEXT("RegionCurrent"));
@@ -873,15 +943,16 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
                 const FVector Here = Channel+FVector(I*Span,0,0);
                 if (Tide)
                 {
-                    Flow.Add(TEXT("Cube"),Here+FVector(0,-57,0),FVector(103,10,2),
-                        FRotator(0,Side*8,0),FColor(148,209,211));
-                    Flow.Add(TEXT("Cube"),Here+FVector(74,61,0),FVector(84,7,1),
-                        FRotator(0,-Side*9,0),FColor(115,182,193));
+                    const int32 Pitch=(Room.Id+I*I+Side+1)%5;
+                    Flow.Add(TEXT("Cube"),Here+FVector(0,-57-26*Pitch,.33),FVector(113+17*Pitch,13,1.06),
+                        FRotator(0,Side*6,0),FColor(88,151,157),AmbientBatch);
+                    Flow.Add(TEXT("Cube"),Here+FVector(74,61+21*Pitch,.51),FVector(95-11*Pitch,10,1.12),
+                        FRotator(0,-Side*8,0),FColor(68,132,144),AmbientBatch);
                 }
                 else
                 {
-                    Flow.Add(TEXT("Cube"),Here,FVector(124,69,2),FRotator::ZeroRotator,FColor(224,98,40),NAME_None,.09f);
-                    Flow.Add(TEXT("Cube"),Here+FVector(-18,3,1.1),FVector(63,41,1),FRotator::ZeroRotator,FColor(249,175,63),NAME_None,.18f);
+                    Flow.Add(TEXT("Cube"),Here,FVector(124,69,1.03),FRotator::ZeroRotator,FColor(198,91,37),AmbientBatch,.09f);
+                    Flow.Add(TEXT("Cube"),Here+FVector(-18,3,.59),FVector(63,41,1.1),FRotator::ZeroRotator,FColor(221,145,60),AmbientBatch,.14f);
                 }
             }
             MovingProps.Add(FMotionProp{Flow.Owner,Channel,Room.Id,Tide ? 84.f : 51.f,0,0});
@@ -992,23 +1063,60 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
         {
             const FVector Pier = Gate+Side*(S*530);
             MakeBox(Pier+Up*430,FVector(204,213,860),Rot.Yaw,FLinearColor(Truss));
+            auto FaceTile = [&](double Depth,double Offset,double Z,FVector Size,FColor Color,double Roll=0,float Light=0.f)
+            {
+                Decor.Add(TEXT("Cube"),Pier-Dir*Depth+Side*(Offset*S)+Up*Z,Size,
+                    FRotator(0,Rot.Yaw,Roll*S),Color,GatewayBatch,Light);
+            };
             for (int32 Layer=0; Layer<6; ++Layer)
             {
-                Block(Pier+Up*(80+Layer*148),FVector(214,228+(Layer%2)*26,141),Truss,Rot);
-                Block(Pier-Dir*110+Up*(90+Layer*148),FVector(14,79,23),Glow,Rot);
+                const FColor Panel=FloorNumber==1 ? (Layer%2 ? FColor(114,115,93) : FColor(127,126,97)) : Truss;
+                Block(Pier+Up*(80+Layer*148),FVector(214,228+(Layer%2)*26,141),Panel,Rot);
             }
-            Block(Pier-Side*(S*205)+Up*927,FVector(237,597,109),Accent,FRotator(0,Rot.Yaw,S*5));
             if (FloorNumber == 1)
             {
-                for (int32 Vine=0; Vine<8; ++Vine)
-                    Block(Pier-Dir*136+Side*FMath::Sin(Vine*.93)*94+Up*(80+Vine*92),FVector(48,62,138),
-                        Vine%2 ? Accent : Oak,FRotator(0,Rot.Yaw,S*22));
+                // A fallen lintel leaves a jagged opening above the gold trail.
+                FaceTile(0,-124,855+46*S,FVector(237,491,126),FColor(115,119,98),S<0 ? -14 : 9);
+                FaceTile(20,-339,826+57*S,FVector(201,113,141),FColor(139,135,109),S<0 ? -14 : 9);
+                FaceTile(14,-162,909+56*S,FVector(262,307,53),Accent,S<0 ? -14 : 9);
+                FaceTile(114,0,425,FVector(27,164,373),FColor(76,85,74));
+                FaceTile(136,0,431,FVector(25,99,99),FColor(188,142,77),45);
+                FaceTile(153,0,431,FVector(13,47,47),Glow,45,.12f);
+                for (int32 Band : {-1,1}) FaceTile(132,0,432+Band*121,FVector(14,79,17),Sand);
+                for (int32 Vine=-2; Vine<=2; ++Vine)
+                {
+                    const double Length=111+((Vine+3)*67+S*48)%177;
+                    FaceTile(135,Vine*42,856-Length*.5,FVector(32,39,Length),Vine%2 ? FColor(56,92,65) : Accent);
+                    FaceTile(142,Vine*42,863-Length,FVector(39,43,32),FColor(128,156,88));
+                }
+                for (int32 K=0;K<3;++K)
+                    FaceTile(125,89+40*K,58-14*K,FVector(69,83,116-28*K),K ? Accent : FColor(47,84,61),-11);
                 Block(Pier+Up*1140+Dir*215,FVector(155,176,502),Ink,Rot);
                 Block(Pier+Up*1401+Dir*215,FVector(221,591,244),Sand,Rot);
             }
-            else if (FloorNumber == 2) Wheel(Pier-Dir*175+Up*474,182,Rot.Yaw);
-            else for (int32 Vent=0; Vent<4; ++Vent)
-                AddMobile(Pier-Dir*116+Side*((Vent-1.5)*37)+Up*307,FVector(25,19,157),Glow,13,0);
+            else if (FloorNumber == 2)
+            {
+                FaceTile(0,-205,927,FVector(237,597,109),Accent,5);
+                FaceTile(9,0,695,FVector(251,269,47),FColor(65,112,122));
+                FaceTile(12,0,271,FVector(236,259,20),FColor(197,149,73));
+                for (int32 Pane=-1;Pane<=1;++Pane)
+                    FaceTile(113,Pane*41,153,FVector(22,22,122),Pane ? Ink : Glow,0,.11f);
+                Wheel(Pier-Dir*175+Up*474,182,Rot.Yaw);
+            }
+            else
+            {
+                FaceTile(0,-237,907,FVector(236,664,87),Accent);
+                FaceTile(109,0,321,FVector(22,189,254),FColor(38,36,45));
+                for (int32 Band : {-1,1}) FaceTile(118,0,321+Band*138,FVector(37,204,34),Accent);
+                for (int32 Clamp : {-1,1})
+                {
+                    FaceTile(114,Clamp*72,647,FVector(31,42,331),FColor(59,52,54));
+                    for (int32 RingIndex : {-1,1})
+                        FaceTile(126,Clamp*72,647+RingIndex*109,FVector(26,63,42),Accent);
+                }
+                for (int32 Vent=0; Vent<4; ++Vent)
+                    AddMobile(Pier-Dir*136+Side*((Vent-1.5)*37)+Up*321,FVector(25,19,163),Glow,13,0);
+            }
         }
         return;
     }
@@ -1306,12 +1414,22 @@ void ARogueliteDungeon::TickScenery(float DeltaSeconds)
     for (const FMotionProp& Part : MovingProps)
     {
         AActor* Actor = Part.Actor.Get();
-        if (!Actor || Part.RoomId != CurrentRoomId || Actor->IsHidden()) continue;
+        if (!Actor || Part.RoomId != CurrentRoomId) continue;
+        if (Actor->ActorHasTag(AmbientBatch))
+        {
+            RogueRegionArt::Animate(*Actor,Rooms[Part.RoomId],FloorNumber,SceneryClock,DeltaSeconds);
+            continue;
+        }
+        if (Actor->IsHidden()) continue;
         if (Actor->ActorHasTag(TEXT("RegionCurrent")))
         {
             const FRogueliteRoom& Here = Rooms[Part.RoomId];
             const double Span = Here.HalfExtent.X*.19;
-            const double Travel = FMath::Fmod(double(SceneryClock)*Part.Speed,Span)-.5*Span;
+            // The tide reverses smoothly. The identical embers in the two
+            // covered foundry channels can circulate continuously.
+            const double Travel = FloorNumber==2 ?
+                Span*.45*FMath::Sin(SceneryClock*Part.Speed/(Span*.45)+Part.Home.Y*.012) :
+                FMath::Fmod(double(SceneryClock)*Part.Speed,Span)-.5*Span;
             Actor->SetActorLocation(Part.Home+FVector(Part.Home.Y>Here.Center.Y ? Travel : -Travel,0,0));
             continue;
         }

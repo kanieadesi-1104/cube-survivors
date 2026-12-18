@@ -8,7 +8,7 @@ namespace RogueEventChoices
     enum class EAction : uint8
     {
         Leave, GiveUp, Start, TryWeapon, TakeWeapon, Keep, TakeCircuit, Heal, MarkExit,
-        SurveyElite, SurveyFurnace, Pay, TakeRelic, Sell, Upkeep
+        SurveyElite, SurveyFurnace, Pay, TakeRelic, Sell
     };
 
     struct FAction
@@ -97,8 +97,33 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
     TArray<FAction> Actions;
     auto Add = [&](A Kind,int32 Value,FString Title,FString Detail,FString Tag,bool bEnabled=true)
     {
+        using Icon = ESurveyEmblem;
+        FExpeditionOption Card{MoveTemp(Title),MoveTemp(Detail),MoveTemp(Tag),bEnabled};
+        switch (Kind)
+        {
+        case A::TryWeapon: case A::TakeWeapon:
+            Card.Emblem=Icon::Weapon;
+            Card.Motif=Value/3;
+            Card.Rank=Value%3;
+            break;
+        case A::TakeCircuit:
+            Card.Emblem=Icon::Circuit;
+            Card.Motif=Value;
+            Card.Rank=FMath::Clamp(Hero->GetCircuitRank(Value)+1,1,2);
+            break;
+        case A::TakeRelic: Card.Emblem=Icon::Relic; Card.Motif=Value; break;
+        case A::Heal: Card.Emblem=Icon::Heal; break;
+        case A::MarkExit: case A::Pay: case A::Sell: Card.Emblem=Icon::Coins; break;
+        case A::Keep: case A::Leave: Card.Emblem=Icon::Keep; break;
+        case A::SurveyElite: case A::SurveyFurnace: Card.Emblem=Icon::Travel; break;
+        case A::Start:
+            if (Event==1 || Event==2) Card.Emblem=Icon::Travel;
+            else if (Event==7) Card.Emblem=Icon::Coins;
+            break;
+        default: break;
+        }
         Actions.Add(FAction{Kind,Value});
-        Options.Add({MoveTemp(Title),MoveTemp(Detail),MoveTemp(Tag),bEnabled});
+        Options.Add(MoveTemp(Card));
     };
     FString Subtitle = RogueRegion::EventBrief(Event);
     if (Event == 0 || (Event == 4 && bPrize))
