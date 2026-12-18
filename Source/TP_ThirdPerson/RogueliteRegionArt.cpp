@@ -14,19 +14,99 @@ namespace RogueRegionArt
         const FColor Brass(187,141,74), Beam(97,75,64), Sail(169,87,64), Wick(238,188,93);
         const FColor Coal(47,46,53), Steel(88,79,77), Rust(144,72,51), Alloy(179,109,62), Melt(229,130,61);
 
-        // Very low relief, with hard seams only on the metal and dressed stone.
-        // The spaces between the courses show the darker bed, not the base mesh.
+        void RuinFloor(const FBrush& B, const FRogueliteRoom& Site, double W,double H,FRandomStream& Noise)
+        {
+            // One unbroken earthen floor. Short, irregular remnants of paving
+            // fade out before the wall, leaving no dark seam across the room.
+            B.Put(0,0,.05,W*2,H*2,1.55,FColor(81,95,74));
+            const FColor Flag[] = {FColor(88,102,77),FColor(83,100,72),FColor(91,103,81),
+                FColor(77,92,73),FColor(92,99,78),FColor(77,96,70)};
+            const int32 Columns=FMath::Max(2,FMath::FloorToInt32(W/432.));
+            const int32 Rows=FMath::Max(2,FMath::FloorToInt32(H/406.));
+            for (int32 I=-Columns;I<Columns;++I) for (int32 J=-Rows;J<Rows;++J)
+            {
+                const double X=(I+.5)*W/Columns+Noise.FRandRange(-46,46);
+                const double Y=(J+.5)*H/Rows+Noise.FRandRange(-44,44);
+                const int32 Pick=Noise.RandRange(0,5);
+                const int32 Hand=Noise.RandRange(0,1) ? 1 : -1;
+                const double Span=Noise.FRandRange(161,269);
+                const double Rise=Noise.FRandRange(91,174);
+                const FColor Tint=Flag[Pick];
+                B.Put(X,Y,1.02,Span,Rise,.58,Tint);
+                B.Put(X-Span*.18,Y+Hand*Rise*.63,1.04,Span*.64,Rise*.26,.53,Tint);
+                B.Put(X+Span*.46,Y-Hand*Rise*.21,1.27,Span*.31,Rise*.59,.6,Flag[(Pick+1)%6]);
+                if (Pick%2)
+                {
+                    // The chips cut short joints back into the old stone.
+                    B.Put(X-Span*.29,Y-Hand*Rise*.17,1.54,13,Rise*.57,.39,FColor(72,87,68));
+                    B.Put(X-Span*.34,Y+Hand*Rise*.08,1.56,Span*.14,12,.42,FColor(73,89,67));
+                }
+                else
+                {
+                    B.Put(X+Span*.37,Y+Hand*(Rise*.55+25),1.35,53,31,.5,FColor(74,94,65),0,Hand*13);
+                    B.Put(X+Span*.54,Y+Hand*(Rise*.55+6),1.75,19,15,.61,FColor(99,108,78),0,Hand*13);
+                }
+            }
+
+            // A worn compass at each junction completes the spokes coming
+            // from the gates. Muted stone is distinct from reward and attack
+            // rings. Nothing here rises into the character's feet.
+            const double Radius=FMath::Min(211.,FMath::Min(W,H)*.153);
+            for (int32 I=0;I<16;++I)
+            {
+                const double Angle=22.5*I;
+                const FVector N=FRotator(0,Angle,0).Vector();
+                if (I%4)
+                    B.Put(N.X*Radius,N.Y*Radius,2.2,33,Radius*.35,.7,
+                        I%2 ? FColor(101,110,88) : FColor(107,111,87),0,Angle);
+                else
+                    B.Put(N.X*(Radius-51),N.Y*(Radius-51),2.28,51,51,.7,FColor(115,114,87),0,Angle+45);
+            }
+
+            // Follow real pillar foundations, including the low stumps and
+            // roots in the chase room. Taper each root into a split, avoiding
+            // elevated parts on the playable floor and the telegraph layer.
+            auto Roots = [&](FVector Base, double RadiusX, double RadiusY)
+            {
+                const double Heading = (-Base).Rotation().Yaw;
+                for (int32 Fork : {-1,1})
+                {
+                    const FVector Axis=FRotator(0,Heading+Fork*51,0).Vector();
+                    const FVector Cross(-Axis.Y*Fork,Axis.X*Fork,0);
+                    const FVector Foot = Base+FVector(Axis.X*RadiusX,Axis.Y*RadiusY,0);
+                    const double Length=Noise.FRandRange(195,287);
+                    const FVector Knot=Foot+Axis*(Length*.57)-Cross*26;
+                    const FVector End=Foot+Axis*Length+Cross*32;
+                    B.Put(Foot.X,Foot.Y,1.69,149,128,.59,FColor(67,88,62),0,Heading);
+                    B.Put(Knot.X,Knot.Y,1.79,112,94,.66,FColor(72,91,63),0,Heading+18);
+                    B.Bar(Foot+FVector(0,0,2.18),Knot+FVector(0,0,2.18),36,.57,FColor(80,72,56));
+                    B.Bar(Knot+FVector(0,0,2.41),End+FVector(0,0,2.41),19,.53,FColor(91,82,61));
+                    B.Bar(Knot+FVector(0,0,2.51),Knot+Axis*44-Cross*86+FVector(0,0,2.51),12,.62,FColor(79,77,55));
+                    B.Put(Knot.X+Cross.X*48,Knot.Y+Cross.Y*48,2.34,29,24,.57,FColor(112,123,75),0,Heading);
+                }
+            };
+            for (const auto& Shape : RogueRegion::Features(1,Site))
+                if (Shape.Type==RogueRegion::EFeature::Pillar || Shape.Type==RogueRegion::EFeature::Root)
+                    Roots(Shape.Base,.43*Shape.Size.X,.43*Shape.Size.Y);
+            if (Site.Type==R::Start)
+            {
+                // The real start gate can face any of the four directions.
+                for (int32 S : {-1,1}) Roots(FVector(1110,S*530,0),96,96);
+            }
+        }
+
+        // Keep the short panel joints on the paved harbour and furnace floors.
         void Bed(const FBrush& B,const FRogueliteRoom& Site,int32 Floor,FRandomStream& Noise)
         {
             const double W = Site.HalfExtent.X-24, H = Site.HalfExtent.Y-24;
-            const FColor BedColor[] = {FColor(72,85,68),FColor(56,78,88),FColor(52,49,55)};
+            if (Floor==1) { RuinFloor(B,Site,W,H,Noise); return; }
+            const FColor BedColor[] = {FColor(56,78,88),FColor(52,49,55)};
             const FColor Tiles[][5] = {
-                {{85,99,77},{87,100,80},{81,97,75},{88,99,77},{82,95,76}},
                 {{73,95,104},{75,98,104},{77,97,108},{69,92,101},{74,96,102}},
                 {{75,68,64},{73,68,68},{72,65,63},{69,65,66},{73,66,62}}
             };
-            B.Put(0,0,-.6,W*2,H*2,2,BedColor[Floor-1]);
-            const double Seam = Floor==1 ? 2 : Floor==2 ? 4 : 6;
+            B.Put(0,0,-.6,W*2,H*2,2,BedColor[Floor-2]);
+            const double Seam = Floor==2 ? 4 : 6;
             const int32 Rows=FMath::Max(5,FMath::RoundToInt(H/168.));
             const double Rise=2*H/Rows;
             for (int32 Row=0;Row<Rows;++Row)
@@ -35,22 +115,16 @@ namespace RogueRegionArt
                 double Start = -W;
                 while (Start < W-5)
                 {
-                    double Length = Floor==1 ? Noise.FRandRange(333,678) : Floor==2 ? 522 : 398;
+                    double Length = Floor==2 ? 522 : 398;
                     if (Start == -W && Row%2) Length *= .5;
                     if (W-Start-Length < 150) Length = W-Start;
                     const double X = Start+Length*.5;
                     Start += Length;
                     const bool Outer = FMath::Abs(Y)>H*.74 || FMath::Abs(X)>W*.74;
                     const int32 Pick = Noise.RandRange(0,4);
-                    const FColor Pigment=Tiles[Floor-1][Pick];
+                    const FColor Pigment=Tiles[Floor-2][Pick];
                     B.Put(X,Y,.7,Length-Seam,Rise-Seam,1.,Pigment);
-                    if (Floor==1 && Outer && Pick%2)
-                    {
-                        const double Edge=Y>0 ? 1 : -1;
-                        B.Put(X,Y+Edge*Rise*.23,1.65,Length*.8,Rise*.44,.75,FColor(75,96,66));
-                        B.Put(X+Length*.13,Y+Edge*Rise*.03,2.2,Length*.33,Rise*.31,.7,FColor(70,91,61));
-                    }
-                    else if (Floor==3)
+                    if (Floor==3)
                     {
                         const double Corner=X-Length*.5+22;
                         for (int32 Side : {-1,1})
@@ -152,13 +226,22 @@ namespace RogueRegionArt
                 Tree(B,-A-237,386,.82,-1);
                 if (Scene==0)
                 {
-                    // The entry road looks through the breach at the same
-                    // two brass collars as the hammer in the guardian court.
-                    B.Bar(FVector(129,-106,548),FVector(129,16,1061),75,71,Cedar);
-                    B.Put(129,12,1036,173,435,151,Slate,13);
-                    B.Put(121,14,1084,191,447,51,Ashlar,13);
+                    // The giant's remaining arm is part of the broken left
+                    // pier. Only the brass-bound head reaches into the sky
+                    // over the trail. Leave the right half of the breach open.
+                    const double Grip=-A*.56, Crown=Grip+142;
+                    B.Bar({-21,-A,502},{-21,Grip-101,632},206,161,Slate);
+                    B.Bar({-84,-A+16,546},{-84,Grip-107,669},118,87,Ashlar);
+                    B.Put(-36,Grip-114,638,221,72,221,Brass,19);
+                    B.Bar({-64,Grip-52,466},{-64,Crown,1110},87,79,Cedar);
+                    B.Put(-49,Grip,677,201,189,198,Ashlar);
+                    for (int32 Finger=-1;Finger<=1;++Finger)
+                        B.Put(-144,Grip,676+Finger*59,48,191-15*Finger,50,Finger ? Ashlar : Lime);
+                    B.Put(-137,Grip+82,719,71,58,125,Lime,-21);
+                    B.Put(-64,Crown,1056,198,426,153,Slate,17);
+                    B.Put(-64,Crown+19,1114,212,435,52,Ashlar,17);
                     for (int32 S : {-1,1})
-                        B.Put(125,12+S*143,1039-S*33,212,36,178,Brass,13);
+                        B.Put(-64,Crown+S*146,1063-S*45,227,37,188,Brass,17);
                 }
                 break;
             case 1:
@@ -174,14 +257,23 @@ namespace RogueRegionArt
             case 2:
                 Tree(B,A,293,1.24,-1);
                 B.Bar(FVector(-47,A,892),FVector(-47,-A*.42,629),71,86,Cedar);
-                B.Bar(FVector(-47,-A*.42,629),FVector(12,-A,747),69,77,Cedar);
+                B.Bar(FVector(-47,-A*.42,629),FVector(12,-A,606),69,77,Cedar);
                 Pillar(B,-A,582,153,-1);
                 break;
             case 3:
                 for (int32 K=0;K<3;++K)
                 {
                     const double Y=(K-1)*A;
-                    if (K==1) B.Put(83,Y,725,127,319,126,Slate);
+                    if (K==1)
+                    {
+                        for (int32 S : {-1,1})
+                        {
+                            B.Bar({75,S*A,520+S*139.},{75,S*107.,692},153,135,Slate);
+                            B.Bar({32,S*A,575+S*139.},{32,S*107.,751},97,58,Ashlar);
+                        }
+                        B.Put(65,Y,708,184,319,161,Slate);
+                        B.Put(65,Y,739,203,342,38,Leaf);
+                    }
                     else Pillar(B,Y,505+149*K,213,1);
                     Tree(B,Y,530+K*98,.46,K==0 ? -1 : 1);
                 }
@@ -210,7 +302,12 @@ namespace RogueRegionArt
                 }
                 break;
             case 7:
-                for (int32 S : {-1,1}) Pillar(B,S*A,669,214,S);
+                for (int32 S : {-1,1})
+                {
+                    Pillar(B,S*A,669,214,S);
+                    B.Put(12,S*471,498,175,157,211,Slate);
+                    B.Put(12,S*471,549,204,185,32,Lime);
+                }
                 B.Arch(12,0,561,471,24,12,Slate,169,119);
                 B.Arch(-66,0,561,470,24,12,Lime,33,32);
                 B.Put(-58,0,923,69,152,152,Ocher,45);
@@ -220,7 +317,9 @@ namespace RogueRegionArt
                 for (int32 S : {-1,1})
                 {
                     Pillar(B,S*A,609,241,S);
-                    B.Put(0,S*A,805,28,28,567,Cedar);
+                    B.Put(0,S*A,805,47,47,567,Cedar);
+                    B.Put(0,S*A,657,92,92,119,Slate);
+                    B.Bar({12,S*A,731},{-16,S*(A-156),1008},29,31,Brass);
                     B.Put(0,S*A,1093,53,53,53,Brass,45);
                     B.Put(-21,S*A,1008,33,364,27,Cedar);
                     for (int32 J=-2;J<=2;++J)
@@ -235,6 +334,8 @@ namespace RogueRegionArt
                 for (int32 S : {-1,1})
                 {
                     Tree(B,S*A,412,.85,S);
+                    B.Bar({47,S*A,649},{-37,S*465.,923},113,96,Cedar);
+                    B.Bar({-37,S*465.,923},{-37,S*96.,699},77,81,Slate);
                     for (int32 J=0;J<5;++J)
                         B.Put(-37,S*(98+J*92),699+J*56,68,185+J*23,53,
                             J%2 ? Lime : Ashlar,-S*(12+J*7));
@@ -643,12 +744,179 @@ namespace RogueRegionArt
         return FBrush{Parts,Position,Turn};
     }
 
+    TArray<FVector> GateTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward)
+    {
+        // The room is built before Recast has tiles. Use the exact local
+        // footprints (including both ramp runs) to route the painted trail.
+        // This is evaluated once per portal, never in the actor tick.
+        const double Radius=FMath::Abs(Outward.X)>.5 ? Site.HalfExtent.X : Site.HalfExtent.Y;
+        const FVector Gate=Outward*(Radius-38.);
+        TArray<FBox,TInlineAllocator<8>> Obstacles;
+        auto Cover = [&](FVector At,double Width,double Span)
+        {
+            const FVector Half(Width*.5+109,Span*.5+109,20);
+            Obstacles.Emplace(At-Half,At+Half);
+        };
+        for (const auto& Part : RogueRegion::Features(Floor,Site))
+            Cover(Part.Base,Part.Size.X+2*Part.Ramp,Part.Size.Y);
+        if (Site.Type==R::Shop)
+        {
+            Cover({461,0,0},94,408);
+            if (Floor>=2) Cover({295,-415,0},152,164);
+        }
+        if (Site.EventId==0) Cover({352,0,0},60,403);
+        if (Site.EventId==1) Cover({0,485,0},2495,485);
+        if (Site.EventId==5) Cover({484,0,0},265,361);
+        auto Clear = [&](const FVector& A,const FVector& B)
+        {
+            for (const FBox& Box : Obstacles)
+                if (FMath::LineBoxIntersection(Box,A,B,B-A)) return false;
+            return true;
+        };
+        if (Clear(FVector::ZeroVector,Gate)) return {FVector::ZeroVector,Gate};
+
+        // A short visibility graph connects the gate to the hub around one
+        // or more pieces of cover. Include the near corners on both sides
+        // so a long furnace cannot steer players into a second obstacle.
+        TArray<FVector,TInlineAllocator<32>> Vertices{FVector::ZeroVector,Gate};
+        for (const FBox& Box : Obstacles)
+        {
+            for (int32 X : {-1,1}) for (int32 Y : {-1,1})
+            {
+                const FVector Extent=Box.GetExtent();
+                const FVector Corner=Box.GetCenter()+FVector(X*(Extent.X+13),Y*(Extent.Y+13),0);
+                if (FMath::Abs(Corner.X)>Site.HalfExtent.X-146 || FMath::Abs(Corner.Y)>Site.HalfExtent.Y-146 ||
+                    Obstacles.ContainsByPredicate([&](const FBox& Other){return Other.IsInsideOrOn(Corner);})) continue;
+                Vertices.Add(Corner);
+            }
+        }
+        TArray<double,TInlineAllocator<32>> Distance;
+        TArray<int32,TInlineAllocator<32>> Parent;
+        TBitArray<> Used(false,Vertices.Num());
+        Distance.Init(UE_DOUBLE_BIG_NUMBER,Vertices.Num());
+        Parent.Init(INDEX_NONE,Vertices.Num());
+        Distance[0]=0;
+        for (;;)
+        {
+            int32 Next=INDEX_NONE;
+            double Best=UE_DOUBLE_BIG_NUMBER;
+            for (int32 I=0; I<Vertices.Num(); ++I)
+                if (!Used[I] && Distance[I]<Best) { Best=Distance[I]; Next=I; }
+            if (Next==INDEX_NONE) return {};
+            if (Next==1) break;
+            Used[Next]=true;
+            for (int32 I=1; I<Vertices.Num(); ++I)
+            {
+                if (Used[I]) continue;
+                const double NewDistance=Best+FVector::Dist2D(Vertices[Next],Vertices[I]);
+                if (NewDistance>=Distance[I] || !Clear(Vertices[Next],Vertices[I])) continue;
+                Distance[I]=NewDistance;
+                Parent[I]=Next;
+            }
+        }
+        TArray<FVector> Result;
+        for (int32 I=1; I!=INDEX_NONE; I=Parent[I]) Result.Insert(Vertices[I],0);
+        return Result;
+    }
+
+    void AtriumTrails(const FRogueliteRoom& Site,TArray<FBlock>& Surface)
+    {
+        // Inlaid routes lead from the entrance to the first lock and on
+        // around the core. Only the side of the middle arc varies. Neither
+        // arc implies immunity or changes the timing of a wedge interaction.
+        const FBrush B{Surface,Site.Center};
+        const FColor Colors[] = {FColor(150,168,117),FColor(84,157,173),FColor(184,134,101)};
+        auto Arc=[&](int32 Index,double Start,double Sweep,double Reach)
+        {
+            const int32 Count=FMath::RoundToInt(FMath::Abs(Sweep)/9.);
+            for (int32 K=0;K<Count;++K)
+            {
+                const double Angle=Start+Sweep*(K+.5)/Count;
+                const FVector Axis=FRotator(0,Angle,0).Vector();
+                const FVector Along(-Axis.Y,Axis.X,0);
+                const FVector Base=Axis*Reach;
+                B.Put(Base.X,Base.Y,1.18,38,Reach*.152,1.2,FColor(66,89,113),0,Angle);
+                B.Put(Base.X,Base.Y,2.05,12,Reach*.131,1.,Colors[Index],0,Angle);
+                if (K%5==2)
+                    for (int32 Tick=0;Tick<=Index;++Tick)
+                    {
+                        const FVector Mark=Base+Along*(Tick*29-Index*14.5);
+                        B.Put(Mark.X,Mark.Y,2.63,67,12,.72,Colors[Index],0,Angle);
+                    }
+            }
+        };
+        Arc(0,180,90,1252);
+        if (Site.TemplateIndex!=2) Arc(1,270,180,1319);
+        if (Site.TemplateIndex!=1) Arc(1,270,-180,1319);
+        Arc(2,90,-90,1386);
+        for (int32 K=0;K<3;++K)
+        {
+            const double Angle=K==0 ? -90. : K==1 ? 90. : 0.;
+            const FVector Axis=FRotator(0,Angle,0).Vector();
+            const double Gap=48+67*K;
+            B.Put(Axis.X*(1204+Gap*.5),Axis.Y*(1204+Gap*.5),1.85,Gap,18,1.,Colors[K],0,Angle);
+        }
+    }
+
+    static void AtriumHorizon(const FRogueliteRoom& Site,TArray<FBlock>& Outline)
+    {
+        const FColor Rim(63,83,108), Rhombus(112,134,150), Shadow(42,57,83);
+        const FColor Trim[] = {FColor(178,197,120),FColor(100,185,194),FColor(216,139,87),Brass};
+        for (int32 K=0;K<4;++K)
+        {
+            const FRotator Turn(0,K==0 ? -90 : K==1 ? 90 : K==2 ? 0 : 180,0);
+            const FVector Out=Turn.Vector();
+            const FBrush Wall{Outline,Site.Center+Out*2100,Turn};
+            // Shallow relief against the inside of the 425 cm wall. Keep
+            // the view above its coping clear for the twelve moving sectors.
+            for (int32 I=-4;I<=4;++I)
+            {
+                Wall.Put(-31,I*456,203,14,449,357,I%2 ? Shadow : Rim);
+                Wall.Put(-39,I*456,53,20,449,42,Rim);
+                Wall.Put(-39,I*456,362,15,433,16,Rhombus);
+                Wall.Put(-39,I*456,392,17,446,9,Trim[K]);
+                if (I%3==0)
+                {
+                    Wall.Put(-40,I*456,217,13,137,137,Rhombus,45);
+                    Wall.Put(-48,I*456,217,11,98,98,Shadow,45);
+                    Wall.Put(-56,I*456,217,8,47,47,Trim[K],45,0,.13f);
+                }
+            }
+            if (K==3) continue;
+            // The skyline behind each lock repeats a recognisable silhouette
+            // from its region. Seat every assembly on a stepped promontory.
+            const double Top=K==0 ? 1253. : 1440.;
+            const FVector Foot=Site.Center+Out*4320;
+            const FBrush Cliff{Outline,Foot,Turn};
+            Cliff.Put(244,0,Top-1200,748,2651,2400,Shadow);
+            Cliff.Put(197,0,Top-38,728,2690,93,Rim);
+            for (int32 Side : {-1,1})
+            {
+                Cliff.Put(219,Side*1472,Top-1423,612,357,2132,Shadow);
+                Cliff.Put(161,Side*1472,Top-379,586,385,64,Trim[K]);
+            }
+            const FBrush Landmark{Outline,Foot+FVector(0,0,852),Turn};
+            if (K==0) Ruins(Landmark,0,1730);
+            if (K==1) Harbor(Landmark,2,1720);
+            if (K==2) Foundry(Landmark,11,1760);
+        }
+    }
+
     void Compose(const TArray<FRogueliteRoom>& Rooms,const FRogueliteRoom& Site,int32 Floor,
         int32 Seed,TArray<FBlock>& Surface,TArray<FBlock>& Outline,TArray<FBlock>& Detail)
     {
+        if (Floor==4 && Site.Type==R::Boss)
+        {
+            AtriumTrails(Site,Surface);
+            AtriumHorizon(Site,Outline);
+            return;
+        }
         if (Floor<1 || Floor>3 || Site.Neighbors.IsEmpty()) return;
         FRandomStream Noise(int32(uint32(Seed) ^ (uint32(Site.Id+1)*0x7f4a7c15u) ^ uint32(Floor*1943)));
-        Bed(FBrush{Surface,Site.Center},Site,Floor,Noise);
+        FVector Forward=(Rooms[Site.Neighbors[0]].Center-Site.Center).GetSafeNormal2D();
+        if (Site.Type!=R::Start) Forward=-Forward;
+        const FRotator BedTurn = Floor==1 && Site.Type==R::Start ? Forward.Rotation() : FRotator::ZeroRotator;
+        Bed(FBrush{Surface,Site.Center,BedTurn},Site,Floor,Noise);
         if (Floor==2)
         {
             for (const auto& Dam : RogueRegion::Features(Floor,Site))
@@ -664,8 +932,6 @@ namespace RogueRegionArt
                 B.Put(33,0,5,51,106,3,FColor(95,162,166));
             }
         }
-        FVector Forward=(Rooms[Site.Neighbors[0]].Center-Site.Center).GetSafeNormal2D();
-        if (Site.Type!=R::Start) Forward=-Forward;
         const int32 Scene = Feature(Site);
         for (int32 Face=0;Face<4;++Face)
         {
@@ -687,6 +953,26 @@ namespace RogueRegionArt
                 if (Floor==1) Ruins(B,Scene,Span);
                 if (Floor==2) Harbor(Sill,Scene,Span);
                 if (Floor==3) Foundry(Sill,Scene,Span);
+            }
+            if (Scene==6 && Floor>=2)
+            {
+                // Inactive shutters and furnace mouths identify the four
+                // source walls. Keep the centre, portal and live warning
+                // colours free so only an armed attack reads as dangerous.
+                for (int32 Sign : {-1,1})
+                {
+                    const double Y=Sign*531.;
+                    B.Put(-58,Y,105,115,299,181,Floor==2 ? Blue : Steel);
+                    B.Put(-116,Y,84,13,254,117,Floor==2 ? Deep : Coal);
+                    B.Put(-111,Y,167,68,314,25,Floor==2 ? Verdigris : Rust);
+                    for (int32 Slat=-3;Slat<=3;++Slat)
+                        B.Put(-128,Y+Slat*35,86,16,17,114,Floor==2 ? Verdigris : Alloy);
+                    if (Floor==2)
+                        B.Put(-143,Y,8,162,244,12,FColor(65,116,126));
+                    else
+                        for (int32 Bolt : {-1,1})
+                            B.Put(-147,Y+Bolt*113,166,16,18,18,Brass,45);
+                }
             }
             if (Site.Type!=R::Passage)
             {
@@ -728,7 +1014,9 @@ namespace RogueRegionArt
         {
             const int32 Side=Index%2 ? -1 : 1;
             const double Phase=FMath::Fmod(Time*(.35+.025*(Index%7))+Index*.618+Site.Id*.33,1.);
-            const double X=((Index*71+43)%151-75)*.009*Site.HalfExtent.X;
+            // Only the exposed ends of the channel emit. No spark can rise
+            // through the covered gate crossings, even on the diagonal path.
+            const double X=(Index%4<2 ? -1. : 1.)*(.591+((Index*37+11)%19)*.007)*Site.HalfExtent.X;
             const double Size=FMath::Max(.03,FMath::Sin(PI*Phase));
             const double Drift=17*FMath::Sin(Phase*9+Index*5);
             const FVector At(X+Phase*59+Drift,Side*(.805*Site.HalfExtent.Y+Drift),

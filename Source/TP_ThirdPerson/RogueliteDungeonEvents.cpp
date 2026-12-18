@@ -41,7 +41,14 @@ namespace RogueRegion
         if (Room.Type == ERogueliteRoomType::Boss) return Room.Center+FVector(Room.Id == 0 ? -1480 : 1370,0,0);
         if (Room.Type == ERogueliteRoomType::Shop) return Room.Center+FVector(295,0,0);
         if (Room.EventId == 1) return BridgePoint(Room,0);
-        if (Room.EventId == 2) return Room.Center+FVector(-850,0,0);
+        if (Room.EventId == 2)
+        {
+            // A pending escort prize and its receipt stay at the exit flags.
+            // Derive this from the persisted result so older saves agree too.
+            const bool Arrived = Room.EventState == ERogueEventState::Prize ||
+                (Room.EventState == ERogueEventState::Complete && (Room.ResultIndex == 1 || Room.ResultIndex == 3));
+            return Room.Center+FVector(Arrived ? 850 : -850,0,0);
+        }
         if (Room.EventId == 4) return Room.Center;
         return Room.Center+FVector(240,0,0);
     }
@@ -56,8 +63,16 @@ namespace RogueRegion
 
 bool ARogueliteDungeon::IsNearService(const FRogueliteRoom& Room, const FVector& Position) const
 {
-    const double Radius = Room.Type == ERogueliteRoomType::Shop ? 510 : 345;
-    return FVector::Dist2D(Position,RogueRegion::ServicePoint(Room)) <= Radius;
+    const FVector Local = Position-RogueRegion::ServicePoint(Room);
+    const bool StationRoom = Room.Type == ERogueliteRoomType::Shop;
+    if (Local.SizeSquared2D() <= FMath::Square(StationRoom ? 510. : 345.)) return true;
+    // The approach to each visible device counts too. Keep the neutral
+    // comparison page, even when the first contact is with the right wheel.
+    if (Room.EventId == 3)
+        return FMath::Square(Local.X-150.) + FMath::Square(FMath::Abs(Local.Y)-431.) <= FMath::Square(268.);
+    if (StationRoom && FloorNumber >= 2)
+        return FMath::Square(Local.X)+FMath::Square(Local.Y+415.) <= FMath::Square(234.);
+    return false;
 }
 
 FString ARogueliteDungeon::GetInteractionHint() const
@@ -68,6 +83,7 @@ FString ARogueliteDungeon::GetInteractionHint() const
     if (IsEventRunning())
     {
         if (Room.EventId == 1 && RogueRegion::AtWinch(Room,*Player,EventStep)) return TEXT("拉下绞盘");
+        if (Room.EventId == 2 && EscortHealth <= 0) return {};
         return TEXT("查看挑战或放弃");
     }
     if (TrialRoom != INDEX_NONE) return TEXT("归还试用武器");
@@ -115,7 +131,7 @@ FString ARogueliteDungeon::GetObjectiveText() const
         return RogueRegion::EventBrief(Room.EventId);
     }
     if (Room.Type == ERogueliteRoomType::Shop)
-        return Station.bFreeHeal ? TEXT("右侧练习，沿金纹出发") : TEXT("中央补给台可免费治疗");
+        return Station.bFreeHeal ? TEXT("金环内练习，沿金纹出发") : TEXT("中央补给台可免费治疗");
     if (IsFinalArena()) return TEXT("观察楔台后回起点开战");
     if (Room.Type == ERogueliteRoomType::Boss && bRegionExitReady)
         return FloorNumber == 3 ? TEXT("前往三色楔座，开启界轴中庭") : TEXT("前往金纹出口，继续勘探");
@@ -135,6 +151,7 @@ bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
     const TWeakObjectPtr<ARogueliteDungeon> Weak(this);
     if (IsEventRunning())
     {
+        if (Room.EventId == 2 && EscortHealth <= 0) return false;
         if (Room.EventId == 1 && RogueRegion::AtWinch(Room,*Player,EventStep))
         {
             Player->AddGold(50);

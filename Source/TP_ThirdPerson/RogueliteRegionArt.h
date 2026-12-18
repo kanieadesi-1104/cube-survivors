@@ -54,6 +54,11 @@ namespace RogueRegionArt
     // non-colliding batch never participates in pickup or capsule queries.
     void ServiceProps(const FRogueliteRoom& Site,int32 Floor,bool bGunner,TArray<FBlock>& Parts);
 
+    // Floor inlays use local positions, from the room centre to one gate.
+    // The same path is checked against the live playable capsule in surveys.
+    TArray<FVector> GateTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward);
+    void AtriumTrails(const FRogueliteRoom& Site,TArray<FBlock>& Surface);
+
     // Generate every layer with the same random stream at all quality levels.
     // A graphics change only toggles the last layer and the moving details.
     void Compose(const TArray<FRogueliteRoom>& Rooms,const FRogueliteRoom& Site,int32 Floor,

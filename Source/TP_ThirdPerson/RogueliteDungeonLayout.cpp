@@ -112,7 +112,9 @@ namespace RogueRegion
                 return;
             }
             if (Room.Type != R::Combat) return;
-            Room.WaveCount = Room.bElite ? 3 : (Floor >= 2 && Room.Id == 5 && Room.TemplateIndex == 7) ? 4 :
+            // The bridge court always closes on the lantern caster. Only the
+            // optional furnace yard has a fourth wave after the mixed group.
+            Room.WaveCount = Room.bElite ? 3 : (Floor == 3 && Room.Id == 5 && Room.TemplateIndex == 7) ? 4 :
                 (Room.Id == 1 && Floor == 1) || (Room.TemplateIndex == 2 && Room.Id != 3) ? 2 : 3;
             if (Room.bElite && Wave == 3)
             {
@@ -138,7 +140,7 @@ namespace RogueRegion
                 if (Wave == 2) { Add(E::RuinsMite); Add(E::RuinsMite); }
                 return;
             }
-            if (Floor == 2 && !Room.bElite && Room.TemplateIndex == 7 && Wave <= 3)
+            if (Floor == 2 && !Room.bElite && Room.TemplateIndex == 7)
             {
                 if (Wave == 1) { Add(E::Grunt); Add(E::TideCaster); Add(E::Grunt); Add(E::Grunt); Add(E::TideCaster); }
                 if (Wave == 2) { Add(E::Bulwark); Add(E::Runner); Add(E::Runner); Add(E::HoverArcher); }
@@ -170,6 +172,20 @@ namespace RogueRegion
                 if (Spent+2 <= Budget && Group.FRand() < .32f) Filler = E::Runner;
                 Add(Filler);
                 Spent += Cost(Filler);
+            }
+            if (Floor==1 && !Room.bElite && Room.TemplateIndex==1 && Wave==1)
+            {
+                // The two diagonal stelae frame a pair of crossing shots.
+                // Exchange the 2-point regional slot and another 2 points
+                // from the rolled formation. The first melee approach and
+                // the exact seeded threat total survive the substitution.
+                Room.EnemyTypes[1]=uint8(E::Shooter);
+                if (Cost(E(Room.EnemyTypes[2]))==1)
+                {
+                    if (Cost(E(Room.EnemyTypes.Last()))==1) Room.EnemyTypes.Pop();
+                    else Room.EnemyTypes.Last()=uint8(E::Grunt);
+                }
+                Room.EnemyTypes[2]=uint8(E::Shooter);
             }
         }
     }

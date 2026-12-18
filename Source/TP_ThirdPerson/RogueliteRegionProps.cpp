@@ -64,6 +64,21 @@ namespace RogueRegionArt::Services
 
     void Bridge(const FRogueliteRoom& Room,TArray<FBlock>& Parts)
     {
+        const FBrush Gorge{Parts,Room.Center};
+        // The recessed stone channel is a failed landing. Keep its ripple
+        // marks below ankle height and well below the stepping surfaces.
+        for (int32 K=-7;K<=7;++K)
+        {
+            const double Bend=(K*K+17*K+77)%5;
+            Gorge.Put(K*171,468,6.4,166,709,.98,K%3 ? FColor(52,77,76) : FColor(56,82,80));
+            for (int32 S : {-1,1})
+            {
+                Gorge.Put(K*171,468+S*(327+Bend*8),7.12,168,54+Bend*14,1.19,FColor(65,93,87));
+                Gorge.Put(K*171-26,468+S*(301-Bend*17),7.94,89+11*Bend,11,1.05,FColor(92,121,111));
+                Gorge.Put(K*171,468+S*(389-Bend*6),8.53,169-4*Bend,30+12*Bend,2.25,
+                    K%2 ? FColor(78,95,76) : FColor(88,102,79));
+            }
+        }
         for (int32 Step=0; Step<5; ++Step)
         {
             const FBrush Deck{Parts,RogueRegion::BridgePoint(Room,Step)};
@@ -72,10 +87,29 @@ namespace RogueRegionArt::Services
             for (int32 S : {-1,1})
             {
                 Deck.Put(0,S*179,-28,337,12,37,Dark);
+                for (int32 Brace=0;Brace<2;++Brace)
+                {
+                    Deck.Put(0,S*179,-60-Brace*35,339,12,32,Brace ? Wood : Plank);
+                    Deck.Put(S*173,0,-60-Brace*35,12,346,32,Brace ? Wood : Plank);
+                }
                 for (int32 X : {-125,125})
                 {
-                    Deck.Put(X,S*186,-37,38,14,70,Brass);
+                    Deck.Put(X,S*186,-63,38,14,126,Wood);
+                    Deck.Put(X,S*192,-23,41,13,44,Brass);
                     Deck.Put(X,S*195,-25,13,8,13,Edge);
+                }
+            }
+            if (Step==4)
+            {
+                // Bearing blocks support the hand wheel behind the landing
+                // marker without adding a solid obstacle to the final jump.
+                Deck.Put(147,0,12,104,258,24,Dark);
+                Deck.Put(182,0,81,44,68,146,Wood);
+                Deck.Put(182,0,131,55,93,51,Brass);
+                for (int32 S : {-1,1})
+                {
+                    Deck.Bar({182,S*102.,21},{182,0,123},21,33,Plank);
+                    Deck.Put(162,S*103,37,53,37,35,Brass);
                 }
             }
             // The number of inlays matches the short-platform counter.
@@ -181,16 +215,22 @@ namespace RogueRegionArt::Services
     {
         // The pressure gauge is on the back of each nozzle, clear of the
         // sweeping attack telegraph and all four escape quadrants.
-        B.Put(0,0,103,274,342,37,Iron);
-        B.Put(0,0,149,76,82,65,Wood);
-        B.Put(0,0,181,88,94,21,Brass);
-        B.Arch(0,0,216,66,12,12,Brass,22,16);
-        for (int32 K=0; K<3; ++K) B.Put(0,0,216,17+K,129,10,Heat,60*K);
-        B.Put(0,0,216,59,33,33,Iron,45);
+        B.Put(0,0,94,274,342,19,Iron);
+        B.Put(0,0,109,72,72,32,Wood);
+        // A horizontal handwheel stays below the shoulder camera even at
+        // the near edge of the ring. Its footprint fits on the casing.
+        for (int32 K=0;K<12;++K)
+        {
+            const double Angle=K*30.;
+            const FVector Axis=FRotator(0,Angle,0).Vector();
+            B.Put(Axis.X*59,Axis.Y*59,127,15,35,16,Brass,0,Angle);
+        }
+        for (int32 K=0; K<3; ++K) B.Put(0,0,127,113,12,12,Heat,0,60*K);
+        B.Put(0,0,131,35,35,23,Iron,0,45);
         for (int32 S : {-1,1})
         {
             B.Put(127,S*168,19,56,32,159,Brass);
-            B.Put(34,S*123,133,141,29,33,Coal);
+            B.Put(34,S*123,106,141,29,17,Coal);
         }
     }
 
@@ -200,7 +240,7 @@ namespace RogueRegionArt::Services
         {
             for (int32 K=-6; K<=6; ++K)
             {
-                const int32 Leaves=1+((K*K+K+9)%5);
+                const int32 Leaves=FMath::Abs(K)<=2 ? 1 : 2+((K*K+K+9)%4);
                 B.Put(-141,K*34,259,30,39,28,K%2 ? FColor(76,128,72) : FColor(112,151,81),K*5);
                 for (int32 Leaf=0; Leaf<Leaves; ++Leaf)
                     B.Put(-143,K*34+9*(Leaf%2),240-Leaf*15,18,21,19,Leaf%2 ? FColor(93,150,76) : FColor(49,102,77),34);

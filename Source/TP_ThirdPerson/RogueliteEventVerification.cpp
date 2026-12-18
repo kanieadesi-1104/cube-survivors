@@ -12,6 +12,17 @@
 
 namespace
 {
+    bool KeeperAtExit(const FRogueliteRoom& Room)
+    {
+        const FVector End = Room.Center+FVector(850,0,0);
+        return Room.EventState == ERogueEventState::Prize &&
+            FVector::Dist2D(RogueRegion::ServicePoint(Room),End)<1. &&
+            Room.EventActor.IsValid() && !Room.EventActor->IsHidden() &&
+            FVector::Dist2D(Room.EventActor->GetActorLocation(),End)<1. &&
+            Room.EventMarker.IsValid() && !Room.EventMarker->IsHidden() &&
+            FVector::Dist2D(Room.EventMarker->GetActorLocation(),End)<1.;
+    }
+
     bool GuideShowsHealth(const FRogueliteRoom& Room,int32 Health)
     {
         if (!Room.EventActor.IsValid() || Room.EventActor->IsHidden()!=(Health==0)) return false;
@@ -116,6 +127,12 @@ void ARogueliteCampaignVerification::AuditPrizeReloads()
             if (!Load.AtEnd() || Load.IsError() || !Dungeon->Rooms.IsValidIndex(RoomId)) return false;
             Player->SetActorLocation(Pending.Position,false,nullptr,ETeleportType::TeleportPhysics);
             if (!Dungeon->IsSafeToSave()) return false;
+            if (Pending.Event==2 && Dungeon->Rooms[RoomId].EventState==ERogueEventState::Prize)
+            {
+                // Reload precisely where we finished walking, before any
+                // verification helper has a chance to move us to the marker.
+                if (!KeeperAtExit(Dungeon->Rooms[RoomId]) || Dungeon->GetInteractionHint().IsEmpty()) return false;
+            }
             // The valve can finish across the arena, away from the service marker.
             Place(RogueRegion::ServicePoint(Dungeon->Rooms[RoomId]));
             return Dungeon->IsSafeToSave() && Dungeon->Rooms[RoomId].EventId==Pending.Event &&
@@ -232,7 +249,7 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
             Room.PendingEnemies==0 && !Room.bRewardGranted && Room.Enemies.IsEmpty() && Dungeon->IsSafeToSave();
         for (int32 Gate : Room.DoorIds) Open &= !Dungeon->GetDoors()[Gate]->WantsSealed();
         if (PC->Page) PC->BackPage();
-        Place(Site);
+        Place(RogueRegion::ServicePoint(Room));
         const int32 Wallet = Player->GetGold();
         Open &= Dungeon->TryInteract(Player) && PC->Page && PC->Page->Items.Num()==1 && Pick(0) &&
             Wallet==Player->GetGold() && Room.EventState==Result;
@@ -265,6 +282,19 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
     PC->BackPage();
     Check(PC->IsGameplayInputAllowed() && Room.EventState==S::Available && Player->GetGold()==Balance &&
         Player->GetHealth()==Health,FString::Printf(TEXT("event=%d preview cancelled freely"),Kind));
+    if (Kind==3)
+    {
+        for (int32 Side : {-1,1})
+        {
+            Place(Site+FVector(16,Side*431,10));
+            const bool ByWheel = !Dungeon->GetInteractionHint().IsEmpty() &&
+                Dungeon->TryInteract(Player) && PC->Page && Selectable(0) && Selectable(1);
+            if (PC->Page) PC->BackPage();
+            Check(ByWheel && Player->GetHealth()==Health && Player->GetGold()==Balance &&
+                Room.EventState==S::Available,TEXT("both sluice wheels allow a free comparison from the bank"));
+        }
+        Place(Site);
+    }
     if (!Dungeon->TryInteract(Player) || !PC->Page) { Check(false,TEXT("event retry after preview")); Reset(); return; }
     Pick(PC->Page->Items.Num()-1);
     Ended(Kind==0 ? S::Complete : S::Abandoned);
@@ -479,7 +509,9 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
                             TEXT("one guard impact counts once during the escort grace interval"));
                     }
                     FVector Target;
-                    Check(!Dungeon->GetEscortLocation(Target) && Dungeon->IsEventRunning(),TEXT("retreat still requires clearing surviving guards"));
+                    Check(!Dungeon->GetEscortLocation(Target) && Dungeon->IsEventRunning() &&
+                        Dungeon->GetInteractionHint().IsEmpty() && !Dungeon->TryInteract(Player) && !PC->Page,
+                        TEXT("retreat still requires clearing surviving guards"));
                 }
                 else if (Kind==2)
                 {
@@ -514,7 +546,15 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
                 {
                     Check(Room.EventState==S::Prize && PC->Page && Selectable(0),
                         TEXT("challenge completion offers the pending prize"));
-                    if (Kind==2) SnapshotPrize();
+                    if (Kind==2)
+                    {
+                        PC->BackPage();
+                        Dungeon->Tick(.05f);
+                        Check(KeeperAtExit(Room) && !Dungeon->GetInteractionHint().IsEmpty() &&
+                            Dungeon->TryInteract(Player) && PC->Page && Selectable(0),
+                            TEXT("escort prize, guide and marker remain at the flags after cancellation"));
+                        SnapshotPrize();
+                    }
                     Pick(0);
                     Check(Kind==2 ? Player->GetCircuitRank(Room.Choices[0])==1 :
                         Kind==4 ? Player->GetWeaponVariant(Room.Choices[0]/3)==Room.Choices[0]%3 :
@@ -546,6 +586,15 @@ void ARogueliteCampaignVerification::AuditTrading()
     Dungeon->CurrentRoomId = RoomId;
     Dungeon->Rooms[RoomId].bDiscovered = true;
     Dungeon->ActivateRoom(RoomId,Player);
+    if (Floor>=2)
+    {
+        const FVector Site = RogueRegion::ServicePoint(Dungeon->Rooms[RoomId]);
+        Place(Site-FVector(0,582,0));
+        Check(Dungeon->TryInteract(Player) && PC->Page && Selectable(4),
+            TEXT("combination bench opens from its outer aisle"));
+        if (PC->Page) PC->BackPage();
+        Place(Site);
+    }
     // The last chart transaction in the tidal survey followed the ship.
     // Exercise the resulting marker after the district has actually changed.
     const bool bShipment = Floor == 3;

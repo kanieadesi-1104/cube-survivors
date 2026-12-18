@@ -40,6 +40,12 @@ namespace
         return RogueRegion::BridgePoint(Room,Next)+FVector(0,0,Next==4 ? 176 : 109);
     }
 
+    FVector EventBeacon(const FRogueliteRoom& Room, int32 Visited)
+    {
+        if (Room.EventId==1) return BridgeBeacon(Room,Visited);
+        return RogueRegion::ServicePoint(Room)+FVector(0,0,Room.Type==ERogueliteRoomType::Shop ? 367 : 269);
+    }
+
     bool WantsSceneryDetail()
     {
         static const auto* Effects=IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
@@ -236,6 +242,119 @@ namespace
             }
         }
     }
+
+    void PaintTrail(FRegionDecor& Decor,const FRogueliteRoom& Room,int32 Floor,const FVector& Out,
+        bool Forward,bool Main,FColor Mark,FName Tag)
+    {
+        const TArray<FVector> Path=RogueRegionArt::GateTrail(Room,Floor,Out);
+        if (Path.Num()<2) return;
+        const double W=Room.HalfExtent.X, H=Room.HalfExtent.Y;
+        const FVector Up=FVector::UpVector;
+        TArray<double,TInlineAllocator<12>> Distances{0.};
+        for (int32 I=1;I<Path.Num();++I)
+        {
+            const FVector A=Path[I-1], Step=Path[I]-A;
+            Distances.Add(Distances.Last()+Step.Size2D());
+            if (Floor!=3 || FMath::Abs(Step.Y)<1.) continue;
+            // The glowing slag trough runs under the walking surface. Plate
+            // the crossing where this particular gate's trail intersects it.
+            for (int32 S : {-1,1})
+            {
+                const double T=(S*H*.805-A.Y)/Step.Y;
+                if (T<0 || T>=1.) continue;
+                const FVector Crossing=Room.Center+A+Step*T;
+                if (FMath::Abs(Crossing.X-Room.Center.X)>W*.81) continue;
+                const double Width=FMath::Clamp(331+FMath::Abs(Step.X/Step.Y)*170,337.,695.);
+                auto Cap=[&](double X,double Y,double Z,FVector Size,FColor Color)
+                {
+                    Decor.Add(TEXT("Cube"),Crossing+FVector(X,Y,Z),Size,FRotator::ZeroRotator,Color,PavingBatch);
+                };
+                Cap(0,0,5.4,FVector(Width,211,2),FColor(60,62,70));
+                for (int32 Panel=-1;Panel<=1;++Panel)
+                    Cap(0,Panel*64,6.5,FVector(Width-34,59,1),FColor(110,99,89));
+                for (int32 End : {-1,1})
+                {
+                    const double X=End*(Width*.5-10);
+                    Cap(X,0,6.8,FVector(19,214,2),FColor(159,123,83));
+                    for (int32 Bolt : {-1,1}) Cap(X,Bolt*74,8.1,FVector(11,11,2),FColor(70,66,68));
+                }
+            }
+        }
+        auto Sample=[&](double Distance)
+        {
+            if (Distance<=0) return Path[0];
+            for (int32 I=1;I<Path.Num();++I)
+            {
+                if (Distances[I]<Distance) continue;
+                const double Length=Distances[I]-Distances[I-1];
+                return FMath::Lerp(Path[I-1],Path[I],(Distance-Distances[I-1])/FMath::Max(Length,.01));
+            }
+            return Path.Last();
+        };
+        const double Length=Distances.Last();
+        const bool Bent=Path.Num()>2;
+        auto IsDeck=[&](const FVector& P)
+        {
+            return Floor==2 && FMath::Abs(P.X)<.8*W && (FMath::Abs(P.Y)<250 ||
+                (Room.Type==ERogueliteRoomType::Combat && !Room.bElite && Room.TemplateIndex==3 &&
+                    FMath::Abs(FMath::Abs(P.Y)-H*.46)<173));
+        };
+        const double Start=FMath::Min(174.,Length*.16);
+        const int32 Steps=FMath::Max(4,FMath::RoundToInt((Length-Start)/(Floor==1 ? 151. : 109.)));
+        const double Stride=(Length-Start-28)/Steps;
+        for (int32 I=0; I<Steps; ++I)
+        {
+            const double D=Start+(I+.5)*Stride;
+            const FVector At=Sample(D);
+            const FVector Axis=(Sample(D+38)-Sample(D-38)).GetSafeNormal2D();
+            const FVector Right(-Axis.Y,Axis.X,0);
+            const FRotator Turn=Axis.Rotation();
+            const FVector P=Room.Center+At;
+            if (Floor==1)
+            {
+                const FVector Course=P+Right*(11*FMath::Sin(I*.87));
+                const double Split=I%2 ? 38 : -32;
+                for (int32 S : {-1,1})
+                {
+                    const double Width=125+Split*S;
+                    const FColor Color=(I+S+1)%3 ? FColor(110,108,83) : FColor(120,114,84);
+                    Decor.Add(TEXT("Cube"),Course+Right*(S*(128-Width*.5))+Up*(2.6+(I%2)*.27),
+                        FVector(Stride-7,Width,2.05),Turn,Color,PavingBatch);
+                    if ((I+S+1)%3==0)
+                        Decor.Add(TEXT("Cube"),Course+Right*(S*154)+Up*2.1,FVector(Stride*.51,34,1.78),
+                            FRotator(0,Turn.Yaw+S*9,0),FColor(96,101,75),PavingBatch);
+                }
+            }
+            if (Floor==2 && FMath::Abs(At.X)<.82*W && FMath::Abs(At.Y)<.706*H && !IsDeck(At))
+            {
+                // Shallow, staggered stone steps mark the ford. Keep a strip
+                // of open water between each pair and the physical dry deck.
+                const FVector Ford=P+Right*(I%2 ? 18 : -18);
+                Decor.Add(TEXT("Cube"),Ford+Up*5.1,FVector(Stride*.82,158,1.63),Turn,
+                    I%2 ? FColor(79,109,118) : FColor(84,116,120),PavingBatch);
+                Decor.Add(TEXT("Cube"),Ford+Up*6.1+Right*(I%2 ? 66 : -66),FVector(Stride*.79,13,1.13),
+                    Turn,FColor(126,154,147),PavingBatch);
+            }
+            if (Bent && Length-D>506 && D>240)
+            {
+                const FColor Band=Main ? FColor(175,142,86) : FColor(74,157,149);
+                for (int32 Stripe=0; Stripe<(Main ? 1 : 2); ++Stripe)
+                    Decor.Add(TEXT("Cube"),P+Right*(Main ? 0 : Stripe ? 18 : -18)+Up*(IsDeck(At) ? 13 : 8),
+                        FVector(Stride*.65,13,1.7),Turn,Band,Tag);
+            }
+        }
+        for (int32 Dash=0;Dash<3;++Dash)
+        {
+            const double D=Length-(142+Dash*160);
+            const FVector At=Sample(D);
+            const FVector Axis=(Sample(D+58)-Sample(D-58)).GetSafeNormal2D();
+            const FVector Side(-Axis.Y,Axis.X,0);
+            const double Height=IsDeck(At) ? 14. : Floor==1 ? 6. : 9.;
+            for (int32 Sign : {-1,1})
+                Decor.Add(TEXT("Cube"),Room.Center+At+Side*(Sign*28)+Up*Height,FVector(89,17,4),
+                    FRotator(0,Axis.Rotation().Yaw+Sign*(Forward ? -38 : 38),0),Mark,Tag,.08f);
+        }
+    }
 }
 
 const TCHAR* ARogueliteDungeon::GetPlaceName(const FRogueliteRoom& Room) const
@@ -357,6 +476,19 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                     FRotator::ZeroRotator,(K+Room.Id)%3 ? FColor(88,107,113) : FColor(94,111,115),PavingBatch);
             for (int32 S : {-1,1})
             {
+                if (Room.Type==ERogueliteRoomType::Combat && !Room.bElite && Room.TemplateIndex==2)
+                {
+                    // Two solid cross-channel piers interrupt the deck here.
+                    // End the brass before each pier and open both shoulders
+                    // of the bridge where the route turns into the ford.
+                    Cube(At(0,Y+S*(Span*.5-12),11),FVector(671,13,2),Brass);
+                    for (int32 End : {-1,1})
+                    {
+                        Cube(At(End*324,Y+S*196,11.5),FVector(14,92,2),Brass,End*S*21);
+                        Cube(At(End*W*.739,Y+S*211,11.5),FVector(57,16,2),Brass,End*S*31);
+                    }
+                    continue;
+                }
                 Cube(At(0,Y+S*(Span*.5-12),11),FVector(W*1.59,13,2),Brass);
                 for (int32 K=-4; K<=4; ++K)
                     Cube(At(K*.179*W,Y+S*(Span*.5-30),11.3),FVector(14,14,2),Soot,45);
@@ -393,16 +525,6 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
             Ring(Room.Center + Out*1020+Up*3,165,16,22,Sector[I]);
             for (int32 S : {-1,1})
                 Cube(Room.Center + Out*720+Side*(S*77)+Up*3,FVector(465,10,3),Sector[I],Out.Rotation().Yaw);
-            const FVector Vista = Room.Center + Out*4250;
-            for (int32 J=-2; J<=2; ++J)
-            {
-                const float Height = 1730 + ((I+J+3)%3)*390;
-                Cube(Vista+Side*(J*570)+Up*(Height/2-980),FVector(465,483,Height),Soot,Out.Rotation().Yaw);
-                Cube(Vista+Side*(J*570)+Up*(Height-950),FVector(504,512,50),Sector[I],Out.Rotation().Yaw);
-                if (I==0) Cube(Vista+Side*(J*570)+Up*(Height-775),FVector(435,433,308),Moss,J*17);
-                if (I==1) Cube(Vista-Out*260+Side*(J*570)+Up*(Height-1645),FVector(43,158,1414),Lake,Out.Rotation().Yaw);
-                if (I==2) Cube(Vista+Side*(J*570)+Up*(Height-556),FVector(185,185,765),Copper);
-            }
         }
     }
 
@@ -542,6 +664,25 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 }
             }
         }
+        else if (F.Type==E::Bench && FloorNumber==3 && Room.Type==ERogueliteRoomType::Combat)
+        {
+            // Solid, riveted work stations stay within the cover silhouette.
+            // The raised edge and pressed work slots read from both ends.
+            Cube(Top+Up*3,FVector(F.Size.X+6,F.Size.Y+6,7),Iron);
+            const double Along=F.Size.X*.5-23;
+            for (int32 S : {-1,1})
+            {
+                Cube(Top+FVector(Along*S,0,5),FVector(27,F.Size.Y+10,11),Copper);
+                for (int32 Side : {-1,1})
+                {
+                    Cube(Top+FVector(Along*S,Side*(F.Size.Y*.5-21),11),FVector(14,14,5),Soot,45);
+                    Cube(Base+FVector(Along*S,Side*(F.Size.Y*.5+2),F.Size.Z*.5),
+                        FVector(27,9,F.Size.Z),Copper);
+                }
+            }
+            for (int32 K=-2;K<=2;++K)
+                Cube(Top+FVector(K*36,0,7),FVector(17,F.Size.Y*.71,3),Soot,12);
+        }
         else Cube(Top+Up*4,FVector(F.Size.X-4,F.Size.Y-5,8),FloorNumber == 1 ? Moss : Brass);
     }
     // Frame each arena with the local architecture. Keep the door axis open even on a wall
@@ -590,6 +731,8 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 Cube(Plinth+Side*(S*362)+Up*(948+S*69),FVector(339,273,124),Stone,WallYaw.Yaw+S*9);
             }
             const FRotator Lean(0,WallYaw.Yaw,12);
+            Cube(Plinth+Side*79+Up*225,FVector(218,268,450),Stone,WallYaw.Yaw);
+            Cube(Plinth+Side*79+Up*444,FVector(245,309,51),Moss,WallYaw.Yaw);
             Decor.Add(TEXT("Cube"),Plinth+Up*842,FVector(92,93,845),Lean,Bark);
             Decor.Add(TEXT("Cube"),Plinth-Side*72+Up*1180,FVector(270,572,217),Lean,FColor(104,112,106));
             for (int32 S : {-1,1})
@@ -748,25 +891,7 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 Decor.Add(TEXT("Cube"),Signpost-Out*18,FVector(10,105,31),
                     FRotator(0,Out.Rotation().Yaw,45+45*S),FColor(135,232,152),Tag,.52f);
         }
-        if (FloorNumber == 1)
-        {
-            const int32 Steps = FMath::Max(4,FMath::RoundToInt(Edge*.81/156));
-            const double Stride = Edge*.81/Steps;
-            for (int32 Step=0; Step<Steps; ++Step)
-            {
-                const FVector Paving = Room.Center + Out*(Edge*.14+(Step+.5)*Stride) + Side*(13*FMath::Sin(Step*.8));
-                const double Split = Step%2 ? 38 : -32;
-                for (int32 S : {-1,1})
-                {
-                    const double Width = 125+Split*S;
-                    Decor.Add(TEXT("Cube"),Paving+Side*(S*(128-Width*.5))+Up*2.4,FVector(Stride-8,Width,2.1),
-                        Out.Rotation(),(Step+S+1)%3 ? FColor(110,108,83) : FColor(120,114,84),PavingBatch);
-                    if ((Step+S+1)%3==0)
-                        Decor.Add(TEXT("Cube"),Paving+Side*(S*154)+Up*1.4,FVector(Stride*.53,34,2),
-                            FRotator(0,Out.Rotation().Yaw+S*9,0),FColor(96,101,75),PavingBatch);
-                }
-            }
-        }
+        PaintTrail(Decor,Room,FloorNumber,Out,Forward,Main,Mark,Tag);
         for (int32 Sign : {-1,1})
         {
             const FVector Foot = Portal + Side*(Sign*286);
@@ -781,15 +906,6 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 Decor.Add(TEXT("Cube"),Foot-Out*45+Side*(Band*17-(Bands-1)*8.5)+Up*126,
                     FVector(6,10,92),Out.Rotation(),Mark,Tag,.22f);
             }
-        }
-        for (int32 Dash=0;Dash<3;++Dash)
-        {
-            const FVector DashPos = Portal - Out*(142+Dash*160);
-            const bool OnBridge = FloorNumber==2 && FMath::Abs(DashPos.X-Room.Center.X)<.8*W &&
-                FMath::Abs(DashPos.Y-Room.Center.Y)<250;
-            for (int32 Sign : {-1,1})
-                Decor.Add(TEXT("Cube"),DashPos+Side*(Sign*28)+Up*(OnBridge ? 14 : 6),FVector(89,17,4),
-                          FRotator(0,Out.Rotation().Yaw+Sign*(Forward ? -38 : 38),0),Mark,Tag,.08f);
         }
     }
 }
@@ -1207,8 +1323,8 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
                 }
                 for (int32 K=0;K<3;++K)
                     FaceTile(125,89+40*K,58-14*K,FVector(69,83,116-28*K),K ? Accent : FColor(47,84,61),-11);
-                Block(Pier+Up*1140+Dir*215,FVector(155,176,502),Ink,Rot);
-                Block(Pier+Up*1401+Dir*215,FVector(221,591,244),Sand,Rot);
+                // A low crown bonded to the lintel keeps the upper sky open.
+                FaceTile(-22,67,899+46*S,FVector(215,189,105),FColor(93,109,79),S*5);
             }
             else if (FloorNumber == 2)
             {
@@ -1247,10 +1363,13 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
                 Block(Center+FVector(S*Reach,S*(389+55*J),221),FVector(78,27,351),Truss);
                 Block(Center+FVector(S*(Reach-39),S*(389+55*J),215),FVector(8,16,230),Glow);
             }
-            if (Room.bElite) for (int32 Tooth=-2; Tooth<=2; ++Tooth)
+            if (Room.bElite)
             {
-                const FVector Base = Center+FVector(S*Reach,-S*(643+79*Tooth),377);
-                Block(Base,FVector(75,64,125+39*FMath::Abs(Tooth)),Gold,FRotator(0,0,45));
+                const FVector Crest=Center+FVector(S*Reach,-S*643,377);
+                Block(Crest+FVector(S*51,0,0),FVector(84,528,139),Truss);
+                Block(Crest+FVector(S*21,0,0),FVector(23,497,116),Ink);
+                for (int32 Tooth=-2; Tooth<=2; ++Tooth)
+                    Block(Crest+FVector(0,-S*79*Tooth,0),FVector(75,64,125+39*FMath::Abs(Tooth)),Gold,FRotator(0,0,45));
             }
         }
         return;
@@ -1460,7 +1579,7 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
         }
     }
     if (Room.Type == R::Event) BuildEventOutcome(GetWorld(),Geometry,Room);
-    const FVector Marker = Site+Up*(Room.Type == R::Shop ? 367 : 269);
+    const FVector Marker = EventBeacon(Room,EventStep);
     // Keep the marker's accent on one independently tintable instance.
     {
         FRegionDecor Beacon = NewRegionAssembly(GetWorld(),Geometry,Marker,true);
@@ -1488,7 +1607,7 @@ void ARogueliteDungeon::SetEventMarker(FRogueliteRoom& Room)
     const bool Running=Room.EventState==S::Running;
     const bool Bridge=Room.EventId==1;
     Room.EventMarker->SetActorHiddenInGame(Running && !Bridge);
-    if (Bridge) Room.EventMarker->SetActorLocation(BridgeBeacon(Room,EventStep));
+    if (Bridge || Room.EventId==2) Room.EventMarker->SetActorLocation(EventBeacon(Room,EventStep));
     const FLinearColor Color = Room.EventState == S::Complete ? FLinearColor(.14f,.82f,.38f) :
         bClosed ? FLinearColor(.3f,.32f,.34f) : Room.EventState == S::Prize || (Running && Bridge) ?
         FLinearColor(.18f,.79f,.91f) : FLinearColor(1,.64f,.13f);
@@ -1627,7 +1746,7 @@ void ARogueliteDungeon::TickScenery(float DeltaSeconds)
         if (Part.Bob != 0)
         {
             const auto& Here=Rooms[Part.RoomId];
-            const FVector Anchor=Here.EventId==1 && Here.EventMarker.Get()==Actor ? BridgeBeacon(Here,EventStep) : Part.Home;
+            const FVector Anchor=Here.EventMarker.Get()==Actor ? EventBeacon(Here,EventStep) : Part.Home;
             Actor->SetActorLocation(Anchor+FVector(0,0,Part.Bob*FMath::Sin(SceneryClock*Part.Speed + Part.Home.X*.01)));
         }
         if (Part.Spin != 0)

@@ -49,6 +49,11 @@ namespace
     {
         return Rooms.IndexOfByPredicate([&](const FRogueliteRoom& Room) { return Room.Grid == Grid; });
     }
+    bool IsBridgeFormation(int32 Floor, const FRogueliteRoom& Room)
+    {
+        return Floor == 2 && Room.Type == ERogueliteRoomType::Combat && !Room.bElite &&
+            Room.TemplateIndex == 7 && Room.WaveNumber <= 2;
+    }
     ERogueliteEnemyType BossType(int32 Floor)
     {
         using E = ERogueliteEnemyType;
@@ -511,6 +516,48 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
     {
         const double Bank = (Pocket & 2) ? 1. : -1.;
         using F = RogueRegion::EFeature;
+        if (FloorNumber==1 && !Room.bElite && Room.TemplateIndex==1 && Room.WaveNumber==1 && Type==E::Shooter)
+        {
+            // The stelae are at (+/-645,+/-620), with shorter cover on
+            // the opposite diagonals. Keep a lateral escape down the room
+            // centre, and require clear crossing sight lines into the court.
+            const double End = ((Index & 1) ^ (Room.FirstPocket & 1)) ? 1. : -1.;
+            const FCollisionQueryParams Sight(SCENE_QUERY_STAT(SteleVolley),false,Player);
+            for (double Y : {376.,234.,-376.,-234.})
+                for (double X : {1040.,1270.,875.,1510.})
+                {
+                    const FVector Site=Room.Center+FVector(End*X,(Room.FirstPocket & 2) ? Y : -Y,0);
+                    if (!Valid(Site)) continue;
+                    const FVector Eye=OutLocation+FVector(0,0,35);
+                    if (!GetWorld()->LineTraceTestByChannel(Eye,Room.Center+FVector(0,0,99),ECC_Visibility,Sight))
+                        return true;
+                }
+        }
+        if (IsBridgeFormation(FloorNumber,Room))
+        {
+            // These positions are paired with the central 5 m deck and the
+            // dry strips beyond the ramp ends in the 40 x 34 m bridge court.
+            // Placement still uses the live capsule, navigation and path
+            // checks, including when the player rushes an announced site.
+            const double End = Room.FirstPocket & 1 ? 1. : -1.;
+            if (Room.WaveNumber == 1 && Type == E::Grunt)
+            {
+                const int32 Patrol = Index == 0 ? 0 : Index-1;
+                for (const double Forward : {End,-End})
+                    for (double X : {1020.,1270.,750.})
+                        if (Valid(Room.Center+FVector(Forward*(X + (Patrol ? 92 : -92)),(Patrol==0 ? 0 : Patrol==1 ? 158 : -158),10))) return true;
+            }
+            if (Room.WaveNumber == 2)
+            {
+                // One pair per bank. Deep expeditions also split each pair
+                // across opposite ends while retaining both clear approaches.
+                const double Side = ((Index & 1) ^ ((Room.FirstPocket >> 1) & 1)) ? 1. : -1.;
+                const double Rear = Index >= 2 && Depth >= 1 ? -End : End;
+                for (const double Forward : {Rear,-Rear})
+                    for (double X : {Index >= 2 ? 1440. : 975.,1175.,615.,1570.})
+                        if (Valid(Room.Center+FVector(Forward*X,Side*1360,0))) return true;
+            }
+        }
         if (Type == E::SeedLobber || Type == E::TideCaster)
         {
             for (const auto& Shape : RogueRegion::Features(FloorNumber,Room))
@@ -551,7 +598,8 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
 bool ARogueliteDungeon::FindFormationPoint(const FRogueliteRoom& Room, int32 Index, FVector& OutLocation, TConstArrayView<FVector> Reserved, bool bStaging) const
 {
     const bool bOriginal = FindSpawnPoint(Room, Index, OutLocation, Reserved, bStaging);
-    if (!RogueV8::UseBehavior() || Room.Type != ERogueliteRoomType::Combat || (Depth >= 1 && Room.WaveNumber > 1))
+    if (!RogueV8::UseBehavior() || Room.Type != ERogueliteRoomType::Combat || IsBridgeFormation(FloorNumber,Room) ||
+        (Depth >= 1 && Room.WaveNumber > 1))
         return bOriginal;
     // All first-floor main entrances need a readable approach, including the mixed
     // rooms reached after opening the first chest. Keep the existing enemy roster.

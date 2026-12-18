@@ -2,6 +2,7 @@
 #include "RogueliteDungeon.h"
 #include "RogueliteMVP.h"
 #include "RogueliteRegionPlans.h"
+#include "RogueliteRegionArt.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Camera/CameraActor.h"
@@ -372,6 +373,7 @@ void ARogueliteCampaignVerification::AuditCrossings()
 {
     int32 Links = 0, Slopes = 0, Wanted = 0;
     int32 ClearViews = 0, ServiceRoutes = 0;
+    int32 Trails = 0, TrailCount = 0, Bends = 0;
     const auto& Rooms = Dungeon->GetRooms();
     // Probe both shoulder views at every portal while its gate is open.
     // A wall behind the spring arm may shorten it, but the player's head and
@@ -436,6 +438,89 @@ void ARogueliteCampaignVerification::AuditCrossings()
         }
         if (Room.Type!=ERogueliteRoomType::Combat) continue;
         TraversedTemplates.Add(10*(Floor-1)+Room.TemplateIndex+(Room.bElite ? 8 : 0));
+        // Trace the actual painted path, including the inward leg after
+        // passing a pier. A valid path elsewhere in the navmesh cannot hide
+        // a blocked arrow or a painted shortcut across an impassable wall.
+        for (int32 Other : Room.Neighbors)
+        {
+            const FVector Out=(Rooms[Other].Center-Room.Center).GetSafeNormal2D();
+            const auto Path=RogueRegionArt::GateTrail(Room,Floor,Out);
+            ++TrailCount;
+            Bends+=Path.Num()>2;
+            const FVector Hub=Room.Center+FVector(0,0,Floor==2 ? 10 : 0);
+            bool Walkable=Path.Num()>=2;
+            for (int32 I=1; Walkable && I<Path.Num(); ++I)
+            {
+                const FVector A=Hub+Path[I-1], B=Hub+Path[I];
+                Walkable=SweepLane(A,B,0) && SweepLane(B,A,0);
+                if (!Walkable)
+                    UE_LOG(LogTemp,Warning,TEXT("REGION_V7 blocked paint seed=%d floor=%d room=%d gate=%d a=%s b=%s at=%s"),
+                        Dungeon->RunSeed,Floor,Room.Id,Other,*A.ToCompactString(),*B.ToCompactString(),
+                        *Player->GetActorLocation().ToCompactString());
+            }
+            Trails+=Walkable;
+        }
+        if (Floor==1 && Room.TemplateIndex==1 && !Room.bElite)
+        {
+            Place(Room.Center);
+            TArray<FVector> Archers;
+            bool ClearLines=Room.EnemyTypes.Num()>=3;
+            FCollisionQueryParams Trace(SCENE_QUERY_STAT(SteleVerification),false,Player);
+            for (int32 I=1; I<=2 && ClearLines; ++I)
+            {
+                FVector Spawn;
+                ClearLines=Room.EnemyTypes[I]==uint8(ERogueliteEnemyType::Shooter) &&
+                    Dungeon->FindFormationPoint(Room,I,Spawn,Archers,true);
+                if (ClearLines)
+                {
+                    Archers.Add(Spawn);
+                    ClearLines=!GetWorld()->LineTraceTestByChannel(Spawn+FVector(0,0,35),
+                        Room.Center+FVector(0,0,99),ECC_Visibility,Trace);
+                }
+            }
+            if (ClearLines)
+            {
+                const FVector Left=Archers[0]-Room.Center, Right=Archers[1]-Room.Center;
+                ClearLines=Left.X*Right.X<0 && FVector::Dist2D(Left,Right)>1600 &&
+                    FMath::Abs(Left.Y)>180 && FMath::Abs(Right.Y)>180 &&
+                    FVector::DotProduct(Left.GetSafeNormal2D(),Right.GetSafeNormal2D())<-.55;
+            }
+            Check(ClearLines,FString::Printf(TEXT("REGION_V7 diagonal court has two visible lines and a clear centre seed=%d"),
+                Dungeon->RunSeed));
+        }
+        if (Floor==2 && Room.TemplateIndex==7 && !Room.bElite)
+        {
+            Place(Room.Center+FVector(0,0,10));
+            FRogueliteRoom Formation = Room;
+            auto Form = [&](int32 Wave,TArray<FVector>& Spots)
+            {
+                ARogueliteDungeon::PreviewWave(Formation,Dungeon->RunSeed,Floor,Wave,Dungeon->Depth);
+                if (Formation.WaveCount!=3) return false;
+                for (int32 Index=0; Index<Formation.EnemyCount; ++Index)
+                {
+                    FVector Spawn;
+                    if (!Dungeon->FindFormationPoint(Formation,Index,Spawn,Spots,Wave==1)) return false;
+                    Spots.Add(Spawn);
+                }
+                for (FVector& Point : Spots) Point-=Room.Center;
+                return true;
+            };
+            TArray<FVector> Patrol, Reserves;
+            bool Positions = Form(1,Patrol) && Patrol.Num()==5 && Patrol[1].Y*Patrol[4].Y<0. &&
+                Patrol[1].Z>130. && Patrol[4].Z>130.;
+            if (Positions) for (int32 I : {0,2,3})
+                Positions &= FMath::Abs(Patrol[I].Y)<215 && FMath::Abs(Patrol[I].X)>630;
+            bool TwoBanks = Form(2,Reserves) && Reserves.Num()==4;
+            int32 LeftBank = 0;
+            for (const FVector& Point : Reserves)
+            {
+                TwoBanks &= FMath::Abs(Point.Y)>1210 && FMath::Abs(Point.Y)<1540;
+                LeftBank += Point.Y<0;
+            }
+            Check(Positions && TwoBanks && LeftBank==2,
+                FString::Printf(TEXT("REGION_V7 bridge court deck patrol=%d two elevated shooters and rear bank pairs=%d/%d seed=%d"),
+                    Positions,LeftBank,Reserves.Num()-LeftBank,Dungeon->RunSeed));
+        }
         for (const auto& Shape : RogueRegion::Features(Floor,Room))
         {
             if (Shape.Ramp<=0) continue;
@@ -463,6 +548,8 @@ void ARogueliteCampaignVerification::AuditCrossings()
     Check(ClearViews==2*Dungeon->GetDoors().Num() && ServiceRoutes==4,
         FString::Printf(TEXT("REGION_V7 shoulder clearance=%d/%d services=%d/4 seed=%d"),
             ClearViews,2*Dungeon->GetDoors().Num(),ServiceRoutes,Dungeon->RunSeed));
+    Check(Trails==TrailCount && Trails>0,FString::Printf(TEXT("REGION_V7 playable painted trails=%d/%d bends=%d seed=%d"),
+        Trails,TrailCount,Bends,Dungeon->RunSeed));
     TraversedDoors += Links;
     TraversedSlopes += Slopes;
 

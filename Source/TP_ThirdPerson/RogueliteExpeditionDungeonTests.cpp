@@ -71,8 +71,47 @@ namespace RogueDungeonTests
             const FVector Ends=Local.GetCenter().GetAbs()+Local.GetExtent();
             if (Ends.X>Room.HalfExtent.X-120 || Ends.Y>Room.HalfExtent.Y-120) return false;
             // Keep the pressure trial's moving safety quadrants unobstructed.
-            if (Room.EventId==7 && Local.ComputeSquaredDistanceToPoint(FVector(0,0,Local.GetCenter().Z))<980.*980.)
-                return false;
+            if (Room.EventId==7)
+            {
+                const double Radius=FMath::Sqrt(Local.ComputeSquaredDistanceToPoint(FVector(0,0,Local.GetCenter().Z)));
+                // The nearest side of a fitting must clear a shoulder boom
+                // looking inward from the rim, including the 12 cm probe.
+                const double Boom=160.+(Radius-980.)*244./602.;
+                if (Radius<980. || Local.Max.Z>235 || Local.Max.Z+12.>=Boom) return false;
+            }
+        }
+        return true;
+    }
+
+    bool CheckTrails(const FRogueliteRoom& Room,int32 Level,int32& Bends)
+    {
+        // Test every potential orientation, including directions not selected
+        // as doors by the first seed containing this particular room shape.
+        const auto Cover=RogueRegion::Features(Level,Room);
+        for (const FVector& Out : {FVector::ForwardVector,FVector::BackwardVector,FVector::RightVector,FVector::LeftVector})
+        {
+            const double Edge=(FMath::Abs(Out.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y)-38;
+            const auto Points=RogueRegionArt::GateTrail(Room,Level,Out);
+            if (Points.Num()<2 || !Points[0].IsNearlyZero() || !Points.Last().Equals(Out*Edge,1.)) return false;
+            double Distance=0;
+            for (int32 K=1;K<Points.Num();++K)
+            {
+                const FVector Delta=Points[K]-Points[K-1];
+                if (Delta.ContainsNaN() || Delta.Size2D()<1 || Points[K].Z!=0) return false;
+                Distance+=Delta.Size2D();
+                // Sample the paint at 20 cm intervals independently of the
+                // rectangle intersection used by the trail builder.
+                const int32 Segments=FMath::CeilToInt(Delta.Size2D()/20.);
+                for (int32 I=0;I<=Segments;++I)
+                {
+                    const FVector P=Points[K-1]+Delta*(double(I)/Segments);
+                    for (const auto& Shape : Cover)
+                        if (FMath::Abs(P.X-Shape.Base.X)<Shape.Size.X*.5+Shape.Ramp+98 &&
+                            FMath::Abs(P.Y-Shape.Base.Y)<Shape.Size.Y*.5+98) return false;
+                }
+            }
+            if (Distance>2.55*Edge) return false;
+            Bends+=Points.Num()>2;
         }
         return true;
     }
@@ -136,7 +175,8 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
     using R = ERogueliteRoomType;
     using E = ERogueliteEnemyType;
     TSet<int32> Arenas, EliteSites, Events, Species, Sizes;
-    TSet<int32> CheckedDressing;
+    TSet<int32> CheckedDressing, CheckedTrails;
+    int32 Bends=0;
     TSet<FString> Elevations[3];
     int32 Layouts = 0, NumWaves = 0;
     for (int32 Level=1; Level<=3; ++Level) for (int32 Seed=0; Seed<100; ++Seed) for (bool Forced : {false,true})
@@ -164,6 +204,21 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
         Events.Add(A[9].EventId);
         for (auto& Room : A)
         {
+            if (Room.Type==R::Combat || Room.Type==R::Boss || Room.Type==R::Shop || Room.Type==R::Event)
+            {
+                const int32 Index=Room.Type==R::Event ? 12+Room.EventId%3 :
+                    Room.Type==R::Shop ? 11 : Room.Type==R::Boss ? 10 : Room.TemplateIndex+(Room.bElite ? 8 : 0);
+                const int32 ShapeId=15*(Level-1)+Index;
+                if (!CheckedTrails.Contains(ShapeId))
+                {
+                    if (!RogueDungeonTests::CheckTrails(Room,Level,Bends))
+                    {
+                        AddError(FString::Printf(TEXT("门口引导应绕过掩体和坡脚 · 区域 %d 样式 %d"),Level,Index));
+                        return false;
+                    }
+                    CheckedTrails.Add(ShapeId);
+                }
+            }
             if (Room.Type != R::Combat && Room.Type != R::Boss)
             {
                 if ((Room.Type==R::Event || Room.Type==R::Shop) && !RogueDungeonTests::CheckService(Room,Level))
@@ -226,6 +281,29 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
                     if (Wave == 1 && (Room.EnemyTypes.Contains(uint8(E::WindDiver)) || Room.EnemyTypes.Num()>6)) return false;
                     if (Wave == 2 && !Room.EnemyTypes.Contains(uint8(E::WindDiver))) return false;
                 }
+                if (Level==1 && Room.Type==R::Combat && !Room.bElite && Room.TemplateIndex==1 && Wave==1)
+                {
+                    if (Room.EnemyCount<3 || Room.EnemyTypes[0]!=uint8(E::Grunt) ||
+                        Room.EnemyTypes[1]!=uint8(E::Shooter) || Room.EnemyTypes[2]!=uint8(E::Shooter) ||
+                        Room.ThreatBudget>11 || Room.EnemyCount>7)
+                    {
+                        AddError(FString::Printf(TEXT("对角断碑首波缺少近战或双射手，或超出预算 · 种子 %d"),Seed));
+                        return false;
+                    }
+                }
+                if (Level==2 && Room.Type==R::Combat && !Room.bElite && Room.TemplateIndex==7)
+                {
+                    const TArray<uint8> Script[] = {
+                        {uint8(E::Grunt),uint8(E::TideCaster),uint8(E::Grunt),uint8(E::Grunt),uint8(E::TideCaster)},
+                        {uint8(E::Bulwark),uint8(E::Runner),uint8(E::Runner),uint8(E::HoverArcher)},
+                        {uint8(E::Grunt),uint8(E::MistMage),uint8(E::Runner),uint8(E::Grunt)}
+                    };
+                    if (Waves!=3 || Room.EnemyTypes!=Script[Wave-1])
+                    {
+                        AddError(FString::Printf(TEXT("引水桥庭应在术士波结束 · 种子 %d 房 %d 波 %d"),Seed,Room.Id,Wave));
+                        return false;
+                    }
+                }
                 ++NumWaves;
                 for (const uint8 Type : Room.EnemyTypes) Species.Add(int32(Type));
             }
@@ -236,12 +314,33 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
     TestEqual(TEXT("普通场地"),Arenas.Num(),24);
     TestEqual(TEXT("精英场地"),EliteSites.Num(),6);
     TestEqual(TEXT("三地区各有十个不同的正面地标，装饰避开门口与中央"),CheckedDressing.Num(),30);
+    TestEqual(TEXT("三地区战斗、守卫、驿站和事件的四向引导"),CheckedTrails.Num()*4,180);
+    TestTrue(TEXT("有遮挡的引导应实际转向"),Bends>=30);
     TestEqual(TEXT("事件"),Events.Num(),9);
     TestEqual(TEXT("十八普通、六精英和三守卫"),Species.Num(),27);
     TArray<FRogueliteRoom> Final;
     bool Fallback=false;
     TestTrue(TEXT("独立中庭"),D::PreviewLayout(-1,Final,Fallback,false,4) && Final.Num()==1 &&
         Final[0].Type==R::Boss && Final[0].EnemyTypes.Num()==1 && Final[0].EnemyTypes[0]==uint8(E::ZeroCore));
+    TSet<int32> ArcVariants;
+    for (int32 Seed=0; Seed<3; ++Seed)
+    {
+        if (!D::PreviewLayout(Seed,Final,Fallback,false,4) || Final.Num()!=1) return false;
+        TArray<RogueRegionArt::FBlock> Surface, Skyline, Details;
+        RogueRegionArt::Compose(Final,Final[0],4,Seed,Surface,Skyline,Details);
+        int32 Middle=0;
+        for (const auto& Piece : Surface)
+        {
+            const FVector Delta=Piece.Where-Final[0].Center;
+            if (Delta.Size2D()<1200 || Delta.Size2D()>1420 || Piece.Where.Z+Piece.Size.Z*.5>3 ||
+                Piece.Where.ContainsNaN() || Piece.Size.GetMin()<=0) return false;
+            if (FMath::Abs(Delta.Size2D()-1319.)<1. && FMath::Abs(Delta.X)>740)
+                Middle|=Delta.X>0 ? 1 : 2;
+        }
+        if (Middle==0 || Skyline.IsEmpty() || !RogueRegion::Features(4,Final[0]).IsEmpty()) return false;
+        ArcVariants.Add(Middle);
+    }
+    TestEqual(TEXT("中庭弧线有三种走法，战场无新增掩体"),ArcVariants.Num(),3);
     TestFalse(TEXT("拒绝未知地区"),D::PreviewLayout(1,Final,Fallback,false,5));
     AddInfo(FString::Printf(TEXT("地区布局 %d · 波次 %d · 普通 %d · 精英 %d · 事件 %d"),
         Layouts,NumWaves,Arenas.Num(),EliteSites.Num(),Events.Num()));
