@@ -1,6 +1,7 @@
 #include "RogueliteJourneyVerification.h"
 #include "RogueliteRecoveryAudit.h"
 #include "RogueliteChallengeAudit.h"
+#include "RogueliteInterfaceAudit.h"
 #include "RogueliteJourney.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteRegionPlans.h"
@@ -72,6 +73,11 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
 #if !UE_BUILD_SHIPPING
     int32 Process=INDEX_NONE;
+    if (FParse::Value(FCommandLine::Get(),TEXT("interfaceaudit="),Process))
+    {
+        InterfaceAudit::Tick(GetWorld(),Process);
+        return;
+    }
     if (FParse::Value(FCommandLine::Get(),TEXT("challengeaudit="),Process))
     {
         ChallengeAudit::Tick(GetWorld(),Process);
@@ -519,7 +525,9 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             TEXT("route playback uses this expedition's actual rooms through the final axis"));
         if (!PC->Page || !PC->Page->Route) { Next(99);break; }
         TapJourney(EKeys::Right);
+        Check(PC->Page && PC->Page->Focus==1 && !PC->Page->bFollowing,TEXT("manual step advances exactly one real stop"));
         TapJourney(EKeys::Enter);
+        Check(PC->Page && PC->Page->bFollowing,TEXT("route accepts playback from selected stop"));
         Next(96,1.62);break;
     case 96:
         Check(PC->Page && PC->Page->Route && PC->Page->Focus==2 && PC->Page->bFollowing && PC->IsPaused(),

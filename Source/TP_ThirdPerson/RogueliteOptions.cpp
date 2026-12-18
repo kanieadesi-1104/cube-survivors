@@ -18,6 +18,7 @@ namespace RogueUI
         auto& C=PC.Controls;
         auto P=MakeShared<FExpeditionPage>();
         P->Kicker=TEXT("回响营地    /    初次抵达");
+        P->PreviewSection=9;
         P->Title=TEXT("准备好出发了吗？");
         P->Subtitle=TEXT("使用左右方向键调整。按确认保留选择，或按返回跳过。所有选项都能在设置中再次修改。");
         P->Add(TEXT("进入标题画面"),TEXT("沿三条旧路取回定界楔，让营地的桥重新接到中央机枢。\n\n进入营地后可以试招、切换职业，或直接走向金色石门。"),TEXT("确认"));
@@ -54,6 +55,43 @@ namespace RogueUI
 
     static void OpenSettings(ARoguelitePlayerController& PC,int32 Section,int32 I=0)
     { PC.ShowPage(Settings(PC,Section,I),ERogueliteMenuScreen::Settings); }
+
+    static void PreviewDisplay(ARoguelitePlayerController& PC,UGameUserSettings& Video,int32 Row,FIntPoint Size,EWindowMode::Type Mode)
+    {
+        const FIntPoint OldSize=Video.GetScreenResolution();
+        const EWindowMode::Type OldMode=Video.GetFullscreenMode();
+        if (OldMode==Mode && OldSize==Size) return;
+        Video.SetScreenResolution(Size);
+        Video.SetFullscreenMode(Mode);
+        // Do not persist an unconfirmed mode. A crash or a lost window before
+        // confirmation must not put the next launch on the wrong display.
+        Video.ApplyResolutionSettings(false);
+        auto P=MakeShared<FExpeditionPage>();
+        P->Kicker=TEXT("设置    /    画面与显示");
+        P->Title=TEXT("保留这次显示更改吗？");
+        P->Subtitle=TEXT("15 秒后自动恢复。");
+        P->RevertAt=FPlatformTime::Seconds()+15.;
+        const FString Detail=Mode==EWindowMode::Windowed ?
+            FString::Printf(TEXT("窗口模式    %d × %d\n\n检查画面四周是否完整，确认后记住这个尺寸。"),Size.X,Size.Y) :
+            TEXT("无边框全屏\n\n使用桌面显示区域。确认后下次启动仍然使用无边框全屏。");
+        P->Add(TEXT("保留更改"),Detail,TEXT("保存"));
+        P->Add(TEXT("恢复原设置"),Detail,TEXT("撤销"));
+        auto Finish=[&PC,&Video,Row,OldSize,OldMode](bool Keep)
+        {
+            if (!Keep)
+            {
+                Video.SetScreenResolution(OldSize);
+                Video.SetFullscreenMode(OldMode);
+                Video.ApplyResolutionSettings(false);
+            }
+            Video.ConfirmVideoMode();
+            Video.SaveSettings();
+            OpenSettings(PC,0,Row);
+        };
+        P->Accept=[Finish](int32 I){Finish(I==0);};
+        P->Cancel=[Finish](){Finish(false);};
+        PC.ShowPage(P,ERogueliteMenuScreen::Settings);
+    }
 
     static void Rebind(ARoguelitePlayerController& PC,bool Pad,int32 I,ESurveyAction Act)
     {
@@ -102,6 +140,7 @@ namespace RogueUI
         auto& C=PC.Controls;
         P->Focus=Focus;
         P->Kicker=TEXT("方块幸存者    /    设置");
+        P->PreviewSection=Section;
         P->Subtitle=TEXT("用左右方向键调整，返回后保留设置。");
         P->Cancel=[&PC,Section](){ if (Section<0) PC.BackFromSettings();else OpenSettings(PC,-1,Section); };
         if (Section<0)
@@ -164,7 +203,7 @@ namespace RogueUI
             P->Title=TEXT("画面与显示");
             P->Add(TEXT("窗口模式"),TEXT("无边框全屏将使用桌面显示区域。窗口模式可以单独调整分辨率。"),PC.IsFullscreen()?TEXT("无边框全屏"):TEXT("窗口"));
             const FIntPoint Res=Video->GetScreenResolution();
-            P->Add(TEXT("窗口分辨率"),TEXT("只影响窗口模式。确认后立即改变窗口尺寸。"),FString::Printf(TEXT("%d × %d"),Res.X,Res.Y),!PC.IsFullscreen());
+            P->Add(TEXT("窗口分辨率"),TEXT("只影响窗口模式。可以先试用 15 秒。预览期间按返回可撤销。"),FString::Printf(TEXT("%d × %d"),Res.X,Res.Y),!PC.IsFullscreen());
             const TCHAR* Presets[]={TEXT("自定义"),TEXT("低"),TEXT("中"),TEXT("高"),TEXT("极高"),TEXT("电影")};
             P->Add(TEXT("画面质量"),TEXT("调整环境细节、渲染比例和阴影。较低设置保留危险预警、目标轮廓和交互指示。"),Presets[FMath::Clamp(Video->GetOverallScalabilityLevel()+1,0,5)]);
             P->Add(TEXT("垂直同步"),TEXT("减少画面撕裂，可能增加操作延迟。"),Toggle(Video->IsVSyncEnabled()));
@@ -213,14 +252,19 @@ namespace RogueUI
             {
                 static const FIntPoint Sizes[]={{1280,720},{1366,768},{1600,900},{1920,1080},{2560,1440}};
                 static const int32 Frames[]={0,30,60,90,120,144,165};
-                if (!I) PC.SetFullscreen(!PC.IsFullscreen());
-                if (I==1 && !PC.IsFullscreen())
+                if (!I)
                 {
+                    PreviewDisplay(PC,*Video,I,Video->GetScreenResolution(),
+                        PC.IsFullscreen()?EWindowMode::Windowed:EWindowMode::WindowedFullscreen);
+                    return;
+                }
+                if (I==1)
+                {
+                    if (PC.IsFullscreen()) return;
                     int32 Current=0;
                     for (int32 J=0;J<5;++J) if (Sizes[J].X<=Video->GetScreenResolution().X) Current=J;
-                    Video->SetScreenResolution(Sizes[(Current+D+5)%5]);
-                    Video->ApplyResolutionSettings(false);
-                    Video->ConfirmVideoMode();
+                    PreviewDisplay(PC,*Video,I,Sizes[(Current+D+5)%5],EWindowMode::Windowed);
+                    return;
                 }
                 if (I==2) Video->SetOverallScalabilityLevel((FMath::Max(0,Video->GetOverallScalabilityLevel())+4+D)%4);
                 if (I==3) Video->SetVSyncEnabled(!Video->IsVSyncEnabled());

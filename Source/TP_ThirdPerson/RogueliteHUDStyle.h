@@ -16,6 +16,17 @@ namespace CombatUI
     inline const FLinearColor Danger(1.0f, 0.30f, 0.16f);
     inline const FLinearColor Green(0.34f, 0.91f, 0.61f);
 
+    struct FColors
+    {
+        FLinearColor Health,Shield,Warning,Reward;
+    };
+    inline FColors Scheme(int32 Id)
+    {
+        if (Id==1) return {FLinearColor(.35f,.95f,.98f),FLinearColor(.16f,.51f,1),FLinearColor(1,.35f,.035f),Gold};
+        if (Id==2) return {FLinearColor::White,FLinearColor(.09f,1,1),FLinearColor(1,.16f,.48f),FLinearColor(1,1,.025f)};
+        return {Green,Blue,Danger,Gold};
+    }
+
     inline const FRogueliteRoom* FindRoom(const ARogueliteDungeon* Dungeon, int32 Id)
     {
         return Dungeon ? Dungeon->GetRooms().FindByPredicate([Id](const FRogueliteRoom& Room) { return Room.Id == Id; }) : nullptr;

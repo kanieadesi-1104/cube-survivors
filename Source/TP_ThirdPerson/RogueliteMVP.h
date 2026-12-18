@@ -1017,7 +1017,6 @@ public:
 	void QuitGame();
 	void SetMouseSensitivity(float Value);
 	void SetInvertLookY(bool Value);
-	void SetFullscreen(bool Value);
 	bool IsFullscreen() const;
 
 private:

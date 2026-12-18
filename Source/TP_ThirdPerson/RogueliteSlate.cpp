@@ -2,6 +2,7 @@
 #include "RogueliteSlateArt.h"
 #include "RogueliteRouteBook.h"
 #include "RogueliteSurveyStamps.h"
+#include "RogueliteSettingSamples.h"
 #include "Input/Events.h"
 #include "Input/Reply.h"
 
@@ -25,6 +26,17 @@ namespace SurveyArt
         virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(1280,720); }
         virtual void Tick(const FGeometry& G,const double Now,const float Dt) override
         {
+            if (Live() && Model->RevertAt>0)
+            {
+                const int32 Seconds=FMath::CeilToInt(Model->RevertAt-FPlatformTime::Seconds());
+                if (Seconds<=0) { Owner->BackPage(); return; }
+                if (Seconds!=LastCountdown)
+                {
+                    LastCountdown=Seconds;
+                    Model->Subtitle=FString::Printf(TEXT("请确认窗口和文字是否清晰。%d 秒内未确认将恢复原来的显示方式。"),Seconds);
+                    Invalidate(EInvalidateWidgetReason::Paint);
+                }
+            }
             if (Live() && Model->Route)
             {
                 if (!Model->bFollowing) NextStop=0;
@@ -84,13 +96,15 @@ namespace SurveyArt
             const float V=Ev.GetAnalogValue();
             if (FMath::Abs(V)<.54f) return FReply::Handled();
             const double Now=FPlatformTime::Seconds();
-            if (Now<NextStick) return FReply::Handled();
+            if (Now<Model->StickRepeatAt) return FReply::Handled();
+            if (Ev.GetKey()!=EKeys::Gamepad_LeftY && Ev.GetKey()!=EKeys::Gamepad_LeftX &&
+                Ev.GetKey()!=EKeys::Gamepad_RightY) return FReply::Handled();
+            Model->StickRepeatAt=Now+.21;
             Owner->FlagInputDevice(true);
             if (Ev.GetKey()==EKeys::Gamepad_LeftY) Move(V>0?-1:1);
             else if (Ev.GetKey()==EKeys::Gamepad_LeftX) Adjust(V>0?1:-1);
             else if (Ev.GetKey()==EKeys::Gamepad_RightY) Scroll(V>0?-2:2);
             else return FReply::Handled();
-            NextStick=Now+.21;
             return FReply::Handled();
         }
         virtual FReply OnMouseMove(const FGeometry& Geo,const FPointerEvent& Ev) override
@@ -113,8 +127,13 @@ namespace SurveyArt
             if (!Live()) return FReply::Handled();
             const FKey Key=Ev.GetEffectingButton();
             Owner->FlagInputDevice(false);
-            if (Model->Capture) { Model->Capture(Key); return FReply::Handled(); }
             const int32 Index=Hit(Geo,Ev);
+            if (Model->Capture)
+            {
+                if (Index==-2 && Key==EKeys::LeftMouseButton) Owner->BackPage();
+                else Model->Capture(Key);
+                return FReply::Handled();
+            }
             if (Key==EKeys::RightMouseButton || Index==-2) Owner->BackPage();
             else if (Key==EKeys::LeftMouseButton)
             {
@@ -174,7 +193,8 @@ namespace SurveyArt
         TSharedPtr<FExpeditionPage> Model;
         mutable TArray<FTarget> Targets;
         mutable int32 MaxOffset=0, Offset=0;
-        double Born=0,NextStick=0,NextStop=0;
+        double Born=0,NextStop=0;
+        int32 LastCountdown=INDEX_NONE;
         bool Live() const { return Owner.IsValid() && Model && Owner->Page==Model; }
         bool IsCredits() const { return Owner->GetMenuScreen()==ERogueliteMenuScreen::Credits; }
         bool IsScene() const { return Owner->GetMenuScreen()==ERogueliteMenuScreen::Cinematic; }
@@ -283,7 +303,11 @@ namespace SurveyArt
             P.Multi(93,168,1088,Model->Subtitle,14,23,Muted,2);
             const int32 Total=Model->Items.Num();
             const int32 Max=7;
-            const int32 First=FMath::Clamp(Model->Focus-3,0,FMath::Max(0,Total-Max));
+            // Keep the same row under a pointing device. Scroll only when focus
+            // actually crosses the visible edge, including wrap from end to start.
+            if (Model->FirstVisible<0) Model->FirstVisible=Model->Focus-3;
+            const int32 First=FMath::Clamp(FMath::Clamp(Model->FirstVisible,Model->Focus-Max+1,Model->Focus),0,FMath::Max(0,Total-Max));
+            Model->FirstVisible=First;
             constexpr float ListX=91, ListY=228, Step=54, ListW=461;
             for (int32 I=First;I<Total && I<First+Max;++I)
             {
@@ -317,7 +341,9 @@ namespace SurveyArt
             if (!Model->Notes.IsEmpty()) Copy+=(Copy.IsEmpty()?TEXT(""):TEXT("\n\n"))+Model->Notes;
             const int32 Size=FMath::Clamp(FMath::RoundToInt(15*Owner->Controls.HUDScale),13,19);
             const float Lead=FMath::RoundToFloat(Size*1.77f);
-            const int32 Lines=FMath::FloorToInt(245/Lead);
+            const bool Preview=DrawSettingSample(P,*Model,Owner->Controls);
+            const float Height=Preview?118.f:245.f;
+            const int32 Lines=FMath::FloorToInt(Height/Lead);
             const auto Rows=P.Wrap(Copy,Size,530);
             MaxOffset=FMath::Max(0,Rows.Num()-Lines);
             Offset=FMath::Clamp(Offset,0,MaxOffset);
@@ -325,8 +351,8 @@ namespace SurveyArt
                 P.Text(620,305+Lead*(I-Offset),Rows[I],Size,Milk);
             if (MaxOffset)
             {
-                P.Box(1169,306,2,236,Rule);
-                P.Box(1168,306+236.f*Offset/Rows.Num(),4,236.f*Lines/Rows.Num(),A);
+                P.Box(1169,306,2,Height-9,Rule);
+                P.Box(1168,306+(Height-9)*Offset/Rows.Num(),4,(Height-9)*Lines/Rows.Num(),A);
                 P.Text(620,561,Owner->UsingPad()?TEXT("右摇杆  阅读"):TEXT("滚轮 / PgDn  阅读"),12,Muted);
             }
             if (Model->Adjust)
@@ -446,7 +472,7 @@ namespace SurveyArt
             P.Fit(65,675,680,Entry,14,Muted);
             if (Model->Cancel)
             {
-                P.Text(969,675,bPad?TEXT("B   返回"):TEXT("Esc   返回"),14,Milk,true,2);
+                P.Text(969,675,bPad?(Model->Capture?TEXT("Menu   返回"):TEXT("B   返回")):TEXT("Esc   返回"),14,Milk,true,2);
                 Target(-2,820,659,164,53);
             }
             if (Model->Accept && !Model->Capture)

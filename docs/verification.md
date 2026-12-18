@@ -24,6 +24,7 @@
 | [VerifyCampaign.ps1](../Scripts/VerifyCampaign.ps1) | `Campaign/Input/Weapons/Enemies/Routes`。地图用 `-RegionAudit`，九事件和驿站用 `-EventAudit`，整局操作用 `-Suite Input -FullInput -AbilityInput -MenuKeys -DefensiveInput -Detour -Fps 60`。加入 `-Gunner` 复验枪手 |
 | [VerifyChallenges.ps1](../Scripts/VerifyChallenges.ps1) | 用旧版偏好和独立档位依次运行首胜、五级深层、三个地区、限时与两种固定构筑。十二次启动共用该测试档，清场、站位和职业考验信号含注入。可加 `-Rendered` 采图 |
 | [VerifyManual.ps1](../Scripts/VerifyManual.ps1) | 指定 `-Executable`，从布置的场景检查瞄准、切换、遮挡、暂停与失焦恢复。用 `-Fps` 与 `-Rendered` 切换条件 |
+| [VerifyInterface.ps1](../Scripts/VerifyInterface.ps1) | 指定 `-Executable`。连续两次启动检查键位交换、手柄、缩放、音量、设置保存与重置、窗口超时回退和右摇杆转向。添加 `-Rendered -Width 1280 -Height 720` 采图，实物显示器切换需单独观察 |
 | [VerifySwordDash.ps1](../Scripts/VerifySwordDash.ps1) | `-ReportName Validation/Run001/Dash`。对照地面和空中冲刺距离、碰撞与体力。不同帧率各用独立用户目录 |
 | [VerifyRecovery.ps1](../Scripts/VerifyRecovery.ps1) | 同一职业顺序启动六次，比较每次退出前与继续后的快照哈希，覆盖战斗回退、交易、换区、重试、结算与档位隔离。清敌和移动包含注入 |
 | [VerifyExpeditionAudio.ps1](../Scripts/VerifyExpeditionAudio.ps1) | 在游戏内录制分组混音，使用 [检查脚本](../Scripts/CheckExpeditionAudio.py) 复核电平、切换、左右定位、静音与削波。未观察耳机或音箱上的听辨 |

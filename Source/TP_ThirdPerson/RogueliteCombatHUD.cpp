@@ -330,11 +330,11 @@ void ARogueliteHUD::DrawHUD()
     const float Base=FMath::Min(Canvas->SizeX/1280.f,Canvas->SizeY/720.f);
     UIScale=Base*FMath::Clamp(PC->Controls.HUDScale,.8f,Map?1.15f:1.35f);
     LayoutSize=FVector2D(Canvas->SizeX,Canvas->SizeY)/UIScale;
-    const int32 Scheme=PC->Controls.Palette;
-    WarningColor=Scheme==1?FLinearColor(1,.35f,.035f):Scheme==2?FLinearColor(1,.16f,.48f):Danger;
-    ShieldColor=Scheme==1?FLinearColor(.16f,.51f,1):Scheme==2?FLinearColor(.09f,1,1):Blue;
-    HealthColor=Scheme==1?FLinearColor(.35f,.95f,.98f):Scheme==2?FLinearColor::White:Green;
-    RewardColor=Scheme==2?FLinearColor(1,1,.025f):Gold;
+    const auto Colors=CombatUI::Scheme(PC->Controls.Palette);
+    WarningColor=Colors.Warning;
+    ShieldColor=Colors.Shield;
+    HealthColor=Colors.Health;
+    RewardColor=Colors.Reward;
     bReduceFlash=PC->Controls.bLowFlash;
     if (Map) { DrawRoomMap(Mode,true); return; }
     if (Mode->IsRunOver()) { DrawResultPanel(Hero,Mode); return; }

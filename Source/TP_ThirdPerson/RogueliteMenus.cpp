@@ -120,6 +120,14 @@ void ARoguelitePlayerController::ShowPage(TSharedPtr<FExpeditionPage> NewPage, E
 {
     if (!NewPage) return;
     NewPage->Focus=FMath::Clamp(NewPage->Focus,0,FMath::Max(0,NewPage->Items.Num()-1));
+    // A preference change replaces the widget. Keep its navigation timing
+    // across that replacement so holding a stick cannot scroll once per frame.
+    if (Page)
+    {
+        NewPage->StickRepeatAt=Page->StickRepeatAt;
+        if (NewPage->Title==Page->Title && NewPage->Kicker==Page->Kicker && NewPage->Items.Num()==Page->Items.Num())
+            NewPage->FirstVisible=Page->FirstVisible;
+    }
     Page=MoveTemp(NewPage);
     SetMenuScreen(Screen);
 }
@@ -159,6 +167,11 @@ void ARoguelitePlayerController::AdjustPage(int32 Delta)
     const auto Model=Page;
     if (!Model || bSelecting || Model->Items.IsEmpty()) return;
     if (!Model->Adjust) { FocusPage(Model->Focus+Delta); return; }
+    if (!Model->Items.IsValidIndex(Model->Focus) || !Model->Items[Model->Focus].bEnabled)
+    {
+        RogueExpedition::Sound(this,TEXT("Locked"));
+        return;
+    }
     TGuardValue<bool> Guard(bSelecting,true);
     RogueExpedition::Sound(this,TEXT("Select"));
     Model->Adjust(Model->Focus,Delta);
@@ -254,6 +267,11 @@ void ARoguelitePlayerController::BackFromSettings()
     SaveControlSettings();
     if (SettingsReturnMenu==ERogueliteMenuScreen::Pause) ShowPauseMenu();
     else ShowMainMenu();
+    if (Page)
+    {
+        const int32 I=Page->Items.IndexOfByPredicate([](const FExpeditionOption& Item){return Item.Title==TEXT("设置");});
+        if (I!=INDEX_NONE) FocusPage(I);
+    }
 }
 void ARoguelitePlayerController::ShowBuild() { RogueUI::Build(*this,false); }
 
@@ -331,16 +349,6 @@ bool ARoguelitePlayerController::IsFullscreen() const
 {
     const auto* Settings=GEngine ? GEngine->GetGameUserSettings() : nullptr;
     return Settings && Settings->GetFullscreenMode()!=EWindowMode::Windowed;
-}
-void ARoguelitePlayerController::SetFullscreen(bool Value)
-{
-    if (auto* Settings=GEngine ? GEngine->GetGameUserSettings() : nullptr)
-    {
-        Settings->SetFullscreenMode(Value ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
-        Settings->ApplyResolutionSettings(false);
-        Settings->ConfirmVideoMode();
-        Settings->SaveSettings();
-    }
 }
 
 void ARoguelitePlayerController::FrameTreasure(const ARogueliteChest& Chest)
