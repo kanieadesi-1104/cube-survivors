@@ -7,6 +7,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
 #include "InputKeyEventArgs.h"
@@ -154,12 +155,19 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         PC->SetControlRotation(FRotator(0, 180, 0)); Key(EKeys::RightMouseButton, true); Next(12, .5f); break;
     case 12:
         Check(!Player->IsManualAiming() && Player->GetCombatTarget() == FarEnemy.Get() && FVector::DotProduct(Player->GetActorForwardVector(), FVector::RightVector) > .95f, TEXT("A06 sword ignores RMB while facing nearest visible foe"));
+        HPBefore = FarEnemy->GetHealth();
         CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(13, .12f); break;
     case 13:
         Check(Player->GetAcceptedAttackCount() == CountBefore + 1 && FVector::DotProduct(Player->GetSwordAttackDirection(), FVector::RightVector) > .95f, TEXT("A06 sword commits toward assisted foe with camera facing away"));
         Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); Next(14, 1.1f); break;
     case 14:
-        Check(!Player->IsManualAiming() && Player->GetCombatTarget() == FarEnemy.Get(), TEXT("A06 releasing RMB preserves sword assistance"));
+        // Both were at 150 cm. A landed greatsword hit pushes the committed
+        // target farther away. Automatic assistance must follow the new nearest.
+        Check(FarEnemy.IsValid() && NearEnemy.IsValid() && FarEnemy->GetHealth() < HPBefore &&
+            FVector::Dist2D(FarEnemy->GetActorLocation(), Player->GetActorLocation()) >
+                FVector::Dist2D(NearEnemy->GetActorLocation(), Player->GetActorLocation()) &&
+            !Player->IsManualAiming() && Player->GetCombatTarget() == NearEnemy.Get(),
+            TEXT("A06 releasing RMB retains assistance after a real knockback changes the nearest enemy"));
         ClearEnemies(); NearEnemy = Enemy(FVector(-180, 0, 0)); FarEnemy = Enemy(FVector(0, 100, 400)); Next(15, .5f); break;
     case 15:
         Check(Player->GetCombatTarget() == NearEnemy.Get() && FVector::DotProduct(Player->GetActorForwardVector(), FVector::BackwardVector) > .95f, TEXT("A07 rear enemy can be acquired while an enemy on another floor is excluded"));
@@ -188,17 +196,44 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); PC->ResumeGame(); Next(20, 1.1f); break;
     case 20:
         Check(Player->GetAcceptedAttackCount() == CountBefore && !Player->IsManualAiming(), TEXT("A09 resume has no buffered attack/aim"));
-        Player->AddExperience(Player->GetNextLevelExperience() - Player->GetExperience()); Click(); Key(EKeys::RightMouseButton, true); Next(21, .25f); break;
+        Changes = Player->GetLevel();
+        Player->AddExperience(Player->GetNextLevelExperience() - Player->GetExperience());
+        Click(); Next(201, 1.1f); break;
+    case 201:
+        Check(Player->GetLevel() == Changes + 1 && !Player->HasPendingUpgrade() && PC->IsGameplayInputAllowed() &&
+            Player->GetAcceptedAttackCount() == CountBefore + 1 && !Player->IsSwordSwinging(),
+            TEXT("A09 instant level growth permits one complete attack without an overlay"));
+        Key(EKeys::LeftMouseButton, false);
+        ResetPlayer(true);
+        CountBefore = Player->GetAcceptedAttackCount();
+        Key(EKeys::B, true); Next(202, .2f); break;
+    case 202:
+        Key(EKeys::B, false); Click(); Key(EKeys::RightMouseButton, true); Next(21, .25f); break;
     case 21:
-        Check(Player->HasPendingUpgrade() && Player->GetAcceptedAttackCount() == CountBefore && !Player->IsManualAiming(), TEXT("A09 upgrade overlay rejects combat input"));
-        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); Key(EKeys::One, true); Next(22, .2f); break;
+    {
+        Check(PC->IsPaused() && PC->Page && PC->Page->Title == TEXT("本局构筑") &&
+            Player->GetAcceptedAttackCount() == CountBefore && !Player->IsManualAiming(),
+            TEXT("A09 build overlay rejects gunner attack and aim input"));
+        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false);
+        auto& App = FSlateApplication::Get();
+        const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
+        App.ProcessKeyDownEvent(Escape); App.ProcessKeyUpEvent(Escape);
+        Next(22, .2f); break;
+    }
     case 22:
-        Key(EKeys::One, false); Key(EKeys::RightMouseButton, true); Next(23, .2f); break;
+        Check(PC->IsGameplayInputAllowed() && Player->GetAcceptedAttackCount() == CountBefore &&
+            !Player->IsManualAiming(), TEXT("A09 build exit has no deferred combat input"));
+        Key(EKeys::RightMouseButton, true); Next(23, .2f); break;
     case 23:
+        Check(Player->IsManualAiming(), TEXT("A09 gunner is aiming before focus loss"));
         FCoreDelegates::ApplicationWillDeactivateDelegate.Broadcast();
         PC->PlayerInput->FlushPressedKeys(); Held.Reset(); Next(24, .3f); break;
     case 24:
-        Check(!Player->IsManualAiming() && Player->GetAcceptedAttackCount() == CountBefore, TEXT("A09 real application-deactivate delegate clears aim without deferred attack"));
+        Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Pause && PC->IsPaused() &&
+            !Player->IsManualAiming() && Player->GetAcceptedAttackCount() == CountBefore,
+            TEXT("A09 real application-deactivate delegate pauses and clears aim without deferred attack"));
+        PC->ResumeGame();
+        Check(PC->IsGameplayInputAllowed(), TEXT("A09 resuming the focus-loss menu restores input"));
         ResetPlayer(true); NearEnemy = Enemy(FVector(300, 0, 0)); HPBefore = NearEnemy->GetHealth(); CountBefore = 0; Next(25, 10); break;
     case 25:
         Check(Player->GetAcceptedAttackCount() == 0 && NearEnemy->GetHealth() == HPBefore, TEXT("A01 gunner: ten seconds beside enemy never fires automatically"));

@@ -134,19 +134,43 @@ void ARogueliteDungeonVerification::Finish()
 }
 void ARogueliteDungeonVerification::Key(FKey Code, bool Down)
 {
-    if (Held.Contains(Code) == Down && (!Down || PC->PlayerInput->IsPressed(Code))) return;
+    if (!Down && !Held.Contains(Code)) return;
+    const FKey Physical = JourneyInput.bEnabled ? JourneyKey(Code, false) : Code;
+    if (!Physical.IsValid() || (JourneyInput.bEnabled && Physical.IsGamepadKey() != JourneyInput.bPad))
+    {
+        JourneyInput.bInvalid = true;
+        return;
+    }
+    if (Held.Contains(Code) == Down && (!Down || PC->PlayerInput->IsPressed(Physical))) return;
     if (Down && Code == EKeys::LeftMouseButton) ++AttackKeys;
     if (Down && Code == EKeys::LeftShift) ++DashKeys;
-    PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), Code,
+    if (Down && JourneyInput.bEnabled)
+    {
+        ++JourneyInput.Keys;
+        JourneyInput.AimKeys += int32(Code == EKeys::RightMouseButton);
+        JourneyInput.ReloadKeys += int32(Code == EKeys::R);
+        JourneyInput.Cycles += int32(Code == EKeys::Q);
+    }
+    PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), Physical,
         Down ? IE_Pressed : IE_Released, Down ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
     if (Down) Held.Add(Code); else Held.Remove(Code);
 }
 void ARogueliteDungeonVerification::Pulse(FKey Code) { Key(Code, true); Pulses.AddUnique(Code); }
 void ARogueliteDungeonVerification::Move(const FVector& Direction)
 {
+    if (JourneyInput.bEnabled)
+    {
+        JourneyInput.Motion = Direction.GetSafeNormal2D();
+        return;
+    }
     if (Direction.IsNearlyZero()) { Key(EKeys::W, false); return; }
     // Camera steering supplies the same camera-relative WASD frame; locomotion remains PlayerInput + CharacterMovement.
     PC->SetControlRotation(FRotator(-25, Direction.Rotation().Yaw, 0)); Key(EKeys::W, true);
+}
+void ARogueliteDungeonVerification::AimView(const FRotator& Target)
+{
+    if (JourneyInput.bEnabled) JourneyInput.View = Target;
+    else PC->SetControlRotation(Target);
 }
 bool ARogueliteDungeonVerification::WalkTo(const FVector& DestinationPoint, float Radius, float CornerRadius)
 {
@@ -306,13 +330,21 @@ bool ARogueliteDungeonVerification::TryAbilityInput(ARogueliteEnemy& Target, flo
             // Rotate the ordinary camera and let it settle. The cast uses the
             // game's own reticle ray and swept projectile against world cover.
             if (Player->IsMuzzleBlocked() || Distance < 270.f) return false;
-            PC->SetControlRotation(Player->ViewRotationTo(Target.GetActorLocation()));
+            AimView(Player->ViewRotationTo(Target.GetActorLocation()));
             Move(FVector::ZeroVector);
             FVector Eye, Direction;
             Player->GetAimRay(Eye, Direction);
             if (Probe.AimingSince < 0) Probe.AimingSince = Time;
-            if (Time - Probe.AimingSince < .22f &&
-                FVector::DotProduct(Direction, (Target.GetActorLocation() - Eye).GetSafeNormal()) < .999f) return true;
+            if (FVector::DotProduct(Direction, (Target.GetActorLocation() - Eye).GetSafeNormal()) < .999f)
+            {
+                if (Time - Probe.AimingSince < (JourneyInput.bEnabled ? 1.f : .22f)) return true;
+                if (JourneyInput.bEnabled)
+                {
+                    Probe.AimingSince = -1;
+                    Probe.TryAfter = Time + .55f;
+                    return false;
+                }
+            }
         }
         else
         {
@@ -354,7 +386,7 @@ void ARogueliteDungeonVerification::Combat()
         }
     if (!Target) { if (WantedRoute) Key(EKeys::RightMouseButton, false); Key(EKeys::LeftMouseButton, false); Move(FVector::ZeroVector); return; }
     bSawBoss |= Target->IsGuard();
-    const bool DefensiveInput = FParse::Param(FCommandLine::Get(), TEXT("v8defense"));
+    const bool DefensiveInput = JourneyInput.bEnabled || FParse::Param(FCommandLine::Get(), TEXT("v8defense"));
     const FVector Toward = (Target->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D();
     const bool Gunner = Player->GetRole() == ERogueliteRole::Gunner;
     const bool CloseShooter = DefensiveInput && !Gunner && Target->IsRanged() && !Target->IsGuard() &&
@@ -458,7 +490,8 @@ void ARogueliteDungeonVerification::Combat()
                 }
             }
             WalkTo(GunnerPosition, 55);
-            if (InWarning(Here) && Held.Contains(EKeys::W) && Player->GetStamina() >= 50 && !Player->IsDashing()) Pulse(EKeys::LeftShift);
+            const bool Moving = JourneyInput.bEnabled ? !JourneyInput.Motion.IsNearlyZero() : Held.Contains(EKeys::W);
+            if (InWarning(Here) && Moving && Player->GetStamina() >= 50 && !Player->IsDashing()) Pulse(EKeys::LeftShift);
         }
         // Camera-only visibility cannot authorize a shot through cover. Both real muzzle segments
         // must be clear, and automatic assistance must actually own this target before pressing LMB.
@@ -467,7 +500,7 @@ void ARogueliteDungeonVerification::Combat()
         {
             const bool Aim = SafeStation && ClearMuzzle;
             Key(EKeys::RightMouseButton, Aim);
-            if (Aim) PC->SetControlRotation(Player->ViewRotationTo(BodyRange ?
+            if (Aim) AimView(Player->ViewRotationTo(BodyRange ?
                 Target->GetActorLocation() - FVector(0,0,16) : Target->GetHeadAimPoint()));
             if (BodyRange)
             {
@@ -926,6 +959,9 @@ void ARogueliteDungeonVerification::Tick(float DeltaSeconds)
     {
         Started = Now; bPlay = FParse::Param(FCommandLine::Get(), TEXT("dungeonplayverify"));
         bFaults = FParse::Param(FCommandLine::Get(), TEXT("dungeonfaults"));
+        JourneyInput.bPad = FParse::Param(FCommandLine::Get(), TEXT("padinput"));
+        JourneyInput.bEnabled = JourneyInput.bPad || FParse::Param(FCommandLine::Get(), TEXT("journeyinput"));
+        JourneyInput.bGunner = FParse::Param(FCommandLine::Get(), TEXT("gunner"));
     }
     PC = Cast<ARoguelitePlayerController>(UGameplayStatics::GetPlayerController(this, 0));
     Player = PC ? Cast<ARoguelitePlayerCharacter>(PC->GetPawn()) : nullptr;
@@ -933,13 +969,15 @@ void ARogueliteDungeonVerification::Tick(float DeltaSeconds)
     if (!Dungeon) for (TActorIterator<ARogueliteDungeon> It(GetWorld()); It; ++It) { Dungeon = *It; break; }
     if (!PC || !Player || !Mode || !Dungeon || !PC->PlayerInput)
     {
+        if (JourneyInput.bEnabled && Now - Started > 20.) { JourneyFail(TEXT("world-initialization")); return; }
         if (Now - Started > 20) { Check(false, TEXT("gameplay/dungeon initialization timed out")); Finish(); } return;
     }
     if (FParse::Param(FCommandLine::Get(), TEXT("roominputverify")) || FParse::Param(FCommandLine::Get(), TEXT("fullinput")))
     {
         for (FKey Code : Pulses) Key(Code, false);
         Pulses.Reset();
-        RoomInputTick(Now);
+        if (JourneyInput.bEnabled) JourneyTick(Now, DeltaSeconds);
+        else RoomInputTick(Now);
         return;
     }
     if (!AuditMain && !Mode->IsRunStarted())

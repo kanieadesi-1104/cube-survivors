@@ -492,6 +492,11 @@ void ARoguelitePlayerCharacter::ReloadWeapon(bool bManual)
 {
 	if (!bRunActive || bDead || !CanAcceptGameplayInput() || MagazineCapacity == 0 || MagazineAmmo >= MagazineCapacity ||
 		IsReloading() || IsDashing() || Combat.bBurstPrimed || Combat.SkillLockUntil > CombatTime()) return;
+	BeginReload(bManual);
+}
+
+void ARoguelitePlayerCharacter::BeginReload(bool bManual)
+{
 	const float Now = GetWorld()->GetTimeSeconds();
 	const auto* Row = ActiveRoute();
 	bEnhancedReload = bManual && Row && Route == ERogueRoute::Precision && ReadyUntil > Now;
@@ -568,7 +573,7 @@ void ARoguelitePlayerCharacter::TickResources(float DeltaSeconds)
 			if (Combat.bManualReload)
 			{
 				TriggerRotor();
-				if (bEnhancedReload && Combat.bRoomActive) RogueExpedition::Trial(this, 3);
+				if (bEnhancedReload) CreditCombatTrial(3);
 			}
 			Combat.bManualReload = false;
 			RogueExpedition::Sound(this, TEXT("ReloadDone"), GetActorLocation());

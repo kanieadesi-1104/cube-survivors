@@ -4,6 +4,7 @@
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/WorldSettings.h"
 #include "Misc/AutomationTest.h"
@@ -382,6 +383,189 @@ bool FRogueArmoryTest::RunTest(const FString&)
         FMath::Abs(P->Combat.MantleRoll) < 3.f && FMath::Abs(P->Combat.HemRoll) < 3.f);
     return true;
 }
+
+#if !UE_BUILD_SHIPPING
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueTrialContactTest, "Roguelite.Expedition.Combat.TrialContacts",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FRogueTrialContactTest::RunTest(const FString&)
+{
+    using namespace RogueArmoryTests;
+    FTestWorldWrapper Session;
+    if (!Session.CreateTestWorld(EWorldType::Game)) { Session.ForwardErrorMessages(this); return false; }
+    auto* W = Session.GetTestWorld();
+    auto* P = W->SpawnActor<ARoguelitePlayerCharacter>();
+    if (!TestNotNull(TEXT("combatant"), P)) return false;
+    auto* Table = LoadObject<UDataTable>(nullptr, TEXT("/Game/Roguelite/V6/DT_RouteRewards.DT_RouteRewards"));
+    if (!TestNotNull(TEXT("live route values"), Table)) return false;
+
+    // This world has collision but no profile. Observe the signals immediately
+    // before delivery to the real trial ledger. Do not award or inject credit.
+    TArray<int32> Contacts;
+    Contacts.Init(0, 6);
+    P->OnTrialContactForTest = [&](int32 Index) { if (Contacts.IsValidIndex(Index)) ++Contacts[Index]; };
+    auto Prepare = [&](int32 Family, int32 Form, ERogueRoute Route, int32 Lane)
+    {
+        P->SetRole(Family < 3 ? ERole::Swordfighter : ERole::Gunner);
+        P->SetRunActive(true);
+        P->SetActorLocation(FVector(0, Lane * 1500., 0));
+        P->ConfigureStartingLoadout(Family, Form, 0, false);
+        P->RouteTable = Table;
+        P->Route = Route;
+        P->BeginCombatRoom();
+    };
+    auto Swing = [&](FVector Along = FVector::ForwardVector)
+    {
+        const float Interval = P->GetAttackIntervalSeconds();
+        W->TimeSeconds += Interval;
+        P->BeginSwordSwing(Along);
+        P->UpdateSwordAnimation(Interval * 1.05f);
+    };
+    auto Fire = [&](const FVector& Aim)
+    {
+        TestTrue(TEXT("shot must fit the current magazine"), P->MagazineAmmo > 0);
+        --P->MagazineAmmo;
+        W->TimeSeconds += P->GetAttackIntervalSeconds();
+        P->RifleShot(Aim);
+    };
+    auto Reload = [&](bool Manual)
+    {
+        // This controller-free world bypasses only the input gate. Enhanced
+        // eligibility, reload time, magazine refill and credit are production.
+        P->BeginReload(Manual);
+        const float Elapsed = P->ReloadRemaining + .01f;
+        W->TimeSeconds += Elapsed;
+        P->TickResources(Elapsed);
+    };
+
+    Prepare(0, 1, ERogueRoute::Sweep, 0);
+    auto* First = Spawn(W, FVector(130, 64, 0));
+    auto* Second = Spawn(W, FVector(130,-64, 0));
+    if (!TestNotNull(TEXT("sweep first"), First) || !TestNotNull(TEXT("sweep second"), Second)) return false;
+    Swing(-FVector::ForwardVector);
+    TestEqual(TEXT("a sweep through empty air does not qualify"), Contacts[0], 0);
+    P->BeginSwordSwing(FVector::ForwardVector);
+    P->UpdateSwordAnimation(.33f);
+    TestTrue(TEXT("the second contact is credited before recovery or room closure"),
+        P->bSwordSwinging && Contacts[0] == 1);
+    P->UpdateSwordAnimation(.72f);
+    Swing(); Swing();
+    TestEqual(TEXT("a two-pass strike counts once for two distinct live targets"), Contacts[0], 3);
+    Second->ConfigureTrainingDummy();
+    Swing();
+    TestEqual(TEXT("a dummy cannot be the second target"), Contacts[0], 3);
+
+    Prepare(1, 0, ERogueRoute::Stab, 1);
+    auto* Close = Spawn(W, FVector(110,1500,0));
+    auto* Other = Spawn(W, FVector(110,3000,0));
+    if (!TestNotNull(TEXT("knife target"), Close) || !TestNotNull(TEXT("knife alternate"), Other)) return false;
+    Swing(); Swing();
+    P->SetActorLocation(FVector(0,3000,0));
+    Swing();
+    P->SetActorLocation(FVector(0,1500,0));
+    Swing(); Swing(); Swing(-FVector::ForwardVector); Swing();
+    W->TimeSeconds += .41;
+    Swing(); Swing();
+    TestEqual(TEXT("switching, missing and a long pause break the triple"), Contacts[1], 0);
+    P->BeginCombatRoom();
+    Swing(); Swing();
+    TestEqual(TEXT("two contacts before changing room cannot prime the next"), Contacts[1], 0);
+    Swing();
+    TestEqual(TEXT("the third stab qualifies without mastery"), Contacts[1], 1);
+    for (int32 I = 0; I < 9; ++I) Swing();
+    TestTrue(TEXT("four triples, no extra trial signals from six-stab mastery"),
+        Contacts[1] == 4 && P->GetRouteTriggers() == 4 && Close->GetHealth() > 0);
+
+    Prepare(0, 0, ERogueRoute::Sweep, 3);
+    const FVector Home = P->GetActorLocation();
+    P->Combat.SkillFacing = FVector::ForwardVector;
+    P->Combat.ParryUntil = P->CombatTime() + .3f;
+    TestTrue(TEXT("a frontal melee parry succeeds"), P->Parry(Home + FVector(100,0,0), false));
+    TestEqual(TEXT("a melee parry does not remove a projectile"), Contacts[2], 0);
+    P->BeginSwordSwing(FVector::ForwardVector);
+    P->UpdateSwordAnimation(P->SwordCycleDuration * (P->ActiveStart + P->ActiveEnd) * .5f);
+    const FVector Hilt = P->SwordPivot->GetComponentLocation();
+    TestFalse(TEXT("a distant projectile survives"), P->TryDeflectProjectile(Hilt+FVector(200,300,0), Hilt+FVector(0,300,0), 5));
+    for (int32 I = 0; I < 3; ++I)
+        TestTrue(TEXT("crossing a live blade deflects"), P->TryDeflectProjectile(
+            Hilt + FVector(200,0,0), Hilt + FVector(25 + I * 10,0,0), 5));
+    TestEqual(TEXT("only physical projectile interceptions grant mirror"), Contacts[2], 3);
+    P->CollectRoomLoot();
+    TestTrue(TEXT("the same blade works outside a scored room"), P->TryDeflectProjectile(Hilt + FVector(200,0,0), Hilt, 5));
+    TestEqual(TEXT("outside a live room there is no trial credit"), Contacts[2], 3);
+
+    Prepare(3, 0, ERogueRoute::Precision, 4);
+    auto* Head = Spawn(W, FVector(425,6000,0));
+    if (!TestNotNull(TEXT("precision target"), Head)) return false;
+    Fire(Head->GetHeadAimPoint()); Reload(true);
+    P->bManualAiming = true;
+    Fire(Head->GetActorLocation()); Reload(true);
+    Fire(Head->GetHeadAimPoint()); Reload(false);
+    Fire(Head->GetHeadAimPoint()); P->BeginReload(true);
+    TestTrue(TEXT("a manual headshot starts a fast reload"), P->bEnhancedReload && P->IsReloading());
+    P->CancelReload();
+    Fire(Head->GetHeadAimPoint()); W->TimeSeconds += 10.; Reload(true);
+    TestEqual(TEXT("auto aim, torso, automatic, interrupted or expired reload do not count"), Contacts[3], 0);
+    auto* Marks = Spawn(W, FVector(425,7500,0));
+    if (!TestNotNull(TEXT("second precision target"), Marks)) return false;
+    P->SetActorLocation(FVector(0,7500,0));
+    for (int32 I = 0; I < 3; ++I)
+    {
+        Fire(Marks->GetHeadAimPoint());
+        TestEqual(TEXT("aiming alone never gives reload credit"), Contacts[3], I);
+        Reload(true);
+    }
+    TestEqual(TEXT("three completed manual enhanced reloads"), Contacts[3], 3);
+
+    Prepare(4, 0, ERogueRoute::Skirmish, 6);
+    auto* Near = Spawn(W, FVector(335,9000,0));
+    auto* Far = Spawn(W, FVector(1000,10500,0));
+    if (!TestNotNull(TEXT("near SMG target"), Near) || !TestNotNull(TEXT("far SMG target"), Far)) return false;
+    auto Four = [&](ARogueliteEnemy* Target)
+    {
+        for (int32 I = 0; I < 4; ++I) Fire(Target->GetActorLocation());
+    };
+    Four(Near);
+    TestEqual(TEXT("a stationary group can earn speed but not the movement trial"), P->GetRouteTriggers(), 1);
+    P->GetCharacterMovement()->Velocity = FVector(0,210,0);
+    Four(Near);
+    W->TimeSeconds += 3.1;
+    P->SetActorLocation(FVector(0,10500,0));
+    Four(Far);
+    TestEqual(TEXT("stationary, cooldown or long range cannot grant skirmish credit"), Contacts[4], 0);
+    P->SetActorLocation(FVector(0,9000,0));
+    P->GetCharacterMovement()->Velocity = FVector(0,210,0);
+    for (int32 I = 0; I < 3; ++I)
+    {
+        W->TimeSeconds += 3.1;
+        Four(Near);
+    }
+    TestTrue(TEXT("three genuine moving speed procs fit a stock magazine"),
+        Contacts[4] == 3 && P->GetRouteTriggers() == 4 && P->GetMagazineAmmo() == 0);
+
+    Prepare(3, 0, ERogueRoute::None, 8);
+    P->GetCharacterMovement()->Velocity = FVector::ZeroVector;
+    auto* Left = Spawn(W, FVector(450,11790,0));
+    auto* Mid = Spawn(W, FVector(450,12000,0));
+    auto* Right = Spawn(W, FVector(450,12210,0));
+    if (!TestNotNull(TEXT("left"), Left) || !TestNotNull(TEXT("mid"), Mid) || !TestNotNull(TEXT("right"), Right)) return false;
+    for (int32 I = 0; I < 3; ++I) Fire(Left->GetActorLocation());
+    P->SecondaryHit(Mid, 5, -1, 0, ERogueSecondary::Ricochet);
+    P->SecondaryHit(Right, 5, -1, 0, ERogueSecondary::Ricochet);
+    W->TimeSeconds += 2.1;
+    Fire(Mid->GetActorLocation()); Fire(Right->GetActorLocation());
+    TestEqual(TEXT("one target, secondary hits and stale shots give no spread credit"), Contacts[5], 0);
+    Reload(true);
+    W->TimeSeconds += 2.1;
+    for (int32 I = 0; I < 3; ++I)
+    {
+        Fire(Left->GetActorLocation()); Fire(Mid->GetActorLocation()); Fire(Right->GetActorLocation());
+    }
+    TestTrue(TEXT("three distinct targets in two seconds, repeatable with a stock pistol"),
+        Contacts[5] == 3 && P->GetMagazineAmmo() == 0);
+    P->OnTrialContactForTest = nullptr;
+    return true;
+}
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueInfusionTest, "Roguelite.Expedition.Combat.Circuits",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)

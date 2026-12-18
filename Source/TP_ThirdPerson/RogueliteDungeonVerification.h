@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "InputCoreTypes.h"
+#include "RogueliteJourneyInput.h"
 #include "RogueliteDungeonVerification.generated.h"
 class ARogueliteDungeon;
 class ARoguelitePlayerController;
@@ -40,6 +41,19 @@ private:
     void Key(FKey Code, bool Down);
     void Pulse(FKey Code);
     void Move(const FVector& Direction);
+    void AimView(const FRotator& Target);
+    FKey JourneyKey(FKey Logical, bool bMenu) const;
+    void JourneyTap(FKey Code);
+    void JourneyTick(double Now, float DeltaSeconds);
+    void JourneyStage(double Now);
+    void JourneyAxis(FKey Axis, float Value);
+    void JourneyDrive();
+    void JourneyFail(const TCHAR* Reason);
+    void JourneyFinish(const TCHAR* Reason);
+    void JourneyEndCombat();
+    void JourneyAdvance(FRogueJourneyInput::EStep Next, double Delay = .12);
+    bool JourneyChoice(double Now);
+    FRogueJourneyInput JourneyInput;
     bool WalkTo(const FVector& Destination, float Radius = 70, float CornerRadius = 65);
     void Combat();
     bool DriveDefense(ARogueliteEnemy& Target, float Distance, bool bClosingOnShooter);

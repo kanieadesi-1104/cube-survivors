@@ -252,10 +252,23 @@ void ARoguelitePlayerCharacter::RecordRouteTrigger()
     UE_LOG(LogTemp, Display, TEXT("ROUTE_TRIGGER route=%d rank=%d count=%d attack=%d"), int32(Route), Advance, RouteTriggers, AttackSequence);
 }
 
+void ARoguelitePlayerCharacter::CreditCombatTrial(int32 Id)
+{
+    if (!Combat.bRoomActive) return;
+#if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+    if (OnTrialContactForTest) OnTrialContactForTest(Id);
+#endif
+    RogueExpedition::Trial(this, Id);
+}
+
 void ARoguelitePlayerCharacter::OnKnifeContact(ARogueliteEnemy* Enemy)
 {
-    const auto* Row = ActiveRoute();
-    if (Route != ERogueRoute::Stab || !Row) return;
+    // The trial measures the short-blade action, even on a different route.
+    // Only an equipped Stab route grants a dodge discount. Its three-hit
+    // sequence is independent of the six-hit mastery and rotor relic.
+    const auto* Equipped = Route == ERogueRoute::Stab ? ActiveRoute() : nullptr;
+    const auto* Row = Equipped ? Equipped : FindRouteRow(ERogueRoute::Stab, 0);
+    if (!Row || WeaponIndex != 1) return;
     const float Now = GetWorld()->GetTimeSeconds();
     if (StabTarget.Get() != Enemy || Now - ContactTime > Row->Window + UE_KINDA_SMALL_NUMBER) StabContacts = 0;
     StabTarget = Enemy;
@@ -263,6 +276,8 @@ void ARoguelitePlayerCharacter::OnKnifeContact(ARogueliteEnemy* Enemy)
     if (++StabContacts >= Row->Hits)
     {
         StabContacts = 0;
+        CreditCombatTrial(1);
+        if (!Equipped) return;
         ReadyUntil = Now + Row->Duration;
         RecordRouteTrigger();
     }
@@ -290,7 +305,6 @@ void ARoguelitePlayerCharacter::OnSwingFinished()
         {
             TriggerClasp();
             if (GetCircuitRank(10)) Combat.BatteryUntil = CombatTime() + 4.f;
-            if (Combat.bRoomActive) RogueExpedition::Trial(this, 0);
         }
     }
     const auto* Row = ActiveRoute();
@@ -320,7 +334,6 @@ void ARoguelitePlayerCharacter::OnDirectShot(ARogueliteEnemy* Enemy, bool Headsh
         {
             Combat.CloseHits.Reset();
             TriggerClasp();
-            if (Combat.bRoomActive && GetVelocity().SizeSquared2D() > 100.f) RogueExpedition::Trial(this, 4);
         }
     }
     if (!Row) return;
@@ -336,6 +349,7 @@ void ARoguelitePlayerCharacter::OnDirectShot(ARogueliteEnemy* Enemy, bool Headsh
     NearShotTimes.Reset();
     SpeedUntil = Now + Row->Duration;
     RouteCooldownUntil = Now + Row->Cooldown;
+    if (GetVelocity().SizeSquared2D() > 100.f) CreditCombatTrial(4);
     if (Row->Slow > 0) Enemy->ApplyRouteSlow(Row->Slow, Row->SlowTime);
     RecordRouteTrigger();
 }

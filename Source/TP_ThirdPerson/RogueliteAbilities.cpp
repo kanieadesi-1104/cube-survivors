@@ -365,7 +365,7 @@ void ARoguelitePlayerCharacter::RecordDeflection(const FVector& At, bool bProjec
     if (bProjectile)
     {
         ++DeflectedCount;
-        if (Combat.bRoomActive) RogueExpedition::Trial(this, 2);
+        CreditCombatTrial(2);
     }
     RogueExpedition::Sound(this, TEXT("Deflect"), At);
     ARoguelitePresentation::Pulse(GetWorld(), At, 34.f, FLinearColor(1,.72f,.15f), .13f);

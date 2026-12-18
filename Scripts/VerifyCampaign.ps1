@@ -29,7 +29,9 @@ param(
     [switch]$FlightFurnace,
     [ValidateSet('Grunt','RuinsMite','Runner','Bulwark','Shooter','TideCaster','ForgeCharger','WindDiver','HoverArcher')][string]$CycleType,
     [switch]$RestartFixture,
-    [switch]$FirstFloor
+    [switch]$FirstFloor,
+    [switch]$JourneyInput,
+    [switch]$PadInput
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -39,6 +41,14 @@ $out = Join-Path (Join-Path $root 'Saved') $Report
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $role = if ($Gunner) { 'Gunner' } else { 'Sword' }
 $display = if ($Rendered) { 'Rendered' } else { 'Headless' }
+if ($PadInput) { $JourneyInput = $true }
+if ($JourneyInput) {
+    if ($Route -or $FirstFloor -or $BossOnly -or $Baseline -or $BodyRange -or $Paid -or $RoomMedia -or
+        $RestartFixture -or $KnifeFixture -or $RankB -or $Profile -in @('Legacy','A')) {
+        throw 'JourneyInput and PadInput require a new full campaign on the reference combat settings.'
+    }
+    $FullInput = $AbilityInput = $DefensiveInput = $true
+}
 if ($Route) { $Suite = 'Input'; $Gunner = $Route -ge 3; $role = @('','Sweep','Stab','Precision','Skirmish')[$Route] }
 if ($FirstFloor) { $FullInput = $true }
 if ($FullInput) { $Suite = 'Input' }
@@ -49,6 +59,8 @@ if ($KnifeFixture) {
 }
 $name = "$Suite-$Seed-$role-$display"
 if ($FullInput) { $name += '-Full' }
+if ($PadInput) { $name += '-PadInput' }
+elseif ($JourneyInput) { $name += '-JourneyInput' }
 if ($AbilityInput) {
     if ($Suite -ne 'Input' -or !$FullInput -or $FirstFloor -or $BossOnly -or $RestartFixture -or $Route) {
         throw 'AbilityInput expects a full input campaign with ordinary combat, without a route, boss or restart fixture.'
@@ -100,6 +112,9 @@ $settings = @{
 }[$Suite]
 $log = Join-Path $out "$name.log"
 if (Test-Path -LiteralPath $log) { throw "Existing evidence at $log. Use a new Report directory." }
+if ($JourneyInput -and (Test-Path -LiteralPath (Join-Path $out ($name+'-Profile')))) {
+    throw 'The input campaign requires an unused profile directory. Choose a new Report directory.'
+}
 $binaryHash = (Get-FileHash -LiteralPath $Executable).Hash
 $scriptHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash
 $moduleHash = if ($EditorProject) { (Get-FileHash -LiteralPath (Join-Path $root 'Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll')).Hash }
@@ -115,6 +130,8 @@ if ($Pressure) { $arguments += '-v8telemetry' }
 if ($RestartFixture) { $arguments += '-v8restart' }
 if ($DefensiveInput) { $arguments += '-v8defense' }
 if ($AbilityInput) { $arguments += '-abilityinput' }
+if ($JourneyInput) { $arguments += '-journeyinput' }
+if ($PadInput) { $arguments += '-padinput' }
 if ($FirstFloor) { $arguments += '-v8firstfloor' }
 if ($BalanceFixture) { $arguments += '-v8foechecks' }
 if ($FlightFurnace) { $arguments += '-v8flightfurnace' }
@@ -143,7 +160,7 @@ if ($Rendered) {
 if ($EventAudit -and $Rendered) { $eventLaunchUtc = [DateTime]::UtcNow }
 $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$timeout = if ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
+$timeout = if ($JourneyInput) { 2170 } elseif ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
 $timedOut = !$process.WaitForExit(1000 * $timeout)
 if ($timedOut) { $process.Kill(); $process.WaitForExit() }
 $content = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw -Encoding UTF8 } else { '' }
@@ -167,6 +184,33 @@ if ($AbilityInput) {
         $passed=$false
         $result.Passed=$false
         $result.Failures+='Expected verified skill and burst casts by the requested role.'
+    }
+}
+if ($JourneyInput) {
+    $journey = [regex]::Match($content,'JOURNEY_INPUT TOTAL [^\r\n]*')
+    $returned = [regex]::Match($content,'JOURNEY_INPUT RETURN new_world=1 clean_camp=1 cold_read=1 history=1 depth=1 wins=1 record=\S+')
+    $device = if ($PadInput) { 'pad' } else { 'keyboard' }
+    $result['JourneyInput'] = $true
+    $result['Device'] = $device
+    $result['JourneySummary'] = $journey.Value
+    $result['CampReturn'] = $returned.Value
+    $required = @('setup','settings','camp','practice','departure','map','build','swap','compare','pause','finale','credits','return','valid')
+    $missing = @($required | Where-Object { $journey.Value -notmatch "\b$_=1\b" })
+    $counts = @('movement','look','menu_keys','choices','keys','cycles')
+    if ($Gunner) { $counts += @('aim_keys','reload_keys') }
+    if ($PadInput) { $counts += 'pad_axes'; $unused = 'mouse_axes' }
+    else { $counts += 'mouse_axes'; $unused = 'pad_axes' }
+    $missing += @($counts | Where-Object { $journey.Value -notmatch "\b$_=[1-9]\d*\b" })
+    $expectedChests = 12 + [int][bool]$Detour
+    if (!$journey.Success -or !$returned.Success -or $missing.Count -or $content -match 'JOURNEY_INPUT FAIL' -or
+        $journey.Value -notmatch "\bdevice=$device role=$expectedRole\b" -or $journey.Value -notmatch "\b$unused=0\b" -or
+        $done.Value -notmatch "\bchests=$expectedChests\b" -or $done.Value -notmatch '\bfloors_finished=3\b' -or
+        $content -notmatch 'ROOMINPUT_CLOCK defensive=1 dilation=1\.00\b' -or
+        $content -notmatch 'ROOMINPUT_OBJECTIVE floor=4 boss_phase=\d+ locked_wedges=3\b') {
+        $passed = $false
+        $result.Passed = $false
+        $result.Failures += "Incomplete $device journey evidence. Missing counters [$($missing -join ', ')]."
+        $result.Failures += @([regex]::Matches($content,'JOURNEY_INPUT FAIL [^\r\n]*') | ForEach-Object Value)
     }
 }
 if ($RegionAudit -or $EventAudit) {

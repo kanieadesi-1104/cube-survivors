@@ -199,7 +199,7 @@ void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, b
         if (Combat.ArcHits.Num() >= 3)
         {
             Combat.ArcHits.Reset();
-            if (Combat.bRoomActive && WeaponIndex >= 3) RogueExpedition::Trial(this, 5);
+            if (WeaponIndex >= 3) CreditCombatTrial(5);
             if (GetCircuitRank(9) && Combat.ArcAt <= Now)
             {
                 const auto Others = NearbyTargets(ImpactAt, Enemy, 400);

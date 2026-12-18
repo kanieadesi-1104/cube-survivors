@@ -18,6 +18,9 @@ void ARoguelitePlayerCharacter::BeginCombatRoom(bool bNormalRoom)
     Combat.Targets.Reset();
     Combat.ArcHits.Reset();
     Combat.CloseHits.Reset();
+    NearShotTimes.Reset();
+    StabContacts = 0;
+    StabTarget.Reset();
     const float PreviousDelay = ShieldDelay();
     Combat.bEarlyShield = Combat.Relic == 2 && Health < MaxHealth * .5f;
     UpdateShieldDelay(PreviousDelay);

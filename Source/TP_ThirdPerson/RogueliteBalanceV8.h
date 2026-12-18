@@ -11,10 +11,12 @@ namespace RogueV8
     {
         static const EProfile Selected = []
         {
+#if !UE_BUILD_SHIPPING
             FString Value;
             FParse::Value(FCommandLine::Get(), TEXT("v8profile="), Value);
             if (Value.Equals(TEXT("Legacy"), ESearchCase::IgnoreCase)) return EProfile::Legacy;
             if (Value.Equals(TEXT("A"), ESearchCase::IgnoreCase)) return EProfile::Behavior;
+#endif
             return EProfile::Reference;
         }();
         return Selected;

@@ -13,6 +13,9 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 if (!$Executable) { $Executable = Join-Path $projectRoot 'Build\WindowsDemo\UE5_RogueliteDemo\Binaries\Win64\UE5_RogueliteDemo.exe' }
 if (!(Test-Path -LiteralPath $Executable)) { throw "Executable not found: $Executable" }
 if ($Capture -and !$Rendered) { throw '-Capture requires -Rendered.' }
+if ($ExtraArguments -match '^-UserDir') { throw 'Each dash scene owns its own profile. Do not override UserDir.' }
+$sha=(Get-FileHash -LiteralPath $Executable).Hash
+$driver=(Get-FileHash -LiteralPath $PSCommandPath).Hash
 $isEditor = [IO.Path]::GetFileName($Executable) -like 'UnrealEditor*'
 if ($isEditor -and !$Project) { $Project = Join-Path $projectRoot 'UE5_RogueliteDemo.uproject' }
 $output = Join-Path (Join-Path $projectRoot 'Saved') $ReportName
@@ -23,12 +26,15 @@ foreach ($rate in ($Fps | Select-Object -Unique)) {
     if ($rate -lt 15 -or $rate -gt 240) { throw "Invalid frame rate: $rate" }
     $name = "SwordDash-$rate"
     $log = Join-Path $output "$name.log"
+    $profile=Join-Path $output "$name-User"
+    if ((Test-Path -LiteralPath $log) -or (Test-Path -LiteralPath $profile)) { throw "Existing evidence at $output. Choose another ReportName." }
     $arguments = @()
     if ($isEditor) { $arguments += @("`"$Project`"", '-game') }
     $execCommands = "t.MaxFPS $rate"
     if ($ConsoleCommands) { $execCommands += ",$ConsoleCommands" }
     $arguments += @('-unattended', '-nosplash', '-nosound', '-manualmotionverify', "-motionfps=$rate", "-ExecCmds=`"$execCommands`"", "-abslog=`"$log`"")
-    if ($Rendered) { $arguments += @('-windowed', '-ResX=1280', '-ResY=720') } else { $arguments += '-nullrhi' }
+    $arguments += ('-UserDir="'+$profile+'"')
+    if ($Rendered) { $arguments += @('-RenderOffScreen', '-windowed', '-ForceRes', '-ResX=1280', '-ResY=720') } else { $arguments += '-nullrhi' }
     if ($Capture) { $arguments += @('-capture', "-capturefolder=`"$(Join-Path $output "$name-Frames")`"") }
     $arguments += $ExtraArguments
     $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
@@ -43,7 +49,7 @@ foreach ($rate in ($Fps | Select-Object -Unique)) {
     $content = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }
     $complete = $content -match 'MOTION_V3 COMPLETE failures=0'
     $failure = $content -match 'MOTION_V3 FAIL|Fatal error:|Assertion failed:|Handled ensure'
-    $passed = !$timedOut -and $process.ExitCode -eq 0 -and $complete -and !$failure
+    $passed = !$timedOut -and $process.ExitCode -eq 0 -and $complete -and !$failure -and $content -match 'LogExit: Exiting\.'
     $results.Add([pscustomobject]@{ Name=$name; RequestedFPS=$rate; Passed=$passed; ExitCode=$process.ExitCode; TimedOut=$timedOut; Seconds=[math]::Round(((Get-Date)-$started).TotalSeconds,2); Log=$log })
     $pattern = 'MOTION_V3 DISTANCE name=(\S+) requested_fps=(\d+) measured_fps=([\d.]+) horizontal_cm=([\d.]+) expected_cm=([\d.]+) vertical_cm=([-\d.]+) frames=(\d+)'
     foreach ($match in [regex]::Matches($content, $pattern)) {
@@ -57,7 +63,12 @@ $freeDistances = @($distances | Where-Object Case -ne 'ground_wall')
 $spread = if ($freeDistances.Count) { ($freeDistances.HorizontalCM | Measure-Object -Maximum).Maximum - ($freeDistances.HorizontalCM | Measure-Object -Minimum).Minimum } else { [double]::PositiveInfinity }
 $coverage = $distances.Count -eq ($results.Count * 9)
 $summary = [ordered]@{ Runs=$results.Count; Failures=@($results | Where-Object { !$_.Passed }).Count; CompleteCaseCoverage=$coverage; UnblockedDistanceSpreadCM=$spread; FrameRates=@($results.RequestedFPS) }
+$summary['Passed']=($summary.Runs -gt 0 -and !$summary.Failures -and $coverage -and $spread -le 3)
+$summary['SHA256']=$sha
+$summary['ScriptSHA256']=$driver
+$summary['Executable']=$Executable
+if ($isEditor) { $summary['ModuleSHA256']=(Get-FileHash -LiteralPath (Join-Path $projectRoot 'Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll')).Hash }
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'Summary.json') -Encoding utf8
 Write-Host ($summary | ConvertTo-Json -Compress)
-if ($summary.Failures -gt 0 -or !$coverage -or $spread -gt 3) { exit 1 }
+if (!$summary.Passed) { exit 1 }
 exit 0

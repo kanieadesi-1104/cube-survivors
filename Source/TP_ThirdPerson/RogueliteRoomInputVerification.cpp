@@ -65,8 +65,8 @@ void ARogueliteDungeonVerification::ObserveAbilityInput()
         ++Probe.SkillCasts;
         Probe.bWatchingSkill = true;
         Probe.Pending = EPress::None;
-        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cast=skill role=%d floor=%d room=%d slot=%d key=C cooldown=%.2f expected=%.2f valid=%d"),
-            int32(Player->GetRole()), InputFloor, Destination, Player->GetSkillIndex(), Applied, Probe.ExpectedCooldown, bValid);
+        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cast=skill role=%d floor=%d room=%d slot=%d key=%s cooldown=%.2f expected=%.2f valid=%d"),
+            int32(Player->GetRole()), InputFloor, Destination, Player->GetSkillIndex(), JourneyInput.bPad ? TEXT("RB") : TEXT("C"), Applied, Probe.ExpectedCooldown, bValid);
     }
     else if (Probe.Pending == EPress::Cooldown && Time - Probe.PressAt >= .09f)
     {
@@ -74,7 +74,7 @@ void ARogueliteDungeonVerification::ObserveAbilityInput()
         Probe.bInvalid |= !bBlocked;
         Probe.CooldownChecks += int32(bBlocked);
         Probe.Pending = EPress::None;
-        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cooldown_probe key=C remaining=%.2f blocked=%d"), Cooldown, bBlocked);
+        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cooldown_probe key=%s remaining=%.2f blocked=%d"), JourneyInput.bPad ? TEXT("RB") : TEXT("C"), Cooldown, bBlocked);
     }
     else if (Probe.Pending == EPress::Burst && Player->GetBurstRemaining() > 0)
     {
@@ -86,8 +86,8 @@ void ARogueliteDungeonVerification::ObserveAbilityInput()
         Probe.ChargeSpent += Spent;
         Probe.bWaitingForBurst = true;
         Probe.Pending = EPress::None;
-        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cast=burst role=%d floor=%d room=%d key=V before=%d after=%d cost=%d duration=%.2f valid=%d"),
-            int32(Player->GetRole()), InputFloor, Destination, Probe.BeforeCharge, Player->GetBurstCharge(),
+        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cast=burst role=%d floor=%d room=%d key=%s before=%d after=%d cost=%d duration=%.2f valid=%d"),
+            int32(Player->GetRole()), InputFloor, Destination, JourneyInput.bPad ? TEXT("LB") : TEXT("V"), Probe.BeforeCharge, Player->GetBurstCharge(),
             Probe.Cost, State.BurstEnd - State.BurstStart, bValid);
     }
     // A key sent just as a movement/attack lock begins is not evidence.
@@ -139,6 +139,12 @@ bool ARogueliteDungeonVerification::ReportAbilityInput() const
 
 void ARogueliteDungeonVerification::FinishRoomInput(bool Passed, const TCHAR* Reason)
 {
+    if (JourneyInput.bEnabled)
+    {
+        if (Passed) JourneyEndCombat();
+        else JourneyFail(Reason);
+        return;
+    }
     if (AbilityInput.bEnabled && !ReportAbilityInput() && Passed)
     {
         Passed = false;
@@ -177,7 +183,7 @@ bool ARogueliteDungeonVerification::PlanInputDetour(int32 SourceRoom)
 void ARogueliteDungeonVerification::RoomInputTick(double Now)
 {
     if (Now - Started < .8) return;
-    AbilityInput.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("abilityinput"));
+    AbilityInput.bEnabled = JourneyInput.bEnabled || FParse::Param(FCommandLine::Get(), TEXT("abilityinput"));
     if (AbilityInput.bEnabled)
     {
         if (!FParse::Param(FCommandLine::Get(), TEXT("fullinput")) || FParse::Param(FCommandLine::Get(), TEXT("v8firstfloor"))
@@ -224,7 +230,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     const bool Paid = FParse::Param(FCommandLine::Get(), TEXT("v6paid"));
     const bool FirstFloor = FParse::Param(FCommandLine::Get(), TEXT("v8firstfloor"));
     const bool FullRun = FirstFloor || FParse::Param(FCommandLine::Get(), TEXT("fullinput"));
-    const bool DefensiveInput = FParse::Param(FCommandLine::Get(), TEXT("v8defense"));
+    const bool DefensiveInput = JourneyInput.bEnabled || FParse::Param(FCommandLine::Get(), TEXT("v8defense"));
     if (DefensiveInput && Mode->IsRunStarted() && !Mode->IsRunOver())
     {
         // Crossing a phase threshold or locking a wedge is objective progress.
@@ -261,12 +267,13 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
             return;
         }
     }
-    if (Now - Started > (DefensiveInput && FullRun ? 1500 : 800) || Player->IsDead())
+    if (Now - Started > (JourneyInput.bEnabled ? 2100 : DefensiveInput && FullRun ? 1500 : 800) || Player->IsDead())
     {
         FinishRoomInput(false, Player->IsDead() ? TEXT("defeat") : TEXT("deadline")); return;
     }
-    auto SlateKey=[](FKey Code)
+    auto SlateKey=[this](FKey Code)
     {
+        if (JourneyInput.bEnabled) { JourneyTap(Code); return; }
         auto& App=FSlateApplication::Get();
         const FKeyEvent Event(Code,FModifierKeysState(),0,false,0,0);
         App.ProcessKeyDownEvent(Event); App.ProcessKeyUpEvent(Event);
@@ -274,6 +281,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     if (Mode->IsRunStarted() && !Mode->IsRunOver() && PC->Page)
     {
         if (Now<Deadline) return;
+        if (JourneyInput.bEnabled && JourneyChoice(Now)) return;
         const auto Model=PC->Page;
         if (Model->Items.IsValidIndex(Model->Focus) && !Model->Items[Model->Focus].bEnabled)
         {
@@ -287,6 +295,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     }
     if (!Mode->IsRunStarted())
     {
+        if (JourneyInput.bEnabled) { JourneyFail(TEXT("lost-active-expedition")); return; }
         if (FirstFloor && (BossOnly || Detour))
         { FinishRoomInput(false, TEXT("firstfloor requires the three main-room chests")); return; }
         const bool Gun = FParse::Param(FCommandLine::Get(), TEXT("gunner"));

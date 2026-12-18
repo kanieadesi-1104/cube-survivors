@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace
@@ -100,6 +101,20 @@ ARogueliteChest::ARogueliteChest()
 void ARogueliteChest::BeginPlay()
 {
     Super::BeginPlay();
+    // The base's +X face carries the clasp. Set the facing while the case
+    // is buried, keeping the hinge on the far side of the arriving player.
+    // If they stand over the spawn point, face the default entrance.
+    FVector Approach = -FVector::ForwardVector;
+    if (const auto* Controller = GetWorld()->GetFirstPlayerController())
+    {
+        if (const auto* Pawn = Controller->GetPawn())
+        {
+            const FVector ToHero = Pawn->GetActorLocation() - GetActorLocation();
+            if (ToHero.SizeSquared2D() > FMath::Square(90.))
+                Approach = GetActorTransform().InverseTransformVectorNoScale(ToHero).GetSafeNormal2D();
+        }
+    }
+    Visual->SetRelativeRotation(Approach.Rotation());
     Configure(Tier, LootSeed, Floor, Room, bBoss, bElite);
     LastRiseTime = GetWorld()->GetRealTimeSeconds();
     auto* Glow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_CombatEffect.M_CombatEffect"));

@@ -357,7 +357,14 @@ void ARoguelitePlayerCharacter::ApplyIncomingDamage(float Damage, double GameSec
 	OnDamageReceived.Broadcast(Absorbed, PreviousHealth - Health);
 	RecentDamageTime = static_cast<float>(GameSeconds);
 	ARoguelitePresentation::Sound(GetWorld(), TEXT("Hurt"), GetActorLocation(), .7f);
-	SetStatusMessage(FString::Printf(TEXT("受到 %.1f 点伤害"), Damage));
+	const float HealthLost = PreviousHealth - Health;
+	if (Absorbed>0 && HealthLost>0)
+		SetStatusMessage(FString::Printf(TEXT("破盾   −%.1f     生命   −%.1f"), Absorbed, HealthLost));
+	else if (Absorbed>0)
+		SetStatusMessage(FString::Printf(TEXT("%s   −%.1f"), Shield>0 ? TEXT("护盾") : TEXT("护盾破裂"), Absorbed));
+	else
+		SetStatusMessage(FString::Printf(TEXT("生命   −%.1f"), HealthLost));
+	bDamageNotice = true;
 	if (Health <= 0.0f)
 	{
 		bDead = true;
@@ -446,6 +453,7 @@ void ARoguelitePlayerCharacter::TryInteract()
 void ARoguelitePlayerCharacter::SetStatusMessage(const FString& Message)
 {
 	StatusMessage = Message;
+	bDamageNotice = false;
 	MessageUntil = GetWorld() ? GetWorld()->GetTimeSeconds() + 2.5f : 0.0f;
 }
 
@@ -733,7 +741,6 @@ void ARoguelitePlayerCharacter::StrikeKnifeTarget()
 	{
 		KnifeChainHits = 0;
 		TriggerRotor();
-		if (Combat.bRoomActive) RogueExpedition::Trial(this, 1);
 		if (bChestMastery)
 		{
 			const float Before = Stamina;
@@ -775,7 +782,14 @@ void ARoguelitePlayerCharacter::SwordSweep(float PreviousAngle, float CurrentAng
 		{
 			continue;
 		}
-		if (!Enemy->IsTrainingDummy() && !Enemy->IsDevice()) DirectBladeTargets.Add(Enemy);
+		if (!Enemy->IsTrainingDummy() && !Enemy->IsDevice())
+		{
+			// Credit the second distinct contact immediately. The room can
+			// finish before the blade returns to rest after a killing sweep.
+			const int32 PriorTargets = DirectBladeTargets.Num();
+			DirectBladeTargets.Add(Enemy);
+			if (PriorTargets == 1 && DirectBladeTargets.Num() == 2) CreditCombatTrial(0);
+		}
 		SwordHitTargets.Add(Enemy);
 		DirectHit(Enemy, IsForm(0, 1) ? (Combat.Strike.bReturn ? .35f : .8f) : 1.f);
 		if (Enemy->IsAlive() && !Enemy->IsHeavy() && !Enemy->IsTrainingDummy() && !Enemy->IsDevice() && (!IsForm(0, 1) || Combat.Strike.bReturn))
@@ -1103,11 +1117,13 @@ void ARogueliteGameMode::BeginPlay()
 	{
 		RunSeed = static_cast<int32>(FDateTime::UtcNow().GetTicks() & 0x7fffffff);
 	}
+#if !UE_BUILD_SHIPPING
 	int32 ParsedSurge = 0;
 	if (FParse::Value(FCommandLine::Get(), TEXT("swarm="), ParsedSurge) && ParsedSurge > 0)
 	{
 		SurgeTime = static_cast<float>(ParsedSurge);
 	}
+#endif
 	if (auto* Journey = RogueJourney::Get(this))
 	{
 		if (Journey->Arrival == ERogueArrival::Retry) RunSeed = Journey->PendingSeed;
@@ -1118,7 +1134,6 @@ void ARogueliteGameMode::BeginPlay()
 #if !UE_BUILD_SHIPPING
 	if (FParse::Param(FCommandLine::Get(), TEXT("p1verify"))) GetWorld()->SpawnActor<ARogueliteJourneyVerification>();
 	if (FParse::Param(FCommandLine::Get(), TEXT("pressureaudit"))) GetWorld()->SpawnActor<ARoguelitePressureVerification>();
-#endif
 	if (FParse::Param(FCommandLine::Get(), TEXT("campaignverify"))) GetWorld()->SpawnActor<ARogueliteCampaignVerification>();
 	if (FParse::Param(FCommandLine::Get(), TEXT("roominputverify")) || FParse::Param(FCommandLine::Get(), TEXT("fullinput"))) GetWorld()->SpawnActor<ARogueliteDungeonVerification>();
 	if (FParse::Param(FCommandLine::Get(), TEXT("manualverify"))) GetWorld()->SpawnActor<ARogueliteManualVerification>();
@@ -1135,6 +1150,7 @@ void ARogueliteGameMode::BeginPlay()
 	{
 		GetWorld()->SpawnActor<ARogueliteVerification>();
 	}
+#endif
 }
 
 bool ARogueliteGameMode::ValidateNavigation() const
@@ -1249,6 +1265,7 @@ void ARogueliteGameMode::EndRun(bool bInVictory)
 		return;
 	}
 	bRunOver = true;
+	ARoguelitePresentation::ResetTransientEffects(GetWorld());
 	const ARoguelitePlayerCharacter* CurrentPlayer = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
 	bVictory = bInVictory && CurrentPlayer && !CurrentPlayer->IsDead();
 	if (bJourneyFlow)

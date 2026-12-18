@@ -240,6 +240,7 @@ public:
 	bool HasPendingUpgrade() const { return bUpgradePending; }
 	bool IsDead() const { return bDead; }
 	FString GetStatusMessage() const;
+	bool IsDamageNotice() const { return bDamageNotice; }
 	FString GetNearbyPrompt() const;
 	FString GetLockedTargetLabel() const;
 	float GetDashCooldownRemaining() const;
@@ -279,6 +280,12 @@ private:
 	friend class ARogueliteRouteVerification;
 	friend class ARogueliteDungeonVerification;
 	friend class FRogueV8SurvivalTest;
+#if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+	friend class FRogueTrialContactTest;
+	TFunction<void(int32)> OnTrialContactForTest;
+#endif
+	void CreditCombatTrial(int32 Id);
+	void BeginReload(bool bManual);
 #if !UE_BUILD_SHIPPING
 	bool bDisableRouteForComparison = false;
 #endif
@@ -464,6 +471,7 @@ private:
 	bool bUpgradePending = false;
 	bool bDead = false;
 	FString StatusMessage;
+	bool bDamageNotice = false;
 	FRandomStream UpgradeRandom;
 	bool bChestTechnique = false;
 	bool bChestMastery = false;
@@ -530,6 +538,7 @@ public:
 	bool RequiresWedgeRelease() const { return bWedgeLit && bRequireRelease && !bDead; }
 	bool IsArmorExposed() const;
 	bool HasActiveHazard() const;
+	bool HasVisibleWarning() const { return IsTelegraphing() || (bAttackReserved && !bReleaseRecorded && ActiveTelegraph.IsValid()); }
 	FVector GetWarningLocation() const;
 	bool IsWithinWedge() const;
 	bool GetWedgeTarget(FVector& OutLocation) const;
@@ -604,7 +613,7 @@ private:
 	bool IsInTideWater() const;
 	bool GuideRoller(float DeltaSeconds, ARoguelitePlayerCharacter& Player);
 	void ResolveChargeImpact();
-	void RetainWarning();
+	void SetPrimaryWarning(AActor* Effect);
 	void ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind);
 	bool PlaceDevice(EDevice Kind, const FVector& Floor);
 	void ClearDevice();
@@ -689,6 +698,7 @@ private:
 	bool FindGround(const FVector& Position, FVector& OutGround) const;
 	bool HasLungeFloor(float Distance) const;
 	ARogueliteDungeon* GetCombatDungeon() const;
+	int32 EncounterDepth() const;
 	bool ReserveAttack(float ReleaseDelay, float ActiveDuration);
 	void RecordRelease();
 	void RecordGate(FName Gate, float DeltaSeconds);
@@ -718,6 +728,7 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> VisualParts;
 	TArray<FLinearColor> PartTints;
 	TWeakObjectPtr<AActor> ActiveTelegraph;
+	TWeakObjectPtr<AActor> AreaBoundary;
 	ERogueliteEnemyType EnemyType = ERogueliteEnemyType::Grunt;
 	bool bTrainingDummy = false;
 	float Health = 35.0f;
@@ -748,6 +759,7 @@ private:
 	float AttackStarted = 0.0f;
 	float WindupDuration = 0.5f;
 	float CommittedChargeTravel = 0;
+	FVector PreviousContact = FVector::ZeroVector;
 	float StrikeStarted = -100.0f;
 	float RecoveryUntil = 0.0f;
 	float HitReactionUntil = 0.0f;
@@ -1024,7 +1036,7 @@ private:
 	bool bFireLatched = false, bAimLatched = false;
 	bool bSelecting = false;
 	double PadPressedAt = 0;
-	int32 LastRoom = INDEX_NONE, LastFloor = 0, LastWedge = -1;
+	int32 LastRoom = INDEX_NONE, LastFloor = 0;
 	float NextDiscovery = 0;
 	float NextSave = 0;
 	FDelegateHandle UnfocusHandle;

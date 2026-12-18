@@ -16,6 +16,10 @@
 void ARogueliteGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
     Super::InitGame(MapName, Options, ErrorMessage);
+#if UE_BUILD_SHIPPING
+    bCombatTrial=false;
+    bDungeonMode=true;
+#else
     const FString TrialOption = UGameplayStatics::ParseOption(Options, TEXT("trial"));
     bCombatTrial = TrialOption == TEXT("1") || (TrialOption.IsEmpty() && FParse::Param(FCommandLine::Get(), TEXT("combattrial")));
 	const bool bManualFixture = FParse::Param(FCommandLine::Get(), TEXT("buildrewardverify")) || FParse::Param(FCommandLine::Get(), TEXT("weaponverify")) || FParse::Param(FCommandLine::Get(), TEXT("manualverify")) || FParse::Param(FCommandLine::Get(), TEXT("manualmotionverify"));
@@ -23,6 +27,7 @@ void ARogueliteGameMode::InitGame(const FString& MapName, const FString& Options
 	bDungeonMode = !bCombatTrial && !FParse::Param(FCommandLine::Get(), TEXT("legacyarena"))
 		&& UGameplayStatics::ParseOption(Options, TEXT("legacyarena")) != TEXT("1");
     if (bCombatTrial) KillGoal = 12;
+#endif
 }
 
 void ARogueliteGameMode::BuildCombatTrialArena()

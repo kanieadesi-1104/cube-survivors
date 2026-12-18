@@ -191,7 +191,16 @@ void ARogueliteHUD::DrawRoomProgress(const ARogueliteGameMode* Mode)
     const auto Accent=Battle?WarningColor:Steps==3?RewardColor:ShieldColor;
     const FVector2D Origin(22,22);
     const float Width=FMath::Min(320.f,float(LayoutSize.X)*.319f);
-    PanelHUD(Origin,{Width,108},Accent);
+    const auto* Session=RogueJourney::Get(this);
+    const auto* Hero=Cast<ARoguelitePlayerCharacter>(PlayerOwner->GetPawn());
+    const FString Target=Session && Hero?Session->TrackedGoal(*Hero):FString();
+    PanelHUD(Origin,{Width,Target.IsEmpty()?108.:139.},Accent);
+    if (!Target.IsEmpty())
+    {
+        RectHUD(Origin+FVector2D(14,101),{Width-28.,1},Track);
+        FitText(Target,Origin+FVector2D(15,109),Width-30,13,
+            Session->Active.bGoalMet?RewardColor:ShieldColor,false,true);
+    }
     const FString Where=Core ? TEXT("终局    /    界轴中庭") : FString::Printf(TEXT("%02d   %s    /    %s"),
         D->GetFloorNumber(), *D->GetFloorName(), R?D->GetPlaceName(*R):TEXT("连接通道"));
     FitText(Where,Origin+FVector2D(15,10),Width-30,13,Muted,false,true);
@@ -227,7 +236,7 @@ void ARogueliteHUD::DrawRoomProgress(const ARogueliteGameMode* Mode)
             if (I==Steps && Battle) RectHUD(At,{4,6},WarningColor);
         }
     }
-    static const bool bRoomDebug = FParse::Param(FCommandLine::Get(), TEXT("roomdebug"));
+    static const bool bRoomDebug = !UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("roomdebug"));
     if (bRoomDebug)
     {
         const FVector2D DebugAt(28, 151);
