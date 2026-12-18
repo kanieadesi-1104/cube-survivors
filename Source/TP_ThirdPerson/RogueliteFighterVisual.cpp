@@ -49,10 +49,10 @@ void ARoguelitePlayerCharacter::CreateFighterVisuals()
         UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
         if (Index >= FormCore) Part->SetupAttachment(WeaponMesh);
         else Part->SetupAttachment(GetRootComponent());
+        Part->SetCanEverAffectNavigation(false);
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetStaticMesh(Cube);
         Part->SetCastShadow(Index < RimL);
-        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Part->SetCanEverAffectNavigation(false);
         FighterParts.Add(Part);
     }
 }
@@ -230,7 +230,10 @@ void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
         const bool bGold = IsBurstActive() || Now < Combat.LootGlint + .9f || Combat.CounterUntil > Now;
         const FLinearColor Normal = Combat.Variants[WeaponIndex] == 1 ? FLinearColor(.08f,.91f,1.f) :
             Combat.Variants[WeaponIndex] == 2 ? FLinearColor(1.f,.28f,.065f) : FLinearColor(.91f,.53f,.13f);
-        Glow->SetVectorParameterValue(TEXT("Tint"), bGold ? FLinearColor(3.f,1.65f,.12f) : Combat.bCalibratedShot ? FLinearColor(.3f,1.8f,1.2f) : Normal);
+        const bool bPrepared = (IsForm(5, 2) && Combat.bCalibratedShot) ||
+            (IsForm(3, 1) && Combat.bPistolEcho) || (IsForm(3, 2) && Combat.bPistolRepel)
+            || (IsForm(1, 1) && Combat.ShadowUntil > Now) || (IsForm(2, 2) && Combat.KatanaHits % 3 == 2);
+        Glow->SetVectorParameterValue(TEXT("Tint"), bGold ? FLinearColor(3.f,1.65f,.12f) : bPrepared ? FLinearColor(.3f,1.8f,1.2f) : Normal);
     }
     const FVector ShoulderR = TorsoOffset + TorsoRotation.RotateVector(FVector(0, 27, 20));
     const FVector ShoulderL = TorsoOffset + TorsoRotation.RotateVector(FVector(0, -27, 20));

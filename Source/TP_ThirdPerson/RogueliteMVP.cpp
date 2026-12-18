@@ -323,6 +323,8 @@ void ARoguelitePlayerCharacter::ApplyIncomingDamage(float Damage, double GameSec
 	}
 	const float Absorbed = FMath::Min(Shield, Damage);
 	const float PreviousHealth = Health;
+	if (Combat.bRoomActive && bEnemyAttack && IsReloading())
+		++Combat.Weapons[WeaponIndex].ExposedHits;
 	Shield -= Absorbed;
 	Health = FMath::Max(0.0f, Health - (Damage - Absorbed));
 	Combat.TidalCheckAt = -1;
@@ -540,7 +542,10 @@ bool ARoguelitePlayerCharacter::HasLineOfSightTo(const AActor* Other) const
 	}
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueliteLineOfSight), false, this);
-	const FVector Start = GetActorLocation() + FVector(0.0f, 0.0f, 55.0f);
+	// Both halves of a returning cut use its original cover and hit area,
+	// even if the player has moved around a corner during the interval.
+	const FVector Base = bSwordSwinging && IsForm(0, 1) ? Combat.Strike.Origin : GetActorLocation();
+	const FVector Start = Base + FVector(0.0f, 0.0f, 55.0f);
 	const FVector End = Other->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f);
 	if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
 	{
@@ -570,9 +575,7 @@ void ARoguelitePlayerCharacter::ResetSwordPose()
 
 void ARoguelitePlayerCharacter::BeginSwordSwing(const FVector& Direction)
 {
-	Combat.Strike = {};
-	Combat.Strike.Origin = GetActorLocation();
-	Combat.TrainingContacts.Reset();
+	BeginWeaponStrike(GetActorLocation());
 	if (IsForm(0, 1)) { ActiveStart = .14f; ActiveEnd = .36f; }
 	if (WeaponIndex == 2) SwingHalfAngle = IsForm(2, 2) && Combat.KatanaHits % 3 == 2 ? 70.f : 55.f;
 	DirectBladeTargets.Reset();
@@ -596,7 +599,6 @@ void ARoguelitePlayerCharacter::BeginSwordSwing(const FVector& Direction)
 	SwordAimOffset = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, SwordAttackDirection.Rotation().Yaw);
 	SwordHitTargets.Reset();
 	bSwingSoundPlayed = false;
-	++AttackSequence;
 }
 
 void ARoguelitePlayerCharacter::UpdateSwordAnimation(float DeltaSeconds)
@@ -710,8 +712,14 @@ void ARoguelitePlayerCharacter::StrikeKnifeTarget()
 		if (Combat.bRoomActive) RogueExpedition::Trial(this, 1);
 		if (bChestMastery)
 		{
+			const float Before = Stamina;
 			Stamina = FMath::Min(MaxStamina, Stamina + 6.f);
-			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 46, FLinearColor(.22f,.95f,.72f));
+			if (Stamina > Before)
+			{
+				RogueExpedition::Sound(this, TEXT("Stamina"), GetActorLocation());
+				ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 46, FLinearColor(.22f,.95f,.72f));
+				SetCombatFeedback(FString::Printf(TEXT("六连刺 · 体力 +%.1f"), Stamina - Before), .6f);
+			}
 		}
 	}
 	if (IsBurstActive() && ++Combat.BurstStabs % 6 == 0 && Now >= Combat.BurstWaveAt)
@@ -770,15 +778,17 @@ bool ARoguelitePlayerCharacter::IsMuzzleBlocked() const
 void ARoguelitePlayerCharacter::RifleShot(const FVector& AimPoint)
 {
 	FVector Start = Muzzle ? Muzzle->GetComponentLocation() : GetActorLocation() + FVector(0, 0, 55);
-	++AttackSequence;
-	Combat.Strike = {};
-	Combat.Strike.Origin = Start;
-	Combat.TrainingContacts.Reset();
+	BeginWeaponStrike(Start);
+	// Mastery follows fired rounds (including misses), never practice shots
+	// or shots made before the guardian awarded it.
+	const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+	const bool bCountRound = bChestMastery && (Combat.bRoomActive || !Mode || !Mode->IsDungeonMode());
+	const bool bRicochet = bCountRound && ++Combat.MasteryShots % 5 == 0;
 	Combat.Strike.bEcho = IsForm(3, 1) && Combat.bPistolEcho;
 	Combat.Strike.bRepel = IsForm(3, 2) && Combat.bPistolRepel;
 	if (WeaponIndex == 3) Combat.bPistolEcho = Combat.bPistolRepel = false;
 	Combat.Strike.bCalibrated = IsForm(5, 2) && Combat.bCalibratedShot && GetVelocity().SizeSquared2D() < 25;
-	if (Combat.Strike.bCalibrated) { Combat.bCalibratedShot = false; Combat.StoppedSince = -2; }
+	if (Combat.Strike.bCalibrated) { Combat.bCalibratedShot = false; Combat.CalibrationAt = -2; }
 	RogueExpedition::Sound(this, FName(*FString::Printf(TEXT("Weapon%d"), WeaponIndex)), Start);
 	ARoguelitePresentation::Pulse(GetWorld(), Start, 8, FLinearColor(1,.56f,.12f), .09f);
 
@@ -839,13 +849,13 @@ void ARoguelitePlayerCharacter::RifleShot(const FVector& AimPoint)
 		if (Combat.Strike.bRepel && bTarget && HitEnemy->IsAlive() && !HitEnemy->IsHeavy())
 			HitEnemy->PushBy(Direction.GetSafeNormal2D() * (Combat.Relic == 1 ? 75.f : 60.f));
 		Params.AddIgnoredActor(HitEnemy);
-		if (Index == 0 && bTarget && bChestMastery && AttackSequence % 5 == 0)
+		if (Index == 0 && bTarget && bRicochet)
 		{
 			const auto Others = NearbyTargets(Impact, HitEnemy, 450.f);
 			if (!Others.IsEmpty())
 			{
 				ARoguelitePresentation::Tracer(GetWorld(), Impact, Others[0]->GetActorLocation(), FLinearColor(.4f,.96f,1.f), .16f);
-				SecondaryHit(Others[0], LastHitDamage * .5f);
+				SecondaryHit(Others[0], LastHitDamage * .5f, -1, 0, ERogueSecondary::Ricochet);
 			}
 		}
 	}

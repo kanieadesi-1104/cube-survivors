@@ -115,18 +115,23 @@ FRogueliteOffer ARoguelitePlayerCharacter::QuoteChest(int32 Tier, int32 Seed, in
     const bool bFull = Combat.Board.Find(-1) == -1;
     const bool bUpgradeable = Pool.ContainsByPredicate([this](int32 Id){ return GetCircuitRank(Id) == 1; });
     const int32 Count = bBoss ? 2 : 3;
-    const bool bSupplies = !bBoss && ((bFull && !bUpgradeable) || Random.RandRange(0, 3) == 0);
+    const bool bCapped = bFull && !bUpgradeable;
+    const bool bSupplies = !bBoss && (bCapped || Random.RandRange(0, 3) == 0);
     for (int32 Slot = 0; Slot < Count; ++Slot)
     {
         const bool bPaid = !bBoss && Slot == 2;
-        if (Pool.IsEmpty() || (bSupplies && Slot == 0))
+        // Keep the guardian's first card a rank-II choice. A player with
+        // three maxed circuits can decline replacement without losing loot.
+        if (Pool.IsEmpty() || (bSupplies && Slot == 0) || (bBoss && bCapped && Slot == 1))
         {
             if (bPaid) break;
             const int32 Heal = Tier >= 1 ? 3 : 2;
             const bool bInjured = Health < MaxHealth;
             Offer.Choices[Slot] = bInjured ? FRogueliteOffer::Heal : FRogueliteOffer::Coins;
-            Offer.Labels[Slot] = bInjured ? FString::Printf(TEXT("治疗 · 回复 %d 生命"), Heal) : TEXT("补给 · 获得 40 金");
-            Offer.Details[Slot] = bInjured ? TEXT("立即回复，不超过生命上限。") : TEXT("生命已满，补给自动转换为金币。");
+            const float Recovered = FMath::Min(float(Heal), MaxHealth - Health);
+            Offer.Labels[Slot] = bInjured ? FString::Printf(TEXT("治疗 · 回复 %.1f 生命"), Recovered) : TEXT("补给 · 获得 40 金");
+            Offer.Details[Slot] = bInjured ? FString::Printf(TEXT("生命 %.1f → %.1f / %.1f\n本次治疗最多回复 %d 点。"),
+                Health, Health + Recovered, MaxHealth, Heal) : TEXT("生命已满，补给自动转换为金币。");
             ++Offer.Count;
             continue;
         }
@@ -204,7 +209,7 @@ bool ARoguelitePlayerCharacter::CommitOffer(const FRogueliteOffer& Offer, int32 
     else return false;
     if (Offer.bGuardian)
     {
-        if (!bChestMastery) { WideBladeSwings = 0; KnifeChainHits = 0; }
+        if (!bChestMastery) { WideBladeSwings = 0; KnifeChainHits = 0; Combat.MasteryShots = 0; }
         bChestMastery = true;
         Combat.bBurstUnlocked = true;
     }
@@ -275,7 +280,7 @@ void ARoguelitePlayerCharacter::OnSwingFinished()
             const float Side = FVector::DotProduct(GetLastMovementInputVector(), GetActorRightVector());
             if (FMath::Abs(Side) > .1f) AddActorWorldOffset(GetActorRightVector() * (FMath::Sign(Side) * 30.f), true);
         }
-        if (bChestMastery && WideBladeSwings % 3 == 0) BladeWave((WeaponIndex == 0 ? 24.f : 18.f) * .65f);
+        if (bChestMastery && WideBladeSwings % 3 == 0) BladeWave((WeaponIndex == 0 ? 24.f : 18.f) * .65f, ERogueSecondary::Mastery);
         if (IsBurstActive() && CombatTime() >= Combat.BurstWaveAt)
         {
             Combat.BurstWaveAt = CombatTime() + .8f;
@@ -292,7 +297,12 @@ void ARoguelitePlayerCharacter::OnSwingFinished()
     if (Route != ERogueRoute::Sweep || !Row || DirectBladeTargets.Num() < Row->Hits) return;
     LastRefund = FMath::Min(MaxStamina - Stamina, Row->Refund);
     Stamina += LastRefund;
-    RefundFlashUntil = GetWorld()->GetTimeSeconds() + .85f;
+    if (LastRefund > 0)
+    {
+        RefundFlashUntil = GetWorld()->GetTimeSeconds() + .85f;
+        RogueExpedition::Sound(this, TEXT("Stamina"), GetActorLocation());
+    }
+    else RefundFlashUntil = -1;
     for (const auto& Hit : DirectBladeTargets)
         if (Hit.IsValid() && Row->Slow > 0) Hit->ApplyRouteSlow(Row->Slow, Row->SlowTime);
     RecordRouteTrigger();
@@ -341,7 +351,7 @@ float ARoguelitePlayerCharacter::GetRouteDashCost() const
 float ARoguelitePlayerCharacter::GetGroundSpeedBonus() const
 {
     if (!GetWorld() || IsDashing()) return 0;
-    float Bonus = FMath::Min(.25f, CircuitValue(17, .05f, .08f) - (Combat.Relic == 7 ? .05f : 0.f));
+    float Bonus = FRogueEquipment{Combat.Board, Combat.Relic}.SpeedBonus();
     if (Route == ERogueRoute::Skirmish && CombatTime() < SpeedUntil)
         if (const auto* Row = ActiveRoute()) Bonus += Row->Speed;
     if (Combat.TideSpeedUntil > CombatTime()) Bonus += CircuitValue(7, .08f, .12f);
@@ -349,7 +359,7 @@ float ARoguelitePlayerCharacter::GetGroundSpeedBonus() const
     return FMath::Min(.4f, Bonus);
 }
 
-void ARoguelitePlayerCharacter::BladeWave(float Damage)
+void ARoguelitePlayerCharacter::BladeWave(float Damage, ERogueSecondary Source)
 {
     const FVector Start = GetActorLocation();
     FCollisionQueryParams Query(SCENE_QUERY_STAT(RogueBladeWave), false, this);
@@ -373,7 +383,7 @@ void ARoguelitePlayerCharacter::BladeWave(float Damage)
     {
         return FVector::DistSquared(Start, A.GetActorLocation()) < FVector::DistSquared(Start, B.GetActorLocation());
     });
-    for (int32 I = 0; I < FMath::Min(3, Targets.Num()); ++I) SecondaryHit(Targets[I], Damage);
+    for (int32 I = 0; I < FMath::Min(3, Targets.Num()); ++I) SecondaryHit(Targets[I], Damage, -1, 0, Source);
 }
 
 FString ARoguelitePlayerCharacter::GetRouteReadout() const

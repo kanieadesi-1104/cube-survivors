@@ -213,20 +213,26 @@ int32 FRogueCircuitBoard::ConsumeInfusion()
     return Id;
 }
 
+float FRogueCircuitBoard::Value(int32 Id, float First, float Second) const
+{
+    const int32 Level = Rank(Id);
+    return Level == 2 ? Second : Level == 1 ? First : 0.f;
+}
+
 float ARoguelitePlayerCharacter::CircuitValue(int32 Id, float First, float Second) const
 {
-    const int32 Rank = GetCircuitRank(Id);
-    return Rank == 2 ? Second : Rank == 1 ? First : 0.f;
+    return Combat.Board.Value(Id, First, Second);
 }
 
 void ARoguelitePlayerCharacter::RefreshEquipment()
 {
-    const float Limit = 100 + CircuitValue(14, 15, 25);
+    const FRogueEquipment Stats{Combat.Board, Combat.Relic};
+    const float Limit = Stats.MaxStamina();
     Stamina = FMath::Clamp(Stamina + FMath::Max(0.f, Limit - MaxStamina), 0.f, Limit);
     MaxStamina = Limit;
-    StaminaPerSecond = 20 + CircuitValue(15, 3, 5);
-    AttackRangeMultiplier = Combat.Relic != 7 ? 1.f : WeaponIndex < 3 ? 1.08f : 1.15f;
-    AttackRateMultiplier = 1 + CircuitValue(13, .06f, .10f);
+    StaminaPerSecond = Stats.StaminaRate();
+    AttackRangeMultiplier = Stats.RangeScale(WeaponIndex);
+    AttackRateMultiplier = Stats.AttackRate();
     Combat.Burst = FMath::Min(Combat.Burst, GetBurstCost());
 }
 
@@ -261,6 +267,7 @@ bool ARoguelitePlayerCharacter::GrantCircuit(int32 Id, int32 Rank, int32 Replace
     if (Price && !SpendGold(Price)) return false;
     const float PreviousDelay = ShieldDelay();
     Combat.Board = Proposed;
+    Combat.PracticeNext = Combat.Board.Next;
     if (Old != Id) ResetCircuitEffects(Old);
     RefreshEquipment();
     UpdateShieldDelay(PreviousDelay);
@@ -281,6 +288,7 @@ bool ARoguelitePlayerCharacter::CombineCircuits(int32 Recipe, int32 Floor)
     FRogueCircuitBoard Proposed = Combat.Board;
     if (!Proposed.Fuse(Recipe) || !Proposed.IsValid() || !SpendGold(180)) return false;
     Combat.Board = Proposed;
+    Combat.PracticeNext = Combat.Board.Next;
     if (Combat.Relic == 11) { AddGold(80); Combat.ForgeDelta += 80; }
     ++RewardRevision;
     RogueExpedition::DiscoverCircuit(this, 18 + Recipe);
@@ -297,6 +305,7 @@ bool ARoguelitePlayerCharacter::SwapCircuitSlots(int32 A, int32 B)
     Swap(Combat.Board.Ranks[A], Combat.Board.Ranks[B]);
     Combat.Board.SortElements(false);
     Combat.Board.Next = 0;
+    Combat.PracticeNext = 0;
     ++RewardRevision;
     return true;
 }
@@ -330,12 +339,12 @@ bool ARoguelitePlayerCharacter::BuyHealing(float Amount, int32 Price)
 
 float ARoguelitePlayerCharacter::GetPickupRange() const
 {
-    return 850 + CircuitValue(17, 200, 300);
+    return FRogueEquipment{Combat.Board, Combat.Relic}.PickupRange();
 }
 
 float ARoguelitePlayerCharacter::ShieldDelay() const
 {
-    return 4.f - CircuitValue(16, .5f, 1.f) + (Combat.Relic == 8 ? .5f : 0.f) - (Combat.bEarlyShield ? 1.f : 0.f);
+    return FRogueEquipment{Combat.Board, Combat.Relic}.ShieldDelay() - (Combat.bEarlyShield ? 1.f : 0.f);
 }
 
 void ARoguelitePlayerCharacter::UpdateShieldDelay(float PreviousDelay)

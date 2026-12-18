@@ -22,7 +22,10 @@ namespace
 	const TCHAR* MeshNames[] = {TEXT("SM_Greatsword"), TEXT("SM_Knife"), TEXT("SM_Katana"), TEXT("SM_Pistol"), TEXT("SM_SMG"), TEXT("SM_Rifle")};
 	const float Damage[] = {24, 5, 18, 14, 6.5f, 18};
 	const ERogueliteEnemyType FoeSamples[] = {ERogueliteEnemyType::RuinsMite, ERogueliteEnemyType::Runner, ERogueliteEnemyType::Grunt, ERogueliteEnemyType::Bulwark};
-	const int32 ExpectedHits[] = {3, 4, 7, 14};
+	// First-appearance health from encounters.md. These fixtures face away
+	// from the player, so even the bulwark receives the full knife damage.
+	constexpr float ExpectedHealth[] = {16, 24, 40, 90};
+	static_assert(UE_ARRAY_COUNT(FoeSamples) == UE_ARRAY_COUNT(ExpectedHealth));
 	// (Center distance, lateral angle) after the swing direction has been committed.
 	const FVector2D KnifeCases[] = {{86, -52}, {86, 52}, {170, 0}, {210, 0}, {90, 155}};
 }
@@ -260,8 +263,9 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 	case 70:
 		Key(EKeys::LeftMouseButton,false); Advance(71,.16f); break;
 	case 71:
-		Check(Target.IsValid() && Target->IsAlive() && FMath::IsNearlyEqual(Target->GetHealth(),8.4f,.01f),
-			TEXT("a maximally sharpened knife tap leaves a fresh 14-HP mite alive"));
+		Check(Target.IsValid() && Target->IsAlive() && Target->GetMaxHealth() == ExpectedHealth[0] &&
+			FMath::IsNearlyEqual(Target->GetHealth(), ExpectedHealth[0] - 5.6f, .01f),
+			TEXT("a rank-II sharpened knife tap leaves the full-strength mite with 10.4 HP"));
 		Index = 0;
 		Advance(72, .2f); break;
 	case 72:
@@ -382,6 +386,68 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		PC->BackPage();
 		Check(PC->IsGameplayInputAllowed() && !UGameplayStatics::IsGamePaused(GetWorld()),
 			TEXT("back from build hotkey returns to gameplay"));
+		Advance(92, .2f); break;
+	case 92:
+		// A fresh magazine and two infused rounds, through the ordinary
+		// input path. The second bullet must consume the mark, not stack DoT.
+		Hero->SetRole(ERogueliteRole::Gunner);
+		Hero->SetRunActive(true);
+		Hero->ConfigureStartingLoadout(3, 0, 0, true);
+		Hero->SetActorLocation(FixtureOrigin, false, nullptr, ETeleportType::TeleportPhysics);
+		Hero->SetActorRotation(FRotator::ZeroRotator);
+		Hero->GetCharacterMovement()->DisableMovement();
+		PC->SetControlRotation(FRotator::ZeroRotator);
+		Target->Configure(ERogueliteEnemyType::Grunt, 100.f);
+		Target->GetCharacterMovement()->DisableMovement();
+		Target->SetActorLocation(FixtureOrigin + FVector(420, 0, 0));
+		Hero->BeginCombatRoom();
+		Check(Hero->GrantCircuit(0, 2) && Hero->GrantCircuit(4, 2) &&
+			Hero->GetInfusionOrder().Contains(TEXT("◆火")), TEXT("two elemental circuits prime fire first"));
+		Advance(93, .22f); break;
+	case 93:
+		BeforeHealth = Target->GetHealth();
+		Key(EKeys::LeftMouseButton, true); Advance(94, .05f); break;
+	case 94:
+		Key(EKeys::LeftMouseButton, false);
+		Check(FMath::IsNearlyEqual(BeforeHealth - Target->GetHealth(), 14.f, .04f) &&
+			Hero->GetInfusionOrder().Contains(TEXT("◆水")), TEXT("direct pistol hit ignites and advances to water"));
+		Key(EKeys::B, true); Advance(95); break;
+	case 95:
+		Key(EKeys::B, false);
+		PC->AcceptPage(3);
+		Check(PC->Page && PC->Page->Items.IsValidIndex(1) &&
+			PC->Page->Items[1].Detail.Contains(Hero->GetInfusionOrder()) && UGameplayStatics::IsGamePaused(GetWorld()),
+			TEXT("circuit panel shows the exact pending infusion"));
+		{
+			FString Folder;
+			if (FParse::Value(FCommandLine::Get(), TEXT("capturefolder="), Folder))
+			{
+				IFileManager::Get().MakeDirectory(*Folder, true);
+				FScreenshotRequest::RequestScreenshot(Folder / TEXT("circuit-order-card.png"), true, false);
+			}
+		}
+		MenuOpenedAt = FPlatformTime::Seconds();
+		BeforeHealth = Target->GetHealth();
+		StartTime = Hero->GetAttackCooldownRemaining();
+		Advance(96); break;
+	case 96:
+		if (FPlatformTime::Seconds() - MenuOpenedAt < 1.1) break;
+		Check(FMath::IsNearlyEqual(StartTime, Hero->GetAttackCooldownRemaining(), .002f) &&
+			BeforeHealth == Target->GetHealth(), TEXT("menu freezes attack readiness and the burning target"));
+		PC->BackPage();
+		PC->BackPage();
+		Advance(97, .78f); break;
+	case 97:
+		Key(EKeys::LeftMouseButton, true); Advance(98, .06f); break;
+	case 98:
+		Key(EKeys::LeftMouseButton, false);
+		Check(Hero->GetInfusionOrder().Contains(TEXT("◆火")) && Hero->GetMagazineAmmo() == 7 &&
+			Hero->GetDamageBreakdown().Contains(TEXT("蒸汽 8.0")) && Hero->GetWeaponPerformance().Contains(TEXT("2 / 2")),
+			TEXT("second physical bullet produces one steam reaction without extra weapon credit"));
+		BeforeHealth = Target->GetHealth();
+		Advance(99, 1.10f); break;
+	case 99:
+		Check(BeforeHealth == Target->GetHealth(), TEXT("consumed burn deals no later tick"));
 		Finish(); break;
 	case 40:
 		Target->SetActorLocation(FixtureOrigin + FVector(98, 0, 0));
@@ -416,6 +482,8 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		KnifeDummy->GetCharacterMovement()->DisableMovement();
 		BeforeShots = Hero->GetAcceptedAttackCount();
 		MeasuredHealth = KnifeDummy->GetHealth();
+		Check(MeasuredHealth == ExpectedHealth[EnemySample] && MeasuredHealth == KnifeDummy->GetMaxHealth(),
+			TEXT("fixture has the full first-appearance health for this species"));
 		LandedHits = 0;
 		Advance(44, .1f); break;
 	}
@@ -426,6 +494,8 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		const float HP = KnifeDummy.IsValid() ? KnifeDummy->GetHealth() : 0.f;
 		if (HP < MeasuredHealth)
 		{
+			if (!FMath::IsNearlyEqual(HP, FMath::Max(0.f, MeasuredHealth - Damage[1]), .01f))
+				Check(false, TEXT("a single knife contact must remove five HP or the remainder"));
 			if (++LandedHits == 1) FirstKnifeHitTime = Now;
 			MeasuredHealth = HP;
 		}
@@ -433,10 +503,13 @@ void ARogueliteWeaponVerification::Tick(float DeltaSeconds)
 		Key(EKeys::LeftMouseButton, false);
 		const float Elapsed = Now - FirstKnifeHitTime;
 		const float Hz = (LandedHits - 1) / FMath::Max(.001f, Elapsed);
-		Check(LandedHits == ExpectedHits[EnemySample] && LandedHits == Hero->GetAcceptedAttackCount() - BeforeShots,
+		const int32 RequiredHits = FMath::CeilToInt(ExpectedHealth[EnemySample] / Damage[1]);
+		Check(LandedHits == RequiredHits && LandedHits == Hero->GetAcceptedAttackCount() - BeforeShots,
 			TEXT("each committed thrust lands once and a full-health enemy takes multiple contacts"));
 		Check(FMath::Abs(Elapsed - (LandedHits-1)*.1f) < .065f, TEXT("held knife maintains its ten thrusts per second cadence"));
-		UE_LOG(LogTemp, Display, TEXT("KNIFE_V5 sample=%d hits=%d first_to_last=%.3f hz=%.2f"), EnemySample, LandedHits, Elapsed, Hz);
+		UE_LOG(LogTemp, Display, TEXT("KNIFE_V5 sample=%d hits=%d first_to_last=%.3f hz=%.2f hp=%.0f expected=%d committed=%d"),
+			EnemySample, LandedHits, Elapsed, Hz, ExpectedHealth[EnemySample], RequiredHits,
+			Hero->GetAcceptedAttackCount() - BeforeShots);
 		if (++EnemySample < UE_ARRAY_COUNT(FoeSamples)) Advance(43, .2f);
 		else Advance(50, .2f);
 		break;

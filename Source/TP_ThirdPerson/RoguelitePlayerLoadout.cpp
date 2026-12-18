@@ -63,6 +63,23 @@ namespace
 		if (Family == 5 && Variant == 2) W.Interval *= 1.1f;
 		return W;
 	}
+
+	float FormInterval(int32 Family, float BaseInterval, float Frequency, bool bBurstActive)
+	{
+		const float Limit = Family == 1 ? .075f : Family == 4 ? .080f : Weapons[Family].Interval * .70f;
+		return FMath::Max(Limit, BaseInterval * (Family >= 3 && bBurstActive ? .8f : 1.f) / Frequency);
+	}
+
+	float FormDamage(int32 Family, int32 Variant, float Base, bool bStationary, float Bonus)
+	{
+		const float Scale = Family == 4 && Variant == 1 && bStationary ? .9f : 1.f;
+		return Base * Scale * (1.f + FMath::Min(.6f, Bonus));
+	}
+
+	int32 InheritMagazine(int32 Remaining, int32 Before, int32 After)
+	{
+		return Before > 0 ? FMath::Clamp(Remaining * After / Before, 0, After) : After;
+	}
 }
 
 const TCHAR* ARoguelitePlayerCharacter::GetWeaponName() const
@@ -85,6 +102,123 @@ FString ARoguelitePlayerCharacter::WeaponDescription(int32 Family, int32 Variant
 	return FString::Printf(TEXT("%s · %.1f 伤害 · %.3f 秒 · %s\n%s"),
 		Family == 1 || Family >= 4 ? TEXT("按住") : TEXT("点按"), W.Damage, W.Interval, *Handling, WeaponRules[Family][Variant]);
 }
+
+FString ARoguelitePlayerCharacter::GetWeaponComparison(int32 Family, int32 Variant) const
+{
+	if (Family < 0 || Family >= 6 || Variant < 0 || Variant > 2) return TEXT("无可用形态。");
+	const int32 Old = GetWeaponVariant(Family);
+	const FWeaponSpec W = FormSpec(Family, Variant);
+	const FRogueEquipment Stats{Combat.Board, Combat.Relic};
+	const auto Strength = [&](int32 Form)
+	{
+		return FormDamage(Family, Form, FormSpec(Family, Form).Damage, true, Stats.DamageBonus(Shield >= MaxShield));
+	};
+	const auto Period = [&](int32 Form)
+	{
+		return FormInterval(Family, FormSpec(Family, Form).Interval, Stats.AttackRate(), false);
+	};
+	FString Result = FString::Printf(TEXT("%s    %s\n%s\n"), WeaponForms[Family][Variant],
+		Family == 1 || Family >= 4 ? TEXT("按住攻击") : TEXT("点按攻击"), WeaponRules[Family][Variant]);
+	if (Old >= 0 && Old != Variant)
+	{
+		Result += FString::Printf(TEXT("\n替换%s\n站定直击 %.2f → %.2f\n攻击间隔 %.3f → %.3f 秒"),
+			WeaponForms[Family][Old], Strength(Old), Strength(Variant), Period(Old), Period(Variant));
+	}
+	else Result += FString::Printf(TEXT("\n站定直击 %.2f    间隔 %.3f 秒"), Strength(Variant), Period(Variant));
+	if (Family >= 3)
+	{
+		const int32 Previous = Old >= 0 ? FormSpec(Family, Old).Capacity : 0;
+		const int32 Rounds = WeaponIndex == Family ? MagazineAmmo : StoredMagazines[Family];
+		Result += FString::Printf(TEXT("\n换入 %d / %d 发    换弹 %.2f 秒\n衰减 %.1f 米起    射程 %.1f 米"),
+			InheritMagazine(Rounds, Previous, W.Capacity), W.Capacity, W.Reload,
+			W.FalloffStart * Stats.RangeScale(Family) / 100.f, W.Range * Stats.RangeScale(Family) / 100.f);
+	}
+	else Result += FString::Printf(TEXT("\n有效距离 %.2f 米"), W.Range * Stats.RangeScale(Family) / 100.f);
+	if (const auto* Row = FindRouteRow(Route, Advance))
+		Result += Row->WeaponMask & (1 << Family) ? TEXT("\n此家族可触发当前路线。") : TEXT("\n需换回配套家族才能触发路线。");
+	if (GetCircuitRank(10)) Result += Family == 1 ? TEXT("\n蓄势需用长刃同时命中两敌。") :
+		Family < 3 ? TEXT("\n同挥命中两敌可激活蓄势。") : TEXT("\n手瞄爆头可激活蓄势。");
+	return Result;
+}
+
+FString ARoguelitePlayerCharacter::EquipmentChanges(const FRogueEquipment& Next) const
+{
+	const FRogueEquipment Before{Combat.Board, Combat.Relic};
+	FString Lines;
+	const auto DamageAt = [&](const FRogueEquipment& Gear)
+	{
+		return FormDamage(WeaponIndex, Combat.Variants[WeaponIndex], BaseDamage, true, Gear.DamageBonus(Shield >= MaxShield));
+	};
+	if (DamageAt(Before) != DamageAt(Next))
+		Lines += FString::Printf(TEXT("\n站定直击 %.2f → %.2f"), DamageAt(Before), DamageAt(Next));
+	if (Before.AttackRate() != Next.AttackRate())
+		Lines += FString::Printf(TEXT("\n间隔 %.3f → %.3f 秒"),
+			FormInterval(WeaponIndex, AttackInterval, Before.AttackRate(), false),
+			FormInterval(WeaponIndex, AttackInterval, Next.AttackRate(), false));
+	if (Before.MaxStamina() != Next.MaxStamina())
+	{
+		const float Expected = FMath::Min(Next.MaxStamina(), Stamina + FMath::Max(0.f, Next.MaxStamina() - MaxStamina));
+		Lines += FString::Printf(TEXT("\n体力 %.0f/%.0f → %.0f/%.0f"), Stamina, MaxStamina, Expected, Next.MaxStamina());
+	}
+	if (Before.StaminaRate() != Next.StaminaRate())
+		Lines += FString::Printf(TEXT("\n每秒回体 %.0f → %.0f"), Before.StaminaRate(), Next.StaminaRate());
+	if (Before.ShieldDelay() != Next.ShieldDelay())
+		Lines += FString::Printf(TEXT("\n回盾等待 %.1f → %.1f 秒"), Before.ShieldDelay(), Next.ShieldDelay());
+	if (Before.SpeedBonus() != Next.SpeedBonus())
+		Lines += FString::Printf(TEXT("\n常驻移速 %+.0f%% → %+.0f%%"), Before.SpeedBonus() * 100.f, Next.SpeedBonus() * 100.f);
+	if (Before.PickupRange() != Next.PickupRange())
+		Lines += FString::Printf(TEXT("\n拾取范围 %.1f → %.1f 米"), Before.PickupRange() / 100.f, Next.PickupRange() / 100.f);
+	if (Before.RangeScale(WeaponIndex) != Next.RangeScale(WeaponIndex))
+		Lines += FString::Printf(TEXT("\n%s %.2f → %.2f 米"), WeaponIndex < 3 ? TEXT("刃长") : TEXT("射程"),
+			WeaponRange * Before.RangeScale(WeaponIndex) / 100.f, WeaponRange * Next.RangeScale(WeaponIndex) / 100.f);
+	if (Before.SkillDelay() != Next.SkillDelay())
+		Lines += FString::Printf(TEXT("\n技能冷却 %.0f → %.0f 秒"), GetSkillCooldownDuration(),
+			GetSkillCooldownDuration() - Before.SkillDelay() + Next.SkillDelay());
+	if (Before.BurstCost() != Next.BurstCost())
+		Lines += FString::Printf(TEXT("\n爆发需求 %d → %d"), Before.BurstCost(), Next.BurstCost());
+	return Lines;
+}
+
+FString ARoguelitePlayerCharacter::GetRelicComparison(int32 Id) const
+{
+	if (Id < 0 || Id >= 12) return RelicDescription(-1);
+	FString Result = RelicDescription(Id);
+	if (Id == Combat.Relic) return Result + TEXT("\n\n正在佩戴。");
+	if (Combat.Relic >= 0) Result += TEXT("\n\n换下 ") + RelicLabel(Combat.Relic) + TEXT("，原效果停止。");
+	Result += EquipmentChanges(FRogueEquipment{Combat.Board, Id});
+	if (Id == 4 && Shield < MaxShield) Result += TEXT("\n当前护盾未满，回满后生效。");
+	if (Id == 6 && WeaponIndex < 3 && WeaponIndex != 1) Result += TEXT("\n需换上小刀完成六连刺。");
+	if (Id == 11 && Combat.Board.bCombined) Result += TEXT("\n本局已组合，无法再获组合返金。");
+	return Result;
+}
+
+FString ARoguelitePlayerCharacter::GetCircuitComparison(int32 Id, int32 Rank, int32 ReplaceSlot) const
+{
+	FString Result = CircuitDescription(Id, Rank);
+	FRogueCircuitBoard Proposed = Combat.Board;
+	if (!Proposed.Fit(Id, Rank, ReplaceSlot))
+	{
+		if (Id >= 0 && Id < 18 && !GetCircuitRank(Id) && Combat.Board.Find(-1) == -1)
+			Result += TEXT("\n\n三槽已满，下一步选择要移除的回路。");
+		return Result;
+	}
+	const int32 Old = GetCircuitId(Proposed.Find(Id));
+	if (Old >= 0)
+	{
+		Result += Old == Id ? TEXT("\n\n升阶前    ") : TEXT("\n\n换下    ");
+		Result += CircuitLabel(Old, GetCircuitRank(Old));
+		if (Old >= 18) Result += TEXT("\n已用掉组合机会，移除后无法再合成。");
+	}
+	Result += EquipmentChanges(FRogueEquipment{Proposed, Combat.Relic});
+	const FString Order = Proposed.DescribeOrder();
+	if (Order != GetInfusionOrder()) Result += Order.IsEmpty() ? TEXT("\n失去全部元素赋能。") : TEXT("\n新顺序    ") + Order;
+	if ((Proposed.Rank(1) || Proposed.Rank(2)) && !Proposed.Rank(0)) Result += TEXT("\n灰火、热刃需要余烬锋点燃目标。");
+	if (Proposed.Rank(6) && !Proposed.Rank(4)) Result += TEXT("\n稳流需要凝露浸润目标。");
+	if ((Id == 3 || Id == 10) && Combat.Skill == 1) Result += TEXT("\n需在驿站换成有直接伤害的技能。");
+	if (Id == 10 && WeaponIndex == 1) Result += TEXT("\n蓄势需换用长刃，同时命中两敌。");
+	if (Id == 11 && (UnlockedWeapons & (UnlockedWeapons - 1)) == 0) Result += TEXT("\n获得第二个武器家族后可触发。");
+	return Result;
+}
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKnifeRoleTest, "Roguelite.Weapons.KnifeAndGreatsword",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -92,10 +226,12 @@ bool FKnifeRoleTest::RunTest(const FString&)
 {
 	const FWeaponSpec& Knife = Weapons[1];
 	const FWeaponSpec& Sword = Weapons[0];
-	TestTrue(TEXT("A full 14-HP light enemy survives even the strongest single knife strike"), Knife.Damage * 2 < 14.f);
-	TestTrue(TEXT("Starting greatsword can kill a full 18-HP scout on contact"), Sword.Damage >= 18.f);
+	TestTrue(TEXT("A full 16-HP mite survives a shadow thrust at the direct damage cap"),
+		FormDamage(1, 1, Knife.Damage, true, .6f) * 1.3f < 16.f);
+	TestTrue(TEXT("Starting greatsword can kill a full 24-HP scout on contact"), Sword.Damage >= 24.f);
 	TestTrue(TEXT("Knife commits at least seven attacks per greatsword interval"), Sword.Interval / Knife.Interval >= 7.f);
-	TestTrue(TEXT("A 68-HP shield bearer favors sustained knife contact"), (FMath::CeilToInt(68.f/Knife.Damage)-1)*Knife.Interval < (FMath::CeilToInt(68.f/Sword.Damage)-1)*Sword.Interval);
+	TestTrue(TEXT("A 90-HP shield bearer favors sustained knife contact from the rear"),
+		(FMath::CeilToInt(90.f/Knife.Damage)-1)*Knife.Interval < (FMath::CeilToInt(90.f/Sword.Damage)-1)*Sword.Interval);
 	TestTrue(TEXT("Crowd control stays with the longer, wider blade"), Sword.Range > Knife.Range && Sword.HalfAngle > 2.f * Knife.HalfAngle);
 	return true;
 }
@@ -113,9 +249,7 @@ float ARoguelitePlayerCharacter::GetWeaponDamage() const
 float ARoguelitePlayerCharacter::DirectDamage(ARogueliteEnemy* Target) const
 {
 	const float Now = CombatTime();
-	float Bonus = CircuitValue(12, .08f, .12f);
-	if (Combat.Relic == 1) Bonus -= .05f;
-	if (Combat.Relic == 4 && Shield >= MaxShield) Bonus += .08f;
+	float Bonus = FRogueEquipment{Combat.Board, Combat.Relic}.DamageBonus(Shield >= MaxShield);
 	if (Combat.Relic == 8 && Target && Target->GetHealth() < .3f * Target->GetMaxHealth()) Bonus += .15f;
 	if (Role == ERogueliteRole::Swordfighter && IsBurstActive()) Bonus += .2f;
 	if (Target)
@@ -127,15 +261,12 @@ float ARoguelitePlayerCharacter::DirectDamage(ARogueliteEnemy* Target) const
 			if (Effects->BreachUntil > Now) Bonus += .12f;
 		}
 	}
-	const float FormScale = IsForm(4, 1) && GetVelocity().SizeSquared2D() < 25 ? .9f : 1.f;
-	return BaseDamage * FormScale * (1.f + FMath::Min(.6f, Bonus));
+	return FormDamage(WeaponIndex, Combat.Variants[WeaponIndex], BaseDamage, GetVelocity().SizeSquared2D() < 25, Bonus);
 }
 
 float ARoguelitePlayerCharacter::GetAttackIntervalSeconds() const
 {
-	const float Limit = WeaponIndex == 1 ? .075f : WeaponIndex == 4 ? .080f : Weapons[WeaponIndex].Interval * .70f;
-	const float Scale = Role == ERogueliteRole::Gunner && IsBurstActive() ? .8f : 1.f;
-	return FMath::Max(Limit, AttackInterval * Scale / AttackRateMultiplier);
+	return FormInterval(WeaponIndex, AttackInterval, AttackRateMultiplier, IsBurstActive());
 }
 
 float ARoguelitePlayerCharacter::GetAttackCooldownRemaining() const
@@ -147,11 +278,26 @@ FString ARoguelitePlayerCharacter::GetWeaponReadout() const
 {
 	const bool IsGun = WeaponIndex >= 3;
 	const float Interval = GetAttackIntervalSeconds();
-	FString Card = FString::Printf(TEXT("%s　%s %.2f　每秒 %.1f %s\n%s %.2f 米　出手间隔 %.3f 秒"),
-		GetWeaponName(), IsGun ? TEXT("近距躯干") : TEXT("基础直击"), GetWeaponDamage(), 1.f / Interval,
-		IsGun ? TEXT("发") : TEXT("击"), IsGun ? TEXT("射程") : TEXT("刃长判定"), WeaponRange * AttackRangeMultiplier / 100.f, Interval);
-	if (IsGun) Card += FString::Printf(TEXT("\n弹匣 %d / %d · 换弹 %.2f 秒 · 头部双倍"), MagazineAmmo, MagazineCapacity, MagazineReloadTime);
-	Card += TEXT("\n");
+	const FWeaponSpec& Spec = Weapons[WeaponIndex];
+	const float Damage = GetWeaponDamage();
+	const float Reach = WeaponRange * AttackRangeMultiplier;
+	FString Card = FString::Printf(TEXT("%s　%s %.2f\n每秒 %.1f %s　出手间隔 %.3f 秒"),
+		GetWeaponName(), IsGun ? TEXT("近距躯干") : TEXT("基础直击"), Damage, 1.f / Interval,
+		IsGun ? TEXT("发") : TEXT("击"), Interval);
+	if (IsGun)
+	{
+		Card += FString::Printf(TEXT("\n弹匣 %d / %d　换弹 %.2f 秒\n头部双倍　%.1f 米起衰减\n最远 %.1f 米　躯干 %.2f"),
+			MagazineAmmo, MagazineCapacity, MagazineReloadTime, Spec.FalloffStart * AttackRangeMultiplier * .01f,
+			Reach * .01f, GunDamageAtDistance(Reach));
+	}
+	else if (WeaponIndex == 1) Card += FString::Printf(TEXT("\n前刺 %.2f 米　单体"), Reach * .01f);
+	else
+	{
+		const bool bWide = IsForm(2, 2) && Combat.KatanaHits % 3 == 2;
+		Card += FString::Printf(TEXT("\n挥砍 %.2f 米　下一斩 %.0f°"), Reach * .01f, 2.f * (Spec.HalfAngle + (bWide ? 15.f : 0.f)));
+		if (IsForm(0, 1)) Card += FString::Printf(TEXT("\n主斩 %.2f　回斩 %.2f"), Damage * .8f, Damage * .35f);
+	}
+	Card += FString::Printf(TEXT("\n单次命中失衡 %.1f\n"), GetWeaponStagger());
 	Card += WeaponRules[WeaponIndex][Combat.Variants[WeaponIndex]];
 	if (bChestMastery)
 		Card += IsGun ? TEXT("\n精通 · 每第五发命中后弹射 50% 伤害") :
@@ -199,6 +345,7 @@ void ARoguelitePlayerCharacter::ConfigureStartingLoadout(int32 Family, int32 Var
 void ARoguelitePlayerCharacter::EquipWeapon(int32 NewIndex)
 {
 	if (NewIndex < 0 || NewIndex >= UE_ARRAY_COUNT(Weapons) || (NewIndex < 3) != (Role == ERogueliteRole::Swordfighter)) return;
+	const bool bSwap = bRunActive && NewIndex != WeaponIndex && IsWeaponUnlocked(WeaponIndex) && CombatTime() >= Combat.SwitchReadyAt;
 	CancelReload();
 	ClearRouteActions();
 	ResetSwordPose();
@@ -206,18 +353,22 @@ void ARoguelitePlayerCharacter::EquipWeapon(int32 NewIndex)
 	const bool bOwned = IsWeaponUnlocked(NewIndex);
 	UnlockedWeapons |= (1 << NewIndex);
 	WeaponIndex = NewIndex;
+	Combat.TrainingTarget.Reset();
+	Combat.TrainingContacts.Reset();
+	Combat.TrainingDamage = Combat.TrainingStagger = 0;
+	Combat.TrainingHits = Combat.TrainingSpread = Combat.PracticeReactions = 0;
 	KnifeChainTarget.Reset();
 	KnifeChainHits = 0;
 	Combat.BreachTarget.Reset();
 	Combat.BreachHits = 0;
 	Combat.QueuedSlot = -1;
-	Combat.StoppedSince = CombatTime();
-	Combat.bCalibratedShot = false;
+	if (IsForm(5, 2) && Combat.CalibrationAt == -1.f) Combat.CalibrationAt = CombatTime() + .35f;
 	ApplyLoadoutParameters();
 	MagazineAmmo = bOwned ? FMath::Clamp(StoredMagazines[WeaponIndex], 0, MagazineCapacity) : MagazineCapacity;
 	LastFireTime = -100;
 	EndTrigger();
 	UpdateRoleVisuals();
+	if (bSwap) RogueExpedition::Sound(this, TEXT("Swap"), GetActorLocation());
 }
 
 void ARoguelitePlayerCharacter::SelectWeaponSlot(int32 Slot)
@@ -266,18 +417,24 @@ bool ARoguelitePlayerCharacter::GrantVariant(int32 Family, int32 Variant, int32 
 	const int32 PreviousCapacity = FormSpec(Family, Combat.Variants[Family]).Capacity;
 	const int32 NewCapacity = FormSpec(Family, Variant).Capacity;
 	const int32 Remaining = Family == WeaponIndex ? MagazineAmmo : StoredMagazines[Family];
-	const int32 Ammo = IsWeaponUnlocked(Family) && PreviousCapacity > 0
-		? FMath::Clamp(Remaining * NewCapacity / PreviousCapacity, 0, NewCapacity) : NewCapacity;
+	const int32 Ammo = InheritMagazine(Remaining, IsWeaponUnlocked(Family) ? PreviousCapacity : 0, NewCapacity);
 	if (Family == 3)
 	{
 		Combat.bPistolEcho = Combat.bPistolRepel = false;
 		Combat.PistolHeads = 0;
 	}
 	if (Family == 2) Combat.KatanaHits = 0;
+	if (Family == 5)
+	{
+		Combat.CalibrationAt = -1;
+		Combat.bCalibratedShot = false;
+	}
 	Combat.Variants[Family] = Variant;
 	if (WeaponIndex == Family) MagazineAmmo = Ammo;
 	StoredMagazines[Family] = Ammo;
 	UnlockedWeapons |= 1 << Family;
+	if (WeaponIndex == Family && bRunActive && CombatTime() >= Combat.SwitchReadyAt)
+		RogueExpedition::Sound(this, TEXT("Swap"), GetActorLocation());
 	EquipWeapon(Family);
 	Combat.SwitchReadyAt = CombatTime() + .15f;
 	++RewardRevision;
@@ -309,7 +466,14 @@ void ARoguelitePlayerCharacter::UnlockOffhand(int32 Index)
 
 void ARoguelitePlayerCharacter::CancelReload()
 {
-	if (IsReloading()) Combat.InterruptedReload = CombatTime();
+	if (IsReloading())
+	{
+		if (Combat.bRoomActive) ++Combat.Weapons[WeaponIndex].Interrupted;
+		const float Now = CombatTime();
+		if (bRunActive && !bDead && Now - Combat.InterruptedReload > .18f)
+			RogueExpedition::Sound(this, TEXT("ReloadCancel"), GetActorLocation());
+		Combat.InterruptedReload = Now;
+	}
 	ReloadRemaining = 0;
 	Combat.bManualReload = bEnhancedReload = false;
 }
@@ -330,11 +494,13 @@ void ARoguelitePlayerCharacter::ReloadWeapon(bool bManual)
 	Combat.ReloadLength = ReloadRemaining;
 	Combat.bManualReload = bManual;
 	Combat.FiringSince = -1;
+	if (!bManual && MagazineAmmo == 0) RogueExpedition::Sound(this, TEXT("Empty"), GetActorLocation());
 	RogueExpedition::Sound(this, TEXT("Reload"), GetActorLocation());
 	if (bEnhancedReload) ReadyUntil = -1;
 	NearShotTimes.Reset();
 	Combat.CloseHits.Reset();
 	++ReloadCount;
+	if (Combat.bRoomActive) ++Combat.Weapons[WeaponIndex].Reloads;
 	UE_LOG(LogTemp, Display, TEXT("ROUTE_RELOAD manual=%d enhanced=%d seconds=%.3f"), bManual, bEnhancedReload, ReloadRemaining);
 }
 void ARoguelitePlayerCharacter::TickShield(float DeltaSeconds, double GameSeconds)
@@ -356,6 +522,8 @@ void ARoguelitePlayerCharacter::TickShield(float DeltaSeconds, double GameSecond
 		if (GameSeconds < NextShieldPointAt) return;
 		Ticks = 1 + FMath::FloorToInt(GameSeconds - NextShieldPointAt);
 		NextShieldPointAt += Ticks;
+		if (Combat.bPendingFirstShield && ShieldPerSecond > 0 && bRunActive)
+			RogueExpedition::Sound(this, TEXT("GuardRestore"), GetActorLocation());
 		Combat.bPendingFirstShield = Combat.bEarlyShield = false;
 	}
 	else
@@ -381,6 +549,7 @@ void ARoguelitePlayerCharacter::TickResources(float DeltaSeconds)
 	Stamina = FMath::Min(MaxStamina, Stamina + DeltaSeconds * StaminaPerSecond);
 	if (IsReloading())
 	{
+		if (Combat.bRoomActive) Combat.Weapons[WeaponIndex].ReloadSeconds += FMath::Min(ReloadRemaining, DeltaSeconds);
 		ReloadRemaining = FMath::Max(0.f, ReloadRemaining - DeltaSeconds);
 		if (!IsReloading())
 		{

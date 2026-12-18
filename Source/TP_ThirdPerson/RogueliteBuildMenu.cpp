@@ -1,7 +1,43 @@
 #include "RogueliteFrontEnd.h"
 #include "RogueliteMVP.h"
 #include "RogueliteDungeon.h"
+#include "RogueliteJourney.h"
 #include "Engine/World.h"
+
+FString ARoguelitePlayerCharacter::GetDamageBreakdown() const
+{
+    using E = ERogueSecondary;
+    auto Amount = [this](E Cause) { return Combat.SecondaryBySource[int32(Cause)]; };
+    const float Reactions = Amount(E::Steam) + Amount(E::Conduction) + Amount(E::Overload);
+    const float Circuit = Reactions + Amount(E::Burn) + Amount(E::Cinder) + Amount(E::Furnace) + Amount(E::Shock) + Amount(E::Arc);
+    const float Total = Combat.WeaponDamage + Combat.SkillDamage + Combat.SecondaryDamage;
+    FString Detail = FString::Printf(TEXT("实际扣血与破盾    %.1f\n武器 %.1f    其中爆头 %.1f\n技能 %.1f    回声铃 %.1f\n精通剑气 %.1f    弹射 %.1f\n爆发刃波 %.1f\n回路 %.1f    占比 %.1f%%\n灼烧 %.1f    灰火 %.1f    炉息 %.1f\n感电 %.1f    跳弧 %.1f\n蒸汽 %.1f    导流 %.1f    过载 %.1f"),
+        Total, Combat.WeaponDamage, Combat.HeadshotDamage, Combat.SkillDamage, Amount(E::Bell),
+        Amount(E::Mastery), Amount(E::Ricochet), Amount(E::Burst), Circuit, Total > 0 ? 100.f * Circuit / Total : 0.f,
+        Amount(E::Burn), Amount(E::Cinder), Amount(E::Furnace), Amount(E::Shock), Amount(E::Arc),
+        Amount(E::Steam), Amount(E::Conduction), Amount(E::Overload));
+    if (Amount(E::Other) > 0) Detail += FString::Printf(TEXT("\n其余次级 %.1f"), Amount(E::Other));
+    return Detail;
+}
+
+FString ARoguelitePlayerCharacter::GetWeaponPerformance() const
+{
+    static constexpr const TCHAR* Names[] = {TEXT("大剑"), TEXT("小刀"), TEXT("太刀"), TEXT("手枪"), TEXT("冲锋枪"), TEXT("步枪")};
+    const int32 First = Role == ERogueliteRole::Gunner ? 3 : 0;
+    FString Result = TEXT("仅战斗房。一次出手命中多敌计一次。");
+    for (int32 Id = First; Id < First + 3; ++Id)
+    {
+        const auto& Row = Combat.Weapons[Id];
+        Result += FString::Printf(TEXT("\n%s   %d / %d 命中   %.0f%%"),
+            Names[Id], Row.Landed, Row.Attempts, Row.Attempts ? 100.f * Row.Landed / Row.Attempts : 0.f);
+        if (Row.Attempts || Row.Reloads)
+        {
+            if (First == 0) Result += FString::Printf(TEXT("\n直击伤害 %.1f"), Row.Damage);
+            else Result += FString::Printf(TEXT("\n换弹 %.1f 秒   中断 %d   受击 %d"), Row.ReloadSeconds, Row.Interrupted, Row.ExposedHits);
+        }
+    }
+    return Result;
+}
 
 namespace RogueBuildMenu
 {
@@ -95,7 +131,7 @@ namespace RogueBuildMenu
             const FString Name = FHero::WeaponLabel(Id, FMath::Max(0, Variant));
             const FString Text = bEquipped ? Hero.GetWeaponReadout() : Variant < 0 ?
                 TEXT("未取得此家族。职业路线、武器架或\n驿站可补足家族。\n\n") + FHero::WeaponDescription(Id, 0) :
-                FHero::WeaponDescription(Id, Variant);
+                Hero.GetWeaponComparison(Id, Variant);
             Page.Add(PC.Binding(Actions[Slot]) + TEXT("    ") + Name, Text, bEquipped ? TEXT("手持") : Variant >= 0 ? TEXT("备用") : TEXT("未取得"));
         }
         Page.Add(TEXT("直击与频率上限"), TEXT("同类直击增幅合计上限 +60%。\n爆头、距离、抗性与招式另算。\n\n频率增幅先相加，再折算间隔。\n小刀最短 0.075 秒，冲锋枪 0.080 秒，\n其余家族不低于基础间隔的 70%。"));
@@ -136,10 +172,12 @@ namespace RogueBuildMenu
         }
         if (Moving >= 0) return;
         Page.Add(TEXT("反应规则"), TEXT("火 + 水    蒸汽对中心及 2.5 米内\n另外两敌各造成 8 伤害。\n水 + 磁    导流对 4 米内另外两名\n可见敌人各造成 6 伤害。\n磁 + 火    过载对中心追加 10 伤害，\n增加 20 失衡。\n\n同一目标每秒最多反应一次。"));
+        const auto* Journey = RogueJourney::Get(&Hero);
+        const uint32 Discovered = Journey ? Journey->Profile.Circuits : 0;
         for (int32 Recipe = 0; Recipe < 3; ++Recipe)
         {
             const int32 A = Recipe * 4, B = ((Recipe + 1) % 3) * 4;
-            if (!Hero.GetCircuitRank(A) && !Hero.GetCircuitRank(B)) continue;
+            if (!Hero.GetCircuitRank(A) && !Hero.GetCircuitRank(B) && !(Discovered & ((1u << A) | (1u << B)))) continue;
             const FString Material = FHero::CircuitLabel(A, 2) + TEXT("  +  ") + FHero::CircuitLabel(B, 2);
             Page.Add(FHero::CircuitLabel(18 + Recipe), Material + TEXT("\n\n") + FHero::CircuitDescription(18 + Recipe) +
                 TEXT("\n\n第二、三区驿站花费 180 金。\n合为一槽，保留原顺序，每局一次。"),
@@ -172,6 +210,8 @@ namespace RogueBuildMenu
             Page->Title = TEXT("角色数值与收支");
             Page->Add(TEXT("资源与恢复"), Hero->GetVitalReadout());
             Page->Add(TEXT("本局累计"), Hero->GetCombatLedger());
+            Page->Add(TEXT("伤害来源"), Hero->GetDamageBreakdown());
+            Page->Add(TEXT("各家族命中率"), Hero->GetWeaponPerformance());
             Page->Add(TEXT("成长与上限"), TEXT("4 级生命上限与当前值 +4。\n7 级护盾上限与当前值 +1。\n其他偶数级回 1 生命，奇数级回 1 盾。\n10 级封顶。\n\n常驻移速加成最高 25%，\n叠加短时效果后最高 40%。"));
             Page->Add(TEXT("普通箱付费档位"), TEXT("每区首次付费候选需 40 金，\n第二次 80 金，之后 120 金。\n只在确认领取时扣款，换区重置。"),
                 FString::Printf(TEXT("下次 %d 金"), FMath::Min(3, 1 + Hero->GetPaidPurchases()) * 40));

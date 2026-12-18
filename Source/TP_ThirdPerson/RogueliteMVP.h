@@ -111,6 +111,7 @@ public:
 	void CollectRoomLoot();
 	void CollectDroppedGold(int32 Amount);
 	void LoseEventHealth(float Amount);
+	void LoseEventHealth(float Amount, const FString& Cause);
 	void SerializeExpedition(FArchive& Ar);
 	void BeginVariantTrial(int32 Family, int32 Variant);
 	void EndVariantTrial();
@@ -126,7 +127,7 @@ public:
 	bool EquipSkill(int32 Id);
 	int32 GetSkillIndex() const { return Combat.Skill; }
 	int32 GetBurstCharge() const { return Combat.Burst; }
-	int32 GetBurstCost() const { return Combat.Relic == 10 ? 115 : 100; }
+	int32 GetBurstCost() const { return FRogueEquipment{Combat.Board, Combat.Relic}.BurstCost(); }
 	int32 GetWeaponVariant(int32 Family) const { return IsWeaponUnlocked(Family) ? Combat.Variants[Family] : -1; }
 	int32 GetCircuitId(int32 Slot) const { return Slot >= 0 && Slot < 3 ? Combat.Board.Slots[Slot] : -1; }
 	int32 GetCircuitRank(int32 Id) const { return Combat.Board.Rank(Id); }
@@ -144,6 +145,11 @@ public:
 	FString GetInfusionOrder() const;
 	FString GetVitalReadout() const;
 	FString GetCombatLedger() const;
+	FString GetDamageBreakdown() const;
+	FString GetWeaponPerformance() const;
+	FString GetRelicComparison(int32 Id) const;
+	FString GetCircuitComparison(int32 Id, int32 Rank, int32 ReplaceSlot = -1) const;
+	FString GetWeaponComparison(int32 Family, int32 Variant) const;
 	bool HasCombinedCircuits() const { return Combat.Board.bCombined; }
 	FString GetCombatFeedback() const;
 	FString GetTrainingReadout() const;
@@ -187,6 +193,7 @@ public:
 	const TCHAR* GetWeaponName() const;
 	FString GetWeaponReadout() const;
 	float GetWeaponDamage() const;
+	float GetWeaponStagger() const;
 	float GetAttackIntervalSeconds() const;
 	int32 GetMagazineAmmo() const { return MagazineAmmo; }
 	int32 GetMagazineCapacity() const { return MagazineCapacity; }
@@ -284,6 +291,7 @@ private:
 	float CombatTime() const;
 	float CircuitValue(int32 Id, float First, float Second) const;
 	float DirectDamage(ARogueliteEnemy* Target) const;
+	FString EquipmentChanges(const FRogueEquipment& Next) const;
 	float ShieldDelay() const;
 	void UpdateShieldDelay(float PreviousDelay);
 	void CancelReload();
@@ -304,9 +312,10 @@ private:
 	void TriggerClasp();
 	void TriggerRotor();
 	void SkillStrike(const FVector& Center, bool bMelee);
-	void BladeWave(float Damage);
+	void BladeWave(float Damage, ERogueSecondary Source = ERogueSecondary::Burst);
+	void BeginWeaponStrike(const FVector& Origin);
 	void DirectHit(ARogueliteEnemy* Enemy, float Scale = 1, bool bHeadshot = false);
-	void SecondaryHit(ARogueliteEnemy* Enemy, float Damage, int32 Element = -1, float Stagger = 0);
+	void SecondaryHit(ARogueliteEnemy* Enemy, float Damage, int32 Element = -1, float Stagger = 0, ERogueSecondary Source = ERogueSecondary::Other);
 	void AfterDirectHit(ARogueliteEnemy* Enemy, bool bWeapon);
 	void ResolveElements(ARogueliteEnemy* Enemy);
 	TArray<ARogueliteEnemy*> NearbyTargets(const FVector& From, const ARogueliteEnemy* Ignore, float Range) const;
@@ -509,6 +518,11 @@ public:
 	int32 GetBossPhase() const { return BossPhase; }
 	int32 GetLockedWedges() const { return LockedWedges; }
 	float GetWedgeProgress() const { return WedgeHold; }
+	float GetWedgeSafetyRemaining() const;
+	bool RequiresWedgeRelease() const { return bWedgeLit && bRequireRelease && !bDead; }
+	bool IsArmorExposed() const;
+	bool HasActiveHazard() const;
+	FVector GetWarningLocation() const;
 	bool IsWithinWedge() const;
 	bool GetWedgeTarget(FVector& OutLocation) const;
 	bool IsDamageLocked() const;
@@ -577,6 +591,10 @@ private:
 	bool PatternContains(const FVector& Position) const;
 	void TriggerPattern(ARoguelitePlayerCharacter& Hero);
 	void UpdatePatternVisuals(float Now);
+	bool IsInTideWater() const;
+	bool GuideRoller(float DeltaSeconds, ARoguelitePlayerCharacter& Player);
+	void ResolveChargeImpact();
+	void RetainWarning();
 	void ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind);
 	bool PlaceDevice(EDevice Kind, const FVector& Floor);
 	void ClearDevice();
@@ -604,12 +622,16 @@ private:
 	int32 EncounterSeed() const;
 	float StaggerPoints = 0, LastStaggerHit = -100.f, StunUntil = -1.f, PoiseUntil = -1.f;
 	float DrenchStrength = 0, DrenchedUntil = -1.f, RouteStrength = 0, ArmorOpenUntil = -1.f;
+	TArray<FVector2f, TInlineAllocator<3>> SlowSources;
+	float TurnReadyAt = -1.f;
+	FVector BankDirection = FVector::ZeroVector;
 	float Barrier = 0, BarrierUntil = -1.f, LastPaint = -1.f, NextAuraTick = 0, FoggedUntil = -1.f;
 	float PatternUntil = 0, PatternRadius = 0, PatternTravel = 0, PatternDuration = 0, NextSupport = 0;
 	float NextDevice = 0, NextAmbient = 0, NextPulse = 0, WedgeHold = 0, WedgeRestUntil = -1.f;
 	float NextStep = 0, NextPreview = 0, WindupRadius = 0, WindupAngle = 0, LastLinkAt = 0;
 	int32 BossPhase = 1, LockedWedges = 0, SideSign = 1, DiveNumber = 0, SupportIndex = 0, CombatCycle = 0;
 	bool bStaggerQueued = false, bHitWall = false, bWedgeLit = false, bRequireRelease = false;
+	bool bCommittedBlow = false;
 	bool bEscortsCalled = false, bPreviewSpecies = false, bDevicePlaced = false, bSubmerged = false;
 	bool bFollowThrough = false, bNextStep = false, bExtraStrike = false, bRingVolley = false, bEscortHit = false;
 	EPattern Pattern = EPattern::None;

@@ -77,6 +77,8 @@ bool FRogueArmoryTest::RunTest(const FString&)
     P->CancelReload();
     TestTrue(TEXT("cancel stops both reload benefits"), !P->bEnhancedReload && !P->Combat.bManualReload && !P->IsReloading());
     TestEqual(TEXT("cancel preserves ammunition"), P->GetMagazineAmmo(), 5);
+    TestTrue(TEXT("projected pistol replacement uses the same whole-round rule"),
+        P->GetWeaponComparison(3, 1).Contains(TEXT("3 / 7")) && P->GetMagazineAmmo() == 5 && P->GetWeaponVariant(3) == 0);
     TestTrue(TEXT("equip smaller magazine"), P->GrantVariant(3, 1));
     TestEqual(TEXT("inherit the lower whole remaining fraction"), P->GetMagazineAmmo(), 3);
     TestTrue(TEXT("switch keeps existing attack deadline"), FMath::IsNearlyEqual(P->GetAttackCooldownRemaining(), .38f, .001f));
@@ -102,6 +104,7 @@ bool FRogueArmoryTest::RunTest(const FString&)
     P->SetRole(ERole::Swordfighter);
     P->SetRunActive(true);
     P->ConfigureStartingLoadout(0, 1, 0, true);
+    P->BeginCombatRoom();
     P->RouteTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/Roguelite/V6/DT_RouteRewards.DT_RouteRewards"));
     P->Route = ERogueRoute::Sweep;
     P->Stamina = 30;
@@ -126,6 +129,19 @@ bool FRogueArmoryTest::RunTest(const FString&)
     TestEqual(TEXT("one infusion roll for both passes"), P->Combat.Board.Next, 1);
     TestEqual(TEXT("return pass cannot react with its own infusion"), P->Combat.Reactions, 0);
     TestEqual(TEXT("two charges per second across targets"), P->GetBurstCharge(), 2);
+    const auto& Melee = P->Combat.Weapons[0];
+    TestTrue(TEXT("two targets and two passes count as one landed swing"),
+        Melee.Attempts == 1 && Melee.Landed == 1 && FMath::IsNearlyEqual(Melee.Damage, 55.2f, .01f)
+        && P->GetWeaponPerformance().Contains(TEXT("1 / 1")));
+    // Low frame rate can carry one tick over both active windows. Both
+    // sweeps must deal damage, but there is just one refund and route credit.
+    const float BeforeSpill = A->GetHealth();
+    P->BeginSwordSwing(FVector::ForwardVector);
+    P->UpdateSwordAnimation(1.05f);
+    TestTrue(TEXT("lagged swing retains both contact windows"),
+        FMath::IsNearlyEqual(BeforeSpill - A->GetHealth(), 27.6f, .01f) && !P->bSwordSwinging);
+    TestTrue(TEXT("lagged swing awards once"), Melee.Attempts == 2 && Melee.Landed == 2
+        && P->GetRouteTriggers() == 2 && P->GetStamina() == 38.f);
 
     auto* Heavy = Spawn(W, FVector(840, 0, 0));
     if (!TestNotNull(TEXT("heavy stagger target"), Heavy)) return false;
@@ -178,9 +194,16 @@ bool FRogueArmoryTest::RunTest(const FString&)
     TestTrue(TEXT("echo spent after one discharge"), FMath::IsNearlyEqual(P->GetLastHitDamage(), 14.f));
     P->ConfigureStartingLoadout(3, 2, 0, false);
     P->MagazineAmmo = 2;
+    P->BeginCombatRoom();
     P->Combat.bManualReload = true;
     P->ReloadRemaining = .1f;
+    P->TickResources(.04f);
+    P->ApplyIncomingDamage(1, W->TimeSeconds, true);
+    P->ApplyIncomingDamage(1, W->TimeSeconds, true);
     P->CancelReload();
+    const auto& Exposure = P->Combat.Weapons[3];
+    TestTrue(TEXT("interruption reports elapsed reload time and only damaging hits"),
+        Exposure.Interrupted == 1 && Exposure.ExposedHits == 1 && FMath::IsNearlyEqual(Exposure.ReloadSeconds, .04f));
     TestFalse(TEXT("cancelled reload never arms repulsion"), P->Combat.bPistolRepel);
     P->Combat.bManualReload = true;
     P->ReloadRemaining = .1f;
@@ -200,6 +223,8 @@ bool FRogueArmoryTest::RunTest(const FString&)
     P->RifleShot(Rear->GetActorLocation());
     TestEqual(TEXT("piercing round contacts two targets"), P->Combat.TrainingSpread, 2);
     TestTrue(TEXT("second contact retains 65 percent"), FMath::IsNearlyEqual(P->GetLastHitDamage(), 11.7f, .01f));
+    TestTrue(TEXT("piercing practice total includes both contacts"),
+        P->Combat.TrainingHits == 2 && FMath::IsNearlyEqual(P->Combat.TrainingDamage, 29.7f, .01f));
     P->ConfigureStartingLoadout(5, 2, 0, false);
     W->TimeSeconds += .34;
     P->TickAbilities(.34f);
@@ -212,6 +237,77 @@ bool FRogueArmoryTest::RunTest(const FString&)
     P->TickAbilities(.5f);
     P->RifleShot(Front->GetActorLocation());
     TestTrue(TEXT("remaining stationary cannot repeat the bonus"), FMath::IsNearlyEqual(P->GetLastHitDamage(), 18.f));
+    TArray<uint8> AfterShot;
+    Save(P, AfterShot);
+    W->TimeSeconds += 2.;
+    TestTrue(TEXT("save calibrated rifle after discharge"), Load(P, AfterShot));
+    P->TickAbilities(.7f);
+    TestTrue(TEXT("reloading the checkpoint does not refresh a spent calibration"),
+        P->Combat.CalibrationAt == -2.f && !P->Combat.bCalibratedShot);
+    P->SetRole(ERole::Gunner);
+    P->ConfigureStartingLoadout(5, 2, 1, false);
+    W->TimeSeconds += .36;
+    P->TickAbilities(.36f);
+    TestTrue(TEXT("standing rifle is prepared before a slide"), P->Combat.bCalibratedShot);
+    P->ActivateSkill();
+    W->TimeSeconds += .21;
+    P->TickAbilities(.21f);
+    TestFalse(TEXT("a quick-load slide breaks calibration without walking input"), P->Combat.bCalibratedShot);
+
+    // Fire a real round before gaining mastery, then four misses afterwards.
+    // The next hit after a checkpoint is still the fifth eligible round.
+    P->SetRole(ERole::Gunner);
+    P->ConfigureStartingLoadout(5, 0, 0, false);
+    P->SetActorLocation(FVector(0, 3500, 0));
+    P->SetActorRotation(FRotator::ZeroRotator);
+    P->BeginCombatRoom();
+    const FVector Miss = P->GetActorLocation() + FVector(0, 1500, 900);
+    auto Fire = [P, W](const FVector& At)
+    {
+        W->TimeSeconds += .33;
+        --P->MagazineAmmo;
+        P->RifleShot(At);
+    };
+    Fire(Miss);
+    bool bMastered = false;
+    for (int32 Seed = 0; Seed < 50 && !bMastered; ++Seed)
+    {
+        const auto Guardian = P->QuoteChest(2, Seed, 1, 4, true);
+        for (int32 I = 0; I < Guardian.Count && !bMastered; ++I)
+            if (Guardian.Choices[I] >= 14 && Guardian.Choices[I] <= 17)
+                bMastered = P->CommitOffer(Guardian, I, 2);
+    }
+    if (!TestTrue(TEXT("neutral guardian card and mastery"), bMastered && P->bChestMastery)) return false;
+    for (int32 I = 0; I < 4; ++I) Fire(Miss);
+    TestEqual(TEXT("only shots after the mastery count"), P->Combat.MasteryShots, 4);
+    TArray<uint8> BeforeFifth;
+    Save(P, BeforeFifth);
+    P->SetRole(ERole::Gunner);
+    if (!TestTrue(TEXT("restore fifth-shot preparation"), Load(P, BeforeFifth))) return false;
+    P->BeginCombatRoom();
+    auto* Primary = Spawn(W, FVector(425, 3500, 0), EFoe::Grunt);
+    auto* Secondary = Spawn(W, FVector(425, 3700, 0), EFoe::Grunt);
+    if (!Primary || !Secondary) return false;
+    const float AdjacentHP = Secondary->GetHealth();
+    Fire(Primary->GetActorLocation());
+    TestTrue(TEXT("fifth shot ricochets for half direct damage"),
+        FMath::IsNearlyEqual(AdjacentHP - Secondary->GetHealth(), 9.f, .02f) &&
+        P->Combat.SecondaryBySource[int32(ERogueSecondary::Ricochet)] == 9.f);
+    TestTrue(TEXT("mastery cannot grant a second direct hit or charge"),
+        P->Combat.Weapons[5].Attempts == 6 && P->Combat.Weapons[5].Landed == 1 && P->GetBurstCharge() == 1);
+    auto* Wall = W->SpawnActor<AActor>();
+    if (!Wall) return false;
+    auto* Cover = NewObject<UBoxComponent>(Wall);
+    Wall->SetRootComponent(Cover);
+    Cover->SetBoxExtent(FVector(180, 5, 180));
+    Cover->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Cover->SetCollisionResponseToAllChannels(ECR_Block);
+    Cover->RegisterComponent();
+    Wall->SetActorLocation(FVector(425, 3600, 0));
+    for (int32 I = 0; I < 4; ++I) Fire(Miss);
+    Fire(Primary->GetActorLocation());
+    TestTrue(TEXT("a wall blocks the next ricochet, not the direct bullet"),
+        P->Combat.Weapons[5].Landed == 2 && P->Combat.SecondaryDamage == 9.f);
     return true;
 }
 
@@ -267,6 +363,10 @@ bool FRogueInfusionTest::RunTest(const FString&)
     TestEqual(TEXT("stamina II raises cap"), P->GetMaxStamina(), 125.f);
     P->GrantCircuit(13, 2);
     TestFalse(TEXT("full board needs explicit slot"), P->GrantCircuit(16, 1));
+    const FString ReplacementInfo = P->GetCircuitComparison(16, 1, 2);
+    TestTrue(TEXT("changing highlights projects outgoing stamina and incoming shield delay without spending"),
+        ReplacementInfo.Contains(TEXT("125/125")) && ReplacementInfo.Contains(TEXT("100/100")) &&
+        ReplacementInfo.Contains(TEXT("3.5")) && P->GetMaxStamina() == 125 && P->GetCircuitId(2) == 14);
     TestTrue(TEXT("replace stamina"), P->GrantCircuit(16, 1, 2));
     TestEqual(TEXT("remove bonus and clamp current stamina"), P->GetStamina(), 100.f);
     auto* Center = Spawn(W, FVector(600, 0, 0));
@@ -352,6 +452,32 @@ bool FRogueInfusionTest::RunTest(const FString&)
     P->DirectHit(OverTarget);
     TestEqual(TEXT("unreacted old shock released on next direct hit"), HPRearmed - OverTarget->GetHealth(), 13.f);
     TestEqual(TEXT("unreacted discharge does not add reaction count"), P->Combat.Reactions, 1);
+    TestTrue(TEXT("separate actual shock and overload damage in ledger"),
+        P->GetDamageBreakdown().Contains(TEXT("过载 10.0")) && P->GetDamageBreakdown().Contains(TEXT("感电 8.0")));
+    TArray<uint8> Breakdown;
+    Save(P, Breakdown);
+    TestTrue(TEXT("round trip damage by source"), Load(P, Breakdown)
+        && P->Combat.SecondaryBySource[int32(ERogueSecondary::Overload)] == 10.f
+        && P->Combat.SecondaryBySource[int32(ERogueSecondary::Shock)] == 8.f);
+
+    // CUB2 has no detailed damage or calibration suffix. Ask the archive
+    // for its bool encoding instead of depending on the platform's sizeof(bool).
+    TArray<uint8> LastFields;
+    {
+        FMemoryWriter Writer(LastFields, true);
+        bool bSpent = false;
+        double Seconds = -1.;
+        Writer << bSpent << Seconds;
+    }
+    constexpr int32 ExtraWords = 3 + int32(ERogueSecondary::Count) + 6 * 8;
+    const int32 OldSize = Breakdown.Num() - ExtraWords * int32(sizeof(uint32)) - LastFields.Num();
+    if (!TestTrue(TEXT("valid CUB2 prefix"), OldSize > 4)) return false;
+    const uint32 OldHeader = 0x43554232;
+    FMemory::Memcpy(Breakdown.GetData(), &OldHeader, sizeof(OldHeader));
+    Breakdown.SetNum(OldSize);
+    TestTrue(TEXT("CUB2 preserves combination and unsplit historical damage"), Load(P, Breakdown)
+        && P->GetCombinationId() == 2 && P->Combat.SecondaryBySource[int32(ERogueSecondary::Other)] == 18.f
+        && P->Combat.SecondaryBySource[int32(ERogueSecondary::Shock)] == 0.f);
 
     // First recharge follows equipment changes. Later pulses keep cadence.
     P->SetRole(ERole::Swordfighter);
@@ -505,6 +631,15 @@ bool FRogueAdventureRewardsTest::RunTest(const FString&)
         TestTrue(TEXT("distinct regional relics"), Relic.Count == 2 && Relic.Choices[0] != Relic.Choices[1] &&
             Relic.Choices[0] >= 4 && Relic.Choices[0] < 8 && Relic.Choices[1] >= 4 && Relic.Choices[1] < 8);
     }
+    const auto Capped = P->QuoteChest(2, 54, 2, 4, true);
+    TestTrue(TEXT("a maxed guardian chest offers a free way to keep all three slots"),
+        Capped.Count == 2 && Capped.Ranks[0] == 2 && Capped.Choices[1] == FRogueliteOffer::Coins &&
+        Capped.Prices[0] == 0 && Capped.Prices[1] == 0);
+    P->Health -= .5f;
+    const auto Wounded = P->QuoteChest(2, 54, 2, 4, true);
+    TestTrue(TEXT("healing card states the actual capped recovery"), Wounded.Choices[1] == FRogueliteOffer::Heal
+        && Wounded.Labels[1].Contains(TEXT("0.5")) && !Wounded.Matches(Capped));
+    P->Health = P->MaxHealth;
     auto* Box = W->SpawnActor<ARogueliteChest>(FVector(180,0,0), FRotator::ZeroRotator);
     if (!TestNotNull(TEXT("reward chest"), Box)) return false;
     Box->Configure(1, 54, 2, 3, false);
@@ -635,6 +770,17 @@ bool FRogueActiveAbilityTest::RunTest(const FString&)
     P->DirectHit(Dummy);
     TestEqual(TEXT("training does not grant burst"), P->GetBurstCharge(), 1);
     TestEqual(TEXT("training records real contact"), P->Combat.TrainingHits, 1);
+    P->GrantCircuit(0, 2);
+    P->GrantCircuit(4, 2);
+    P->Combat.Strike = {};
+    P->DirectHit(Dummy);
+    W->TimeSeconds += .76;
+    P->Combat.Strike = {};
+    P->DirectHit(Dummy);
+    TestTrue(TEXT("practice reactions use their own cursor, clock and counters"),
+        P->Combat.PracticeReactions == 1 && P->Combat.Reactions == 0 && P->GetBurstCharge() == 1
+        && P->Combat.Board.Next == 0 && P->Combat.InfusionAt < 0);
+    P->Combat.Strike = {};
     auto* Victim = Spawn(W, FVector(650,250,0), EFoe::RuinsMite);
     if (!TestNotNull(TEXT("lethal fixture"), Victim)) return false;
     P->DirectHit(Victim, 100);
@@ -711,6 +857,9 @@ bool FRogueActiveAbilityTest::RunTest(const FString&)
     P->GrantRelic(1);
     TestEqual(TEXT("replacement removes prior discount"), P->GetRouteDashCost(), 50.f);
     TestTrue(TEXT("fragment has a real damage cost"), FMath::IsNearlyEqual(P->GetWeaponDamage(), 6.5f * .95f));
+    const FString LampOffer = P->GetRelicComparison(4);
+    TestTrue(TEXT("relic card previews both the displaced effect and actual replacement damage"),
+        LampOffer.Contains(P->RelicLabel(1)) && LampOffer.Contains(TEXT("7.02")) && P->GetRelicId() == 1);
     P->GrantRelic(4);
     TestTrue(TEXT("full shield activates shore lamp"), FMath::IsNearlyEqual(P->GetWeaponDamage(), 6.5f * 1.08f));
     P->ReceiveEnemyHit(2, Caster);

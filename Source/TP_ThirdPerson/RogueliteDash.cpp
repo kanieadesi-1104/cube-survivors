@@ -61,6 +61,9 @@ void ARoguelitePlayerCharacter::Dash()
 	if (!IsDashing()) return;
 
 	CancelReload();
+	// Consume only a discount that was already included in the price.
+	// Recovery can complete a sweep and prepare a new one for the next dash.
+	Combat.bClaspReady = false;
 	if (bSwordSwinging) FinishSwing();
 	// One attack can outlive a dash. Its warning is retired on release
 	// or cancellation and another dash must not earn a second dodge.
@@ -70,11 +73,12 @@ void ARoguelitePlayerCharacter::Dash()
 	DashStartLocation = GetActorLocation();
 	DashStartTime = Now;
 	bDiscountDash = Route == ERogueRoute::Stab && ReadyUntil > Now && ActiveRoute() && Cost < DashCost;
-	Combat.bClaspReady = false;
 	if (bDiscountDash) ReadyUntil = -1;
 	StaminaSpent += Cost;
+	const float BeforeSpend = Stamina;
 	Stamina = FMath::Max(0.0f, Stamina - Cost);
-	UE_LOG(LogTemp, Display, TEXT("ROUTE_DASH cost=%.0f air=%d"), Cost, !bOnGround);
+	UE_LOG(LogTemp, Display, TEXT("ROUTE_DASH cost=%.0f air=%d before=%.1f after=%.1f family=%d"),
+		Cost, !bOnGround, BeforeSpend, Stamina, WeaponIndex);
 	InvulnerableUntil = Now + 0.18f;
 	ARoguelitePresentation::Sound(GetWorld(), TEXT("Dash"), GetActorLocation(), .45f);
 	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0, 0, 85), 65, FLinearColor(.2f, .8f, 1));

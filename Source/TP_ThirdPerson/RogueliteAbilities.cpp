@@ -44,7 +44,7 @@ FString ARoguelitePlayerCharacter::SkillDescription(ERogueliteRole InRole, int32
 
 float ARoguelitePlayerCharacter::GetSkillCooldownDuration() const
 {
-    return RogueAbilities::Get(Role, Combat.Skill).Cooldown + (Combat.Relic == 3 ? 2.f : 0.f);
+    return RogueAbilities::Get(Role, Combat.Skill).Cooldown + FRogueEquipment{Combat.Board, Combat.Relic}.SkillDelay();
 }
 
 float ARoguelitePlayerCharacter::GetSkillCooldownRemaining() const
@@ -92,9 +92,13 @@ FString ARoguelitePlayerCharacter::GetCombatFeedback() const
     if (Combat.bBurstPrimed) return TEXT("爆发 · 起手");
     if (Combat.FeedbackUntil > CombatTime()) return Combat.Feedback;
     if (Combat.CounterUntil > CombatTime()) return TEXT("反击 · 下次失衡 +30%");
-    if (Combat.bCalibratedShot && IsForm(5, 2)) return TEXT("已校准 · 下发 +35%");
-    if (Combat.bPistolEcho && IsForm(3, 1)) return TEXT("余响 · 下发躯干 +40%");
-    if (Combat.bPistolRepel && IsForm(3, 2)) return TEXT("护路 · 下发击退");
+    if (Combat.bCalibratedShot && IsForm(5, 2)) return TEXT("已校准 · 下一发 +35%");
+    if (Combat.bPistolEcho && IsForm(3, 1)) return TEXT("余响 · 下一发躯干 +40%");
+    if (Combat.bPistolRepel && IsForm(3, 2)) return TEXT("护路 · 下一发击退轻敌");
+    if (Combat.ShadowUntil > CombatTime() && IsForm(1, 1)) return TEXT("追影 · 首刺加长，伤害 +30%");
+    if (IsForm(2, 2) && Combat.KatanaHits % 3 == 2) return TEXT("沉月 · 下一斩 140°");
+    if (IsForm(4, 2) && Combat.FiringSince >= 0 && CombatTime() - Combat.FiringSince >= .8f)
+        return TEXT("钉阵 · 失衡 +40%");
     if (Combat.PhaseUntil > CombatTime()) return TEXT("换相 · 首击强化");
     if (Combat.FurnaceUntil > CombatTime()) return TEXT("炉息 · 直击追加伤害");
     if (Combat.bClaspReady) return FString::Printf(TEXT("双纹扣 · 闪避耗 %.0f"), GetRouteDashCost());
@@ -172,6 +176,10 @@ void ARoguelitePlayerCharacter::SkillStrike(const FVector& Center, bool bMelee)
     else ARoguelitePresentation::Pulse(GetWorld(), Center, Radius, FLinearColor(.12f,.79f,1.f), .21f);
     int32 HitCount = 0;
     Combat.TrainingContacts.Reset();
+    // A control round stops on the first body. Its area hit ignores other
+    // bodies, while a wall between the impact and the target still blocks it.
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(RogueSkillSight), false, this);
+    for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It) Query.AddIgnoredActor(*It);
     for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
     {
         ARogueliteEnemy* Enemy = *It;
@@ -179,13 +187,12 @@ void ARoguelitePlayerCharacter::SkillStrike(const FVector& Center, bool bMelee)
         const FVector Offset = Enemy->GetActorLocation() - Center;
         if (Offset.SizeSquared() > FMath::Square(Radius) ||
             (bMelee && FVector::DotProduct(Offset.GetSafeNormal2D(), Combat.SkillFacing) < .5)) continue;
-        FCollisionQueryParams Query(SCENE_QUERY_STAT(RogueSkillSight), false, this);
         FHitResult Obstacle;
-        if (GetWorld()->LineTraceSingleByChannel(Obstacle, Center, Enemy->GetActorLocation(), ECC_Visibility, Query) &&
-            Obstacle.GetActor() != Enemy) continue;
+        if (GetWorld()->LineTraceSingleByChannel(Obstacle, Center, Enemy->GetActorLocation(), ECC_Visibility, Query)) continue;
         const float Stagger = bMelee ? 30.f : 10.f;
         const float Damage = (bMelee ? 20.f : 8.f) * Combat.SkillPower;
         if (Enemy->IsTrainingDummy()) RecordTraining(Enemy, Damage, Stagger);
+        const float Before = Enemy->GetHealth() + Enemy->GetBarrier();
         Enemy->ReceiveDamage(Damage, this);
         if (Enemy->IsDevice()) continue;
         if (Enemy->IsAlive())
@@ -195,12 +202,13 @@ void ARoguelitePlayerCharacter::SkillStrike(const FVector& Center, bool bMelee)
             else if (!Enemy->IsHeavy()) Enemy->PushBy(Offset.GetSafeNormal2D() * 75.f);
         }
         if (Enemy->IsTrainingDummy()) continue;
+        Combat.SkillDamage += FMath::Max(0.f, Before - Enemy->GetHealth() - Enemy->GetBarrier());
         ++HitCount;
         AfterDirectHit(Enemy, false);
         if (Combat.Relic == 3 && !Combat.bBellUsed)
         {
             Combat.bBellUsed = true;
-            SecondaryHit(Enemy, 6.f);
+            SecondaryHit(Enemy, 6.f, -1, 0, ERogueSecondary::Bell);
         }
     }
     if (HitCount >= 2 && GetCircuitRank(3)) Combat.FurnaceUntil = CombatTime() + 3.f;
@@ -231,7 +239,8 @@ void ARoguelitePlayerCharacter::TickControlRound(float DeltaSeconds)
 void ARoguelitePlayerCharacter::TickAbilities(float DeltaSeconds)
 {
     const float Now = CombatTime();
-    if (Combat.bSkillMoving)
+    const bool bSkillTravel = Combat.bSkillMoving;
+    if (bSkillTravel)
     {
         const float Alpha = FMath::SmoothStep(0.f, .20f, Now - Combat.SkillStarted);
         const FVector Delta = Combat.SkillTravel * (Alpha - Combat.SkillMoveAlpha);
@@ -245,15 +254,17 @@ void ARoguelitePlayerCharacter::TickAbilities(float DeltaSeconds)
         }
     }
     TickControlRound(DeltaSeconds);
-    if (IsForm(5, 2))
+    if (GetWeaponVariant(5) == 2)
     {
-        if (GetVelocity().SizeSquared2D() >= 25.)
+        // A slide uses swept offsets. It can cover the full 1.5 m without
+        // ever setting CharacterMovement's planar velocity.
+        if (bSkillTravel || IsDashing() || GetVelocity().SizeSquared2D() >= 25.)
         {
-            Combat.StoppedSince = -1;
+            Combat.CalibrationAt = -1;
             Combat.bCalibratedShot = false;
         }
-        else if (Combat.StoppedSince == -1.f) Combat.StoppedSince = Now;
-        else if (Combat.StoppedSince >= 0 && Now >= Combat.StoppedSince + .35f) Combat.bCalibratedShot = true;
+        else if (Combat.CalibrationAt == -1.f) Combat.CalibrationAt = Now + .35f;
+        else if (Combat.CalibrationAt >= 0 && Now >= Combat.CalibrationAt) Combat.bCalibratedShot = true;
     }
     if (Combat.TidalCheckAt > 0 && Now >= Combat.TidalCheckAt)
     {

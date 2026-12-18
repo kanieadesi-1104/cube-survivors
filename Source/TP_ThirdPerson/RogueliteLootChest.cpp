@@ -137,7 +137,15 @@ void ARogueliteChest::OpenChoices(ARoguelitePlayerCharacter* Player)
         const int32 Short = Cost - Player->GetGold();
         FString Price = Cost ? FString::Printf(TEXT("%d 金"), Cost) : TEXT("免费");
         if (Short > 0) Price = FString::Printf(TEXT("还差 %d 金"), Short);
-        Options.Add(FExpeditionOption{Quote.Labels[I], Quote.Details[I], Price, Short <= 0});
+        // The deterministic quote owns eligibility and price. Equipment
+        // projections use the latest shield, ammo and slots at menu open.
+        const int32 Choice = Quote.Choices[I];
+        FString Detail = Quote.Details[I];
+        if (Quote.Kind == ERogueOfferKind::Relic && Choice != FRogueliteOffer::RetainRelic)
+            Detail = Player->GetRelicComparison(Choice);
+        else if (Quote.Kind == ERogueOfferKind::Supply && Choice >= 0 && Choice < 18)
+            Detail = Player->GetCircuitComparison(Choice, Quote.Ranks[I]);
+        Options.Add(FExpeditionOption{Quote.Labels[I], MoveTemp(Detail), Price, Short <= 0});
     }
     const auto WeakChest = TWeakObjectPtr<ARogueliteChest>(this);
     const auto WeakHero = TWeakObjectPtr<ARoguelitePlayerCharacter>(Player);
@@ -158,7 +166,8 @@ void ARogueliteChest::OpenChoices(ARoguelitePlayerCharacter* Player)
             {
                 const int32 Old = Hero->GetCircuitId(I), Rank = Hero->GetCircuitRank(Old);
                 Slots.Add(FExpeditionOption{ARoguelitePlayerCharacter::CircuitLabel(Old, Rank),
-                    ARoguelitePlayerCharacter::CircuitDescription(Old, Rank),
+                    Hero->GetCircuitComparison(Previewed.Choices[Index], Previewed.Ranks[Index], I) + TEXT("\n移除效果    ") +
+                        ARoguelitePlayerCharacter::CircuitDescription(Old, Rank),
                     Old >= 18 ? TEXT("移除组合，无法再组合") : TEXT("移除此片")});
             }
             RogueExpedition::Choose(Box, TEXT("选择要移除的回路"),

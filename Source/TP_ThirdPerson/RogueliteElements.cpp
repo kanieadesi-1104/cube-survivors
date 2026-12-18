@@ -9,10 +9,11 @@ TArray<ARogueliteEnemy*> ARoguelitePlayerCharacter::NearbyTargets(const FVector&
     TArray<ARogueliteEnemy*> Candidates;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(RogueChainTrace), false, this);
     if (Ignore) Query.AddIgnoredActor(Ignore);
+    const bool bPractice = Ignore && Ignore->IsTrainingDummy();
     for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
     {
         ARogueliteEnemy* Other = *It;
-        if (Other == Ignore || Other->IsDevice() || Other->IsTrainingDummy() || !IsValidCombatEnemy(Other) ||
+        if (Other == Ignore || Other->IsDevice() || Other->IsTrainingDummy() != bPractice || !IsValidCombatEnemy(Other) ||
             !Other->CanTakeCombatHit() || FVector::DistSquared(From, Other->GetActorLocation()) > FMath::Square(Range)) continue;
         FHitResult Obstruction;
         if (!GetWorld()->LineTraceSingleByChannel(Obstruction, From, Other->GetActorLocation(), ECC_Visibility, Query) ||
@@ -29,11 +30,13 @@ TArray<ARogueliteEnemy*> ARoguelitePlayerCharacter::NearbyTargets(const FVector&
 
 void ARoguelitePlayerCharacter::RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger)
 {
-    if (Combat.TrainingTarget.Get() != Enemy)
+    // A sweep, a piercing bullet and its secondary effects share a single
+    // practice total. Only a new primary target starts another series.
+    if (!Combat.TrainingTarget.IsValid() || (Combat.TrainingContacts.IsEmpty() && Combat.TrainingTarget.Get() != Enemy))
     {
         Combat.TrainingTarget = Enemy;
         Combat.TrainingDamage = Combat.TrainingStagger = 0;
-        Combat.TrainingHits = 0;
+        Combat.TrainingHits = Combat.PracticeReactions = 0;
     }
     Combat.TrainingContacts.Add(Enemy);
     Combat.TrainingSpread = Combat.TrainingContacts.Num();
@@ -43,10 +46,20 @@ void ARoguelitePlayerCharacter::RecordTraining(ARogueliteEnemy* Enemy, float Dam
     SetCombatFeedback(GetTrainingReadout(), 2.5f);
 }
 
+void ARoguelitePlayerCharacter::BeginWeaponStrike(const FVector& Origin)
+{
+    ++AttackSequence;
+    Combat.Strike = {};
+    Combat.Strike.Origin = Origin;
+    Combat.TrainingContacts.Reset();
+    Combat.Strike.bRecorded = Combat.bRoomActive;
+    if (Combat.Strike.bRecorded) ++Combat.Weapons[WeaponIndex].Attempts;
+}
+
 FString ARoguelitePlayerCharacter::GetTrainingReadout() const
 {
-    return FString::Printf(TEXT("练习靶 · %d 击　累计 %.1f　波及 %d　失衡 %.0f"),
-        Combat.TrainingHits, Combat.TrainingDamage, Combat.TrainingSpread, Combat.TrainingStagger);
+    return FString::Printf(TEXT("练习靶 · %d 击　累计 %.1f　波及 %d　失衡 %.0f　反应 %d"),
+        Combat.TrainingHits, Combat.TrainingDamage, Combat.TrainingSpread, Combat.TrainingStagger, Combat.PracticeReactions);
 }
 
 void ARoguelitePlayerCharacter::AfterDirectHit(ARogueliteEnemy* Enemy, bool bWeapon)
@@ -69,13 +82,13 @@ void ARoguelitePlayerCharacter::AfterDirectHit(ARogueliteEnemy* Enemy, bool bWea
         const FVector Center = Enemy->GetActorLocation();
         ARoguelitePresentation::Pulse(GetWorld(), Center - FVector(0, 0, 55), 200, FLinearColor(1.f, .31f, .08f), .15f);
         for (ARogueliteEnemy* Other : NearbyTargets(Center, Enemy, 200.f))
-            SecondaryHit(Other, CircuitValue(1, 8, 12), 0);
+            SecondaryHit(Other, CircuitValue(1, 8, 12), 0, 0, ERogueSecondary::Cinder);
     }
 }
 
 // All secondary effects terminate here. In particular, a ricochet/DoT kill
 // cannot feed charge, counters, a second reaction, or another explosion.
-void ARoguelitePlayerCharacter::SecondaryHit(ARogueliteEnemy* Enemy, float Damage, int32 Element, float Stagger)
+void ARoguelitePlayerCharacter::SecondaryHit(ARogueliteEnemy* Enemy, float Damage, int32 Element, float Stagger, ERogueSecondary Source)
 {
     if (!IsValid(Enemy) || !Enemy->IsAlive() || Enemy->IsDevice() || !Enemy->CanTakeCombatHit()) return;
     const float Adjusted = Damage * (Element >= 0 ? Enemy->ElementScale(Element) : 1.f);
@@ -86,14 +99,26 @@ void ARoguelitePlayerCharacter::SecondaryHit(ARogueliteEnemy* Enemy, float Damag
         Enemy->ReceiveDamage(Adjusted, this);
     }
     if (!Enemy->IsTrainingDummy())
-        Combat.SecondaryDamage += FMath::Max(0.f, Before - Enemy->GetHealth() - Enemy->GetBarrier());
+    {
+        const float Loss = FMath::Max(0.f, Before - Enemy->GetHealth() - Enemy->GetBarrier());
+        Combat.SecondaryDamage += Loss;
+        Combat.SecondaryBySource[int32(Source)] += Loss;
+    }
     if (Stagger > 0 && Enemy->IsAlive()) Enemy->AddStagger(Stagger);
+}
+
+float ARoguelitePlayerCharacter::GetWeaponStagger() const
+{
+    static constexpr float Impact[] = {20, 3, 12, 6, 2, 10};
+    float Amount = IsForm(0, 1) ? 10.f : Impact[WeaponIndex];
+    if (IsForm(4, 2) && Combat.FiringSince >= 0 && CombatTime() - Combat.FiringSince >= .8f) Amount *= 1.4f;
+    if (Combat.CounterUntil > CombatTime()) Amount *= 1.3f;
+    return Amount;
 }
 
 void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, bool bHeadshot)
 {
     if (!IsValid(Enemy) || !Enemy->CanTakeCombatHit()) return;
-    static constexpr float Impact[] = {20, 3, 12, 6, 2, 10};
     const float Now = CombatTime();
     LastHitDamage = DirectDamage(Enemy) * Scale;
     if (Enemy->IsDevice())
@@ -102,16 +127,15 @@ void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, b
         return;
     }
 
-    float Stagger = IsForm(0, 1) ? 10.f : Impact[WeaponIndex];
+    float Stagger = GetWeaponStagger();
     FRogueTargetEffects& Effects = Combat.Targets.FindOrAdd(Enemy);
     if (IsForm(0, 2) && Enemy->IsHeavy() && !Effects.bWallBroken)
     {
         Stagger *= 1.5f;
         Effects.bWallBroken = true;
     }
-    if (IsForm(4, 2) && Combat.FiringSince >= 0 && Now - Combat.FiringSince >= .8f) Stagger *= 1.4f;
     if (Effects.WetUntil > Now) Stagger *= 1.f + CircuitValue(6, .15f, .25f);
-    if (Combat.CounterUntil > Now) { Stagger *= 1.3f; Combat.CounterUntil = -1; }
+    if (Combat.CounterUntil > Now) Combat.CounterUntil = -1;
     if (Combat.Relic == 9)
     {
         if (Combat.RivetTarget.Get() != Enemy) Combat.RivetHits = 0;
@@ -129,7 +153,7 @@ void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, b
             SetCombatFeedback(TEXT("裂甲 · 直击伤害 +12%"));
         }
     }
-    if (Combat.PhaseUntil > Now) { Combat.PhaseUntil = -1; Combat.PhaseAt = Now + 3.f; }
+    if (!Enemy->IsTrainingDummy() && Combat.PhaseUntil > Now) { Combat.PhaseUntil = -1; Combat.PhaseAt = Now + 3.f; }
     if (Enemy->IsTrainingDummy()) RecordTraining(Enemy, LastHitDamage, Stagger);
     const FVector ImpactAt = Enemy->GetActorLocation();
     const float Before = Enemy->GetHealth() + Enemy->GetBarrier();
@@ -138,6 +162,15 @@ void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, b
     {
         LastHitDamage = FMath::Max(0.f, Before - Enemy->GetHealth() - Enemy->GetBarrier());
         Combat.WeaponDamage += LastHitDamage;
+        if (bHeadshot) Combat.HeadshotDamage += LastHitDamage;
+        if (Combat.Strike.bRecorded)
+        {
+            auto& Record = Combat.Weapons[WeaponIndex];
+            if (!Combat.Strike.bLanded) ++Record.Landed;
+            Combat.Strike.bLanded = true;
+            Record.Damage += LastHitDamage;
+            if (bHeadshot) ++Record.Headshots;
+        }
     }
     if (Enemy->IsAlive()) Enemy->AddStagger(Stagger);
     AfterDirectHit(Enemy, true);
@@ -145,12 +178,12 @@ void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, b
     // The first *valid* contact consumes an infusion. Every target hit by
     // this attack shares the same element and the same three-target budget.
     ResolveElements(Enemy);
+    if (Enemy->IsTrainingDummy()) return;
     if (Combat.FurnaceUntil > Now)
     {
         Combat.FurnaceUntil = -1;
-        SecondaryHit(Enemy, CircuitValue(3, 6, 10), 0);
+        SecondaryHit(Enemy, CircuitValue(3, 6, 10), 0, 0, ERogueSecondary::Furnace);
     }
-    if (Enemy->IsTrainingDummy()) return;
     if (bHeadshot && bManualAiming && GetCircuitRank(10)) Combat.BatteryUntil = Now + 4.f;
     if (GetCircuitRank(9) || (WeaponIndex >= 3 && Combat.bRoomActive))
     {
@@ -168,7 +201,7 @@ void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, b
                 {
                     Combat.ArcAt = Now + 3.f;
                     ARoguelitePresentation::Tracer(GetWorld(), ImpactAt, Others[0]->GetActorLocation(), FLinearColor(.56f, .74f, 1), .14f);
-                    SecondaryHit(Others[0], CircuitValue(9, 6, 9), 2);
+                    SecondaryHit(Others[0], CircuitValue(9, 6, 9), 2, 0, ERogueSecondary::Arc);
                 }
             }
         }
@@ -182,7 +215,18 @@ void ARoguelitePlayerCharacter::ResolveElements(ARogueliteEnemy* Enemy)
     if (!Strike.bRolled)
     {
         Strike.bRolled = true;
-        if (Combat.InfusionAt <= Now)
+        if (Enemy->IsTrainingDummy())
+        {
+            if (Combat.PracticeInfusionAt <= Now)
+            {
+                FRogueCircuitBoard Practice = Combat.Board;
+                if (Practice.Order[Combat.PracticeNext] >= 0) Practice.Next = Combat.PracticeNext;
+                Strike.Element = Practice.ConsumeInfusion();
+                Combat.PracticeNext = Practice.Next;
+                if (Strike.Element >= 0) Combat.PracticeInfusionAt = Now + .75f;
+            }
+        }
+        else if (Combat.InfusionAt <= Now)
         {
             Strike.Element = Combat.Board.ConsumeInfusion();
             if (Strike.Element >= 0) Combat.InfusionAt = Now + .75f;
@@ -204,7 +248,8 @@ void ARoguelitePlayerCharacter::ResolveElements(ARogueliteEnemy* Enemy)
     }
     if (Reaction >= 0)
     {
-        ++Combat.Reactions;
+        if (Enemy->IsTrainingDummy()) ++Combat.PracticeReactions;
+        else ++Combat.Reactions;
         E.ReactionReadyAt = Now + 1.f;
         if (Reaction != 1) E.BurnTicks = 0;
         if (Reaction != 2) { E.WetUntil = -1; Enemy->SetDrenched(0, 0); }
@@ -218,15 +263,16 @@ void ARoguelitePlayerCharacter::ResolveElements(ARogueliteEnemy* Enemy)
         SetCombatFeedback(Reaction == 0 ? TEXT("蒸汽") : Reaction == 1 ? TEXT("导流") : TEXT("过载"));
         if (Reaction == 2)
         {
-            SecondaryHit(Enemy, 10, 2, bCombined ? 30.f : 20.f);
+            SecondaryHit(Enemy, 10, 2, bCombined ? 30.f : 20.f, ERogueSecondary::Overload);
             return;
         }
         const auto Neighbors = NearbyTargets(Center, Enemy, Radius);
-        if (Reaction == 0) SecondaryHit(Enemy, 8, 0);
+        if (Reaction == 0) SecondaryHit(Enemy, 8, 0, 0, ERogueSecondary::Steam);
         for (int32 I = 0; I < FMath::Min(Neighbors.Num(), bCombined ? 3 : 2); ++I)
         {
             if (Reaction == 1) ARoguelitePresentation::Tracer(GetWorld(), Center, Neighbors[I]->GetActorLocation(), Color, .17f);
-            SecondaryHit(Neighbors[I], Reaction == 0 ? 8.f : 6.f, Reaction == 0 ? 0 : 1);
+            SecondaryHit(Neighbors[I], Reaction == 0 ? 8.f : 6.f, Reaction == 0 ? 0 : 1, 0,
+                Reaction == 0 ? ERogueSecondary::Steam : ERogueSecondary::Conduction);
         }
         return;
     }
@@ -235,7 +281,7 @@ void ARoguelitePlayerCharacter::ResolveElements(ARogueliteEnemy* Enemy)
     if (bMagnet)
     {
         E.ShockUntil = -1;
-        SecondaryHit(Enemy, E.ShockDamage, 2);
+        SecondaryHit(Enemy, E.ShockDamage, 2, 0, ERogueSecondary::Shock);
         if (!Enemy->IsAlive()) return;
     }
     if (Incoming < 0) return;
@@ -272,7 +318,7 @@ void ARoguelitePlayerCharacter::TickElements()
         {
             --E.BurnTicks;
             E.BurnTickAt += 1.f;
-            SecondaryHit(Enemy, E.BurnDamage, 0);
+            SecondaryHit(Enemy, E.BurnDamage, 0, 0, ERogueSecondary::Burn);
             ARoguelitePresentation::Pulse(GetWorld(), Enemy->GetActorLocation(), 25, FLinearColor(1.f,.28f,.07f), .12f);
         }
     }

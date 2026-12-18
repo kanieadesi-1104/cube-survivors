@@ -244,9 +244,15 @@ void ARogueliteRouteVerification::TestBlades()
     Build(ERogueRoute::Stab,2);
     auto* Light=Foe(ERogueliteEnemyType::RuinsMite,{100,0,0});
     Light->Configure(ERogueliteEnemyType::RuinsMite,1.f);
-    Swing(); Swing(); Swing();
-    Check(!Light->IsAlive() && Hero->GetRouteDashCost()==42,TEXT("third killing contact on 14 HP grants the discount"));
-    Hero->GrantCircuit(12,2); Hero->GrantCircuit(13,2);
+    Check(Light->GetHealth() == 16.f && Hero->GrantCircuit(12, 2) && FMath::IsNearlyEqual(Hero->GetWeaponDamage(), 5.6f),
+        TEXT("a full-strength mite and rank-II sharpening set up a lethal third thrust"));
+    Swing(); Swing();
+    Check(FMath::IsNearlyEqual(Light->GetHealth(), 4.8f, .01f) && Hero->GetRouteDashCost() == 50 && Hero->RouteTriggers == 0,
+        TEXT("two physical 5.6 hits leave a living target and no early discount"));
+    Swing();
+    Check(!Light->IsAlive() && Hero->GetRouteDashCost() == 42 && Hero->RouteTriggers == 1,
+        TEXT("the third killing contact on a 16 HP mite still grants one discount"));
+    Hero->GrantCircuit(13,2);
     const auto Filtered=Hero->QuoteChest(0,441,1,6,false);
     Check(Filtered.Count==3 && !Hero->GetCircuitRank(Filtered.Choices[0]) && !Hero->GetCircuitRank(Filtered.Choices[1]) &&
         !Hero->GetCircuitRank(Filtered.Choices[2]),TEXT("capped damage and speed circuits filtered from effective supply"));

@@ -23,6 +23,29 @@ struct FRogueCircuitBoard
     void SortElements(bool bPreserveOrder);
     bool IsValid() const;
     int32 ConsumeInfusion();
+    float Value(int32 Id, float First, float Second) const;
+    FString DescribeOrder() const;
+};
+
+// A read-only view used by both live combat and pending reward cards.
+// Changing the highlighted slot never mutates the player's equipment.
+struct FRogueEquipment
+{
+    const FRogueCircuitBoard& Board;
+    int32 Relic;
+    float MaxStamina() const { return 100.f + Board.Value(14, 15, 25); }
+    float StaminaRate() const { return 20.f + Board.Value(15, 3, 5); }
+    float ShieldDelay() const { return 4.f - Board.Value(16, .5f, 1.f) + (Relic == 8 ? .5f : 0.f); }
+    float PickupRange() const { return 850.f + Board.Value(17, 200, 300); }
+    float SpeedBonus() const { return FMath::Min(.25f, Board.Value(17, .05f, .08f) - (Relic == 7 ? .05f : 0.f)); }
+    float RangeScale(int32 Family) const { return Relic != 7 ? 1.f : Family < 3 ? 1.08f : 1.15f; }
+    float AttackRate() const { return 1.f + Board.Value(13, .06f, .10f); }
+    float DamageBonus(bool bFullShield) const
+    {
+        return Board.Value(12, .08f, .12f) + (Relic == 1 ? -.05f : Relic == 4 && bFullShield ? .08f : 0.f);
+    }
+    float SkillDelay() const { return Relic == 3 ? 2.f : 0.f; }
+    int32 BurstCost() const { return Relic == 10 ? 115 : 100; }
 };
 
 // State owned by a target for the duration of one encounter. Actor references
@@ -40,8 +63,21 @@ struct FRogueStrike
     int32 Element = -1;
     bool bRolled = false, bReturn = false, bShadow = false, bCalibrated = false;
     bool bEcho = false, bRepel = false;
+    bool bRecorded = false, bLanded = false;
     FVector Origin = FVector::ZeroVector;
     TSet<TWeakObjectPtr<ARogueliteEnemy>> Infused;
+};
+
+enum class ERogueSecondary : uint8
+{
+    Other, Burn, Cinder, Furnace, Shock, Arc, Steam, Conduction, Overload, Mastery, Ricochet, Bell, Burst, Count
+};
+
+struct FRogueWeaponRecord
+{
+    int32 Attempts = 0, Landed = 0, Headshots = 0;
+    int32 Reloads = 0, Interrupted = 0, ExposedHits = 0;
+    float Damage = 0, ReloadSeconds = 0;
 };
 
 // All countdowns below are game time deadlines. Pausing the world also
@@ -85,7 +121,7 @@ struct FRogueCombatState
     TWeakObjectPtr<ARogueliteEnemy> RivetTarget, BreachTarget;
 
     float AttackReadyAt = -1, SwitchReadyAt = -1, ShadowUntil = -1;
-    float FiringSince = -1, StoppedSince = -1, ReloadLength = 0;
+    float FiringSince = -1, CalibrationAt = -1, ReloadLength = 0;
     int32 QueuedSlot = -1, PistolHeads = 0;
     bool bPistolEcho = false, bPistolRepel = false, bCalibratedShot = false, bManualReload = false;
     float LastBlocked = -100, InterruptedReload = -100, LootGlint = -100;
@@ -93,6 +129,10 @@ struct FRogueCombatState
     float FeedbackUntil = -1;
     FString Feedback;
     int32 TrainingHits = 0, TrainingSpread = 0, Reactions = 0;
+    int32 PracticeNext = 0, PracticeReactions = 0, MasteryShots = 0;
+    float PracticeInfusionAt = -1, SkillDamage = 0, HeadshotDamage = 0;
+    float SecondaryBySource[int32(ERogueSecondary::Count)] = {};
+    FRogueWeaponRecord Weapons[6];
     float TrainingDamage = 0, TrainingStagger = 0, SecondaryDamage = 0, WeaponDamage = 0;
     TWeakObjectPtr<ARogueliteEnemy> TrainingTarget;
     TSet<TWeakObjectPtr<ARogueliteEnemy>> TrainingContacts;

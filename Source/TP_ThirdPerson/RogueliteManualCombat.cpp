@@ -62,37 +62,48 @@ FVector ARoguelitePlayerCharacter::GetManualAimPoint() const
 {
     FVector Origin, Direction;
     GetAimRay(Origin, Direction);
+    const FVector RawEnd = Origin + Direction * 10000;
+    if (!GetWorld()) return RawEnd;
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueliteCameraAim), true, this);
+    FHitResult Hit;
+    const bool bOccluded = GetWorld()->LineTraceSingleByChannel(Hit, Origin, RawEnd, ECC_Visibility, Params);
+    if (bOccluded)
+    {
+        if (const auto* Direct = Cast<ARogueliteEnemy>(Hit.GetActor()))
+        {
+            FVector HeadHit;
+            if (IsValidCombatEnemy(Direct) && Direct->TraceHeadZone(Origin, RawEnd, HeadHit)) return HeadHit + Direction * 2;
+            return Hit.ImpactPoint;
+        }
+    }
+    const FVector RawPoint = bOccluded ? Hit.ImpactPoint : RawEnd;
     const float Assist = FMath::Clamp(RogueExpedition::AimAssist(this), 0.f, 1.f);
-    if (Assist > 0.f && bManualAiming && GetWorld())
+    if (Assist > 0.f && bManualAiming)
     {
         float Alignment = FMath::Cos(FMath::DegreesToRadians(3.5f * Assist));
-        FVector Assisted = Direction;
+        const ARogueliteEnemy* Assisted = nullptr;
         for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
         {
             if (!IsValidCombatEnemy(*It) || !It->CanTakeCombatHit()) continue;
-            const FVector Body = (It->GetActorLocation() - Origin).GetSafeNormal();
+            const FVector Offset = It->GetActorLocation() - Origin;
+            if (Offset.SizeSquared() > FVector::DistSquared(Origin, RawPoint)) continue;
+            const FVector Body = Offset.GetSafeNormal();
             const float Match = FVector::DotProduct(Body, Direction);
             if (Match < Alignment || !HasLineOfSightTo(*It)) continue;
-            // Preserve deliberate head aim. Assistance bends towards the torso
-            // only for near misses. Both physical traces still run normally.
-            FVector HeadPoint;
-            if (It->TraceHeadZone(Origin, Origin + Direction * 10000, HeadPoint)) { Assisted = Direction; break; }
             Alignment = Match;
-            Assisted = FMath::Lerp(Direction, Body, Assist * .65f).GetSafeNormal();
+            Assisted = *It;
         }
-        Direction = Assisted;
+        if (Assisted)
+        {
+            const FVector TowardsBody = (Assisted->GetActorLocation() - Origin).GetSafeNormal();
+            const FVector Corrected = FMath::Lerp(Direction, TowardsBody, Assist * .65f).GetSafeNormal();
+            // Keep deliberate head and body hits untouched. A near miss may
+            // bend to a visible torso, never through cover or onto a bystander.
+            if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Corrected * 10000, ECC_Visibility, Params)
+                && Hit.GetActor() == Assisted) return Hit.ImpactPoint;
+        }
     }
-    const FVector End = Origin + Direction * 10000;
-    FHitResult Hit;
-    FCollisionQueryParams Params(SCENE_QUERY_STAT(RogueliteCameraAim), true, this);
-    if (!GetWorld() || !GetWorld()->LineTraceSingleByChannel(Hit, Origin, End, ECC_Visibility, Params)) return End;
-    const ARogueliteEnemy* Enemy = Cast<ARogueliteEnemy>(Hit.GetActor());
-    if (IsValidCombatEnemy(Enemy))
-    {
-        FVector HeadHit;
-        if (Enemy->TraceHeadZone(Origin, End, HeadHit)) return HeadHit + Direction * 2;
-    }
-    return Hit.ImpactPoint;
+    return RawPoint;
 }
 
 FVector ARoguelitePlayerCharacter::GetCurrentAimDirection() const
@@ -133,11 +144,20 @@ void ARoguelitePlayerCharacter::RequestManualAttack(bool bHeldRepeat)
 
     if (Role == ERogueliteRole::Gunner && MagazineAmmo <= 0) { ReloadWeapon(false); return; }
     // Unfocused shots use the nearest visible enemy's torso. ADS uses the player's crosshair.
-    AutoTarget = FindNearestVisibleEnemy(Role == ERogueliteRole::Gunner ? GunAssistRadius : MeleeAssistRadius);
-    const FVector Direction = GetCurrentAimDirection();
-    FVector AimPoint = GetActorLocation() + Direction * 1800 + FVector(0, 0, 35);
-    if (bManualAiming) AimPoint = GetManualAimPoint();
-    else if (IsValidCombatEnemy(AutoTarget)) AimPoint = AutoTarget->GetActorLocation();
+    FVector AimPoint, Direction;
+    if (bManualAiming)
+    {
+        AimPoint = GetManualAimPoint();
+        Direction = (AimPoint - GetActorLocation()).GetSafeNormal2D();
+        if (Direction.IsNearlyZero()) Direction = GetActorForwardVector();
+    }
+    else
+    {
+        AutoTarget = FindNearestVisibleEnemy(Role == ERogueliteRole::Gunner ? GunAssistRadius : MeleeAssistRadius);
+        Direction = GetCurrentAimDirection();
+        AimPoint = IsValidCombatEnemy(AutoTarget) ? AutoTarget->GetActorLocation() :
+            GetActorLocation() + Direction * 1800 + FVector(0, 0, 35);
+    }
     SetActorRotation(FRotator(0, Direction.Rotation().Yaw, 0));
     GetCharacterMovement()->bOrientRotationToMovement = false;
     const float Now = CombatTime();

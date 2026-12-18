@@ -1,5 +1,6 @@
 #include "RogueliteMVP.h"
 #include "RogueliteBalanceV8.h"
+#include "RogueliteDungeon.h"
 #include "RogueliteExpedition.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -60,16 +61,45 @@ void ARoguelitePlayerCharacter::CollectRoomRewards(bool bBoss)
     CollectRoomLoot();
     if (!bBoss) AddExperience(6);
     AddGold(bBoss ? 60 : 20);
+#if !UE_BUILD_SHIPPING
+    // One cumulative snapshot at room settlement. Restoring a checkpoint
+    // restores the same counters used by the player's in-game ledger.
+    const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+    const auto* Map = Mode ? Mode->GetDungeon() : nullptr;
+    const int32 First = Role == ERogueliteRole::Gunner ? 3 : 0;
+    FString Families;
+    for (int32 Id = First; Id < First + 3; ++Id)
+    {
+        const auto& Row = Combat.Weapons[Id];
+        if (!Row.Attempts && !Row.Reloads) continue;
+        Families += FString::Printf(TEXT(" f%d_hits=%d/%d f%d_damage=%.2f f%d_heads=%d f%d_reloads=%d f%d_reload_s=%.2f f%d_breaks=%d f%d_exposed=%d"),
+            Id, Row.Landed, Row.Attempts, Id, Row.Damage, Id, Row.Headshots, Id, Row.Reloads,
+            Id, Row.ReloadSeconds, Id, Row.Interrupted, Id, Row.ExposedHits);
+    }
+    float CircuitDamage = 0;
+    for (int32 I = int32(ERogueSecondary::Burn); I <= int32(ERogueSecondary::Overload); ++I)
+        CircuitDamage += Combat.SecondaryBySource[I];
+    const float Total = Combat.WeaponDamage + Combat.SkillDamage + Combat.SecondaryDamage;
+    UE_LOG(LogTemp, Display, TEXT("EXPEDITION_COMBAT_TOTAL seed=%d floor=%d room=%d role=%d weapon=%.2f skill=%.2f secondary=%.2f circuit=%.2f circuit_pct=%.2f reactions=%d route=%d triggers=%d stamina=%.1f gold=%d%s"),
+        Mode ? Mode->GetRunSeed() : 0, Map ? Map->GetFloorNumber() : 0, Map ? Map->GetCurrentRoomId() : 0,
+        int32(Role), Combat.WeaponDamage, Combat.SkillDamage, Combat.SecondaryDamage, CircuitDamage,
+        Total > 0 ? 100.f * CircuitDamage / Total : 0.f, Combat.Reactions, int32(Route), RouteTriggers, StaminaSpent, Gold, *Families);
+#endif
 }
 
 void ARoguelitePlayerCharacter::LoseEventHealth(float Amount)
+{
+    LoseEventHealth(Amount, TEXT("跌落"));
+}
+
+void ARoguelitePlayerCharacter::LoseEventHealth(float Amount, const FString& Cause)
 {
     if (!bRunActive || bDead || Amount <= 0 || GetWorld()->IsPaused()) return;
     const float Lost = FMath::Min(Amount, Health);
     Health -= Lost;
     RecentDamageTime = CombatTime();
     Combat.TidalCheckAt = -1;
-    RogueExpedition::Threat(this, GetActorLocation(), TEXT("断桥机关"), TEXT("跌落"));
+    RogueExpedition::Threat(this, GetActorLocation(), TEXT("断桥机关"), Cause);
     RogueExpedition::Hit(this, 0, Lost);
     OnDamageReceived.Broadcast(0, Lost);
     if (Health > 0) return;
@@ -82,13 +112,18 @@ FString ARoguelitePlayerCharacter::GetRouteRules() const
 {
     const auto* Row = FindRouteRow(Route, Advance);
     FString Result = GetRouteReadout();
-    if (Row) Result += TEXT("\n") + Row->Description;
+    if (Row)
+    {
+        if (Advance)
+            if (const auto* Base = FindRouteRow(Route, 0)) Result += TEXT("\n基础    ") + Base->Description;
+        Result += (Advance ? TEXT("\n进阶    ") : TEXT("\n")) + Row->Description;
+    }
     if (!Row) Result += Role == ERogueliteRole::Gunner ?
         TEXT("\n精准靠手瞄爆头抢换弹时间。\n游击靠近距连射争取移速。") :
         TEXT("\n横扫同时命中多敌能回体力。\n连刺持续追击能降低闪避消耗。");
     else if (!Advance) Result += TEXT("\n下一只银箱或金箱可选择进阶。");
     Result += bChestMastery ? TEXT("\n\n已取得本局精通") : TEXT("\n\n首位区域守卫金箱授予精通。");
-    Result += Role == ERogueliteRole::Gunner ? TEXT("\n每第五发有效命中弹射 50% 伤害。") :
+    Result += Role == ERogueliteRole::Gunner ? TEXT("\n每射出五发，若第五发命中，\n向可见次目标弹射 50% 伤害。") :
         TEXT("\n长刃每三次有效攻击追加 65% 剑气。\n小刀对同一目标六连刺回 6 体力。");
     return Result;
 }
@@ -96,15 +131,16 @@ FString ARoguelitePlayerCharacter::GetRouteRules() const
 FString ARoguelitePlayerCharacter::GetVitalReadout() const
 {
     const FString Progress = Level < 10 ? FString::Printf(TEXT("经验 %d / %d"), Experience, NextLevelExperience) : TEXT("已满级");
-    return FString::Printf(TEXT("等级 %d    %s\n生命 %.1f / %.0f    护盾 %.1f / %.0f\n自然回盾等待 %.1f 秒\n体力 %.1f / %.0f    每秒回复 %.0f\n下次闪避耗 %.0f    冷却 %.1f 秒\n地面移速 %+.0f%%    拾取 %.1f 米"),
+    return FString::Printf(TEXT("等级 %d    %s\n生命 %.1f / %.0f    护盾 %.1f / %.0f\n自然回盾等待 %.1f 秒\n体力 %.1f / %.0f    每秒回复 %.0f\n下次闪避耗 %.0f    位移 %.1f 米\n持续 %.2f 秒    无敌 0.18 秒\n地面移速 %+.0f%%    拾取 %.1f 米"),
         Level, *Progress, Health, MaxHealth, Shield, MaxShield, ShieldDelay(), Stamina, MaxStamina, StaminaPerSecond,
-        GetRouteDashCost(), GetDashCooldownDuration(), GetGroundSpeedBonus() * 100.f, GetPickupRange() / 100.f);
+        GetRouteDashCost(), DashDistanceCm / 100.f, DashDurationSeconds, GetGroundSpeedBonus() * 100.f, GetPickupRange() / 100.f);
 }
 
 FString ARoguelitePlayerCharacter::GetCombatLedger() const
 {
-    FString Result = FString::Printf(TEXT("武器直击 %.1f    次级伤害 %.1f\n反应 %d 次    路线 %d 次\n爆头 %d 次    弹开 %d 次\n体力消耗 %.0f    换弹 %d 次\n\n收入 %d 金    已花 %d 金\n钱包 %d 金    本区付费箱 %d 次"),
-        Combat.WeaponDamage, Combat.SecondaryDamage, Combat.Reactions, RouteTriggers, HeadshotCount,
+    FString Result = FString::Printf(TEXT("总伤害 %.1f    武器 %.1f\n技能 %.1f    次级伤害 %.1f\n反应 %d 次    路线 %d 次\n爆头 %d 次    弹开 %d 次\n体力消耗 %.0f    换弹 %d 次\n\n收入 %d 金    已花 %d 金\n钱包 %d 金    本区付费箱 %d 次"),
+        Combat.WeaponDamage + Combat.SkillDamage + Combat.SecondaryDamage, Combat.WeaponDamage,
+        Combat.SkillDamage, Combat.SecondaryDamage, Combat.Reactions, RouteTriggers, HeadshotCount,
         DeflectedCount, StaminaSpent, ReloadCount, GoldCollected, GoldSpent, Gold, PaidPurchases);
     if (Combat.Relic == 11 || Combat.ForgeDelta)
         Result += FString::Printf(TEXT("\n锻火印本局 %+d 金"), Combat.ForgeDelta);
@@ -113,15 +149,20 @@ FString ARoguelitePlayerCharacter::GetCombatLedger() const
 
 FString ARoguelitePlayerCharacter::GetInfusionOrder() const
 {
-    FString Order;
-    for (int32 I = 0; I < 3 && Combat.Board.Order[I] >= 0; ++I)
+    return Combat.Board.DescribeOrder();
+}
+
+FString FRogueCircuitBoard::DescribeOrder() const
+{
+    FString Text;
+    for (int32 I = 0; I < 3 && Order[I] >= 0; ++I)
     {
-        if (!Order.IsEmpty()) Order += TEXT(" → ");
-        if (I == Combat.Board.Next) Order += TEXT("◆");
-        const int32 Id = Combat.Board.Order[I];
-        Order += Id == 0 ? TEXT("火") : Id == 4 ? TEXT("水") : TEXT("磁");
+        if (!Text.IsEmpty()) Text += TEXT(" → ");
+        if (I == Next) Text += TEXT("◆");
+        const int32 Id = Order[I];
+        Text += Id == 0 ? TEXT("火") : Id == 4 ? TEXT("水") : TEXT("磁");
     }
-    return Order;
+    return Text;
 }
 
 FString ARoguelitePlayerCharacter::GetBuildReadout() const
@@ -212,11 +253,11 @@ void ARoguelitePlayerCharacter::SerializeExpedition(FArchive& Ar)
 void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
 {
     const bool bLoad = Ar.IsLoading();
-    constexpr uint32 Header = 0x43554232;
+    constexpr uint32 PreviousHeader = 0x43554232, Header = 0x43554233;
     uint32 Magic = Header;
     uint8 SavedRole = uint8(Role);
     Ar << Magic << SavedRole;
-    if (Ar.IsError() || Magic != Header || SavedRole != uint8(Role)) { Ar.SetError(); return; }
+    if (Ar.IsError() || (Magic != Header && Magic != PreviousHeader) || SavedRole != uint8(Role)) { Ar.SetError(); return; }
     if (bLoad) Combat = FRogueCombatState();
     const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.;
     auto Timer = [&](auto& Value)
@@ -255,7 +296,27 @@ void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
     {
         float Age = FMath::Clamp(float(Now) - T, 0.f, 1.f);
         Ar << Age;
+        if (!FMath::IsFinite(Age) || Age < 0.f || Age > 1.f) { Ar.SetError(); return; }
         if (bLoad) T = float(Now) - Age;
+    }
+    // CUB2 ended after the two rolling charge ages. Its historical totals
+    // remain available, without inventing a weapon or source distribution.
+    if (Magic == Header)
+    {
+        Ar << Combat.SkillDamage << Combat.HeadshotDamage << Combat.MasteryShots;
+        for (float& Amount : Combat.SecondaryBySource) Ar << Amount;
+        for (FRogueWeaponRecord& Row : Combat.Weapons)
+            Ar << Row.Attempts << Row.Landed << Row.Headshots << Row.Reloads << Row.Interrupted
+               << Row.ExposedHits << Row.Damage << Row.ReloadSeconds;
+        bool bSpent = Combat.CalibrationAt == -2.f;
+        Ar << bSpent;
+        Timer(Combat.CalibrationAt);
+        if (bLoad && bSpent) Combat.CalibrationAt = -2.f;
+    }
+    else
+    {
+        Combat.SecondaryBySource[int32(ERogueSecondary::Other)] = Combat.SecondaryDamage;
+        Combat.MasteryShots = bChestMastery && Role == ERogueliteRole::Gunner ? AttackSequence : 0;
     }
     if (!bLoad) return;
     const int32 Offset = Role == ERogueliteRole::Swordfighter ? 0 : 3;
@@ -274,7 +335,14 @@ void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
         Gold >= 0 && GoldCollected >= 0 && GoldSpent >= 0 && InBounds(MaxHealth, 10000) && InBounds(Health, MaxHealth) &&
         InBounds(MaxShield, 10000) && InBounds(Shield, MaxShield) && InBounds(MaxStamina, 125.f) && InBounds(Stamina, MaxStamina) &&
         InBounds(ReloadRemaining, 3.f) && InBounds(Combat.ReloadLength, 3.f) && InBounds(ShieldPerSecond, 10.f) &&
-        InBounds(Combat.WeaponDamage, 1.e9f) && InBounds(Combat.SecondaryDamage, 1.e9f);
+        InBounds(Combat.WeaponDamage, 1.e9f) && InBounds(Combat.SecondaryDamage, 1.e9f) &&
+        InBounds(Combat.SkillDamage, 1.e9f) && InBounds(Combat.HeadshotDamage, Combat.WeaponDamage) &&
+        Combat.MasteryShots >= 0 && Combat.MasteryShots <= AttackSequence;
+    for (float Damage : Combat.SecondaryBySource) bValid &= InBounds(Damage, 1.e9f);
+    for (const FRogueWeaponRecord& Row : Combat.Weapons)
+        bValid &= Row.Attempts >= 0 && Row.Attempts <= AttackSequence && Row.Landed >= 0 && Row.Landed <= Row.Attempts &&
+            Row.Headshots >= 0 && Row.Reloads >= 0 && Row.Interrupted >= 0 && Row.ExposedHits >= 0 &&
+            InBounds(Row.Damage, 1.e9f) && InBounds(Row.ReloadSeconds, 1.e8f);
     for (int32 I = 0; I < 6; ++I)
         bValid &= Combat.Variants[I] >= 0 && Combat.Variants[I] <= 2 && StoredMagazines[I] >= 0 && StoredMagazines[I] <= 24;
     if (!bValid) { Ar.SetError(); return; }
