@@ -431,8 +431,9 @@ bool FRogueFighterPerformanceTest::RunTest(const FString&)
     auto* Support = FindObjectFast<UStaticMeshComponent>(P,TEXT("FighterHandL"));
     auto* Foot = FindObjectFast<UStaticMeshComponent>(P,TEXT("FighterFootR"));
     auto* Knee = FindObjectFast<UStaticMeshComponent>(P,TEXT("RightKnee"));
+    auto* Hip = FindObjectFast<UStaticMeshComponent>(P,TEXT("FighterHip"));
     auto* Action = FindObjectFast<UStaticMeshComponent>(P,TEXT("WeaponGuard"));
-    if (!TestTrue(TEXT("articulated puppet and fixed assembly"),Trim && Hand && Support && Foot && Knee && Action)) return false;
+    if (!TestTrue(TEXT("articulated puppet and fixed assembly"),Trim && Hand && Support && Foot && Knee && Hip && Action)) return false;
     const int32 StartingComponents = P->GetComponents().Num();
     TSet<FString> Silhouettes;
     auto Shape = [&]()
@@ -465,8 +466,73 @@ bool FRogueFighterPerformanceTest::RunTest(const FString&)
                 !Trim->CanEverAffectNavigation() && Trim->GetCollisionEnabled()==ECollisionEnabled::NoCollision &&
                 Trim->GetMaterial(0) && Trim->GetMaterial(0)->GetName()==TEXT("M_OutpostVoxel") &&
                 Trim->GetComponentTransform().Equals(P->WeaponMesh->GetComponentTransform(),.001));
+            if (Family == 1 || Family == 2)
+            {
+                // The actual tips and grip anchors, in centimetres, from
+                // the authored knife and katana. Viewed from behind the
+                // short blade must clear the right elbow, the long one
+                // must extend past the opposite shoulder.
+                const FVector Tip = Family == 1 ? FVector(2.7,0,34) : FVector(-8.1,0,97);
+                const FVector Anchor = Family == 1 ? FVector(16,34,2) : FVector(35,-11,-10);
+                auto VisibleAtRest = [&]()
+                {
+                    const FTransform Pose = P->WeaponMesh->GetComponentTransform().GetRelativeTransform(P->GetActorTransform());
+                    const FVector Point = Pose.TransformPosition(Tip);
+                    return Pose.GetLocation().Equals(Anchor,.01) &&
+                        (Family == 1 ? Point.Y > 57. && Point.Z > 5. : Point.Y < -73. && Point.Z > 34.);
+                };
+                auto BladeClear = [&]()
+                {
+                    const FTransform Blade = P->WeaponMesh->GetComponentTransform();
+                    const FTransform Chest = P->BodyMesh->GetComponentTransform();
+                    for (int32 Part = 1; Part <= 10; ++Part)
+                    {
+                        const FVector At = Blade.TransformPosition(Tip*(Part*.1));
+                        const FVector C = Chest.InverseTransformPositionNoScale(At);
+                        if (FMath::Abs(C.X)<26. && FMath::Abs(C.Y)<21. && FMath::Abs(C.Z)<32.5) return false;
+                        if (FMath::Abs(C.X)<13.5 && FMath::Abs(FMath::Abs(C.Y)-27.)<11. &&
+                            FMath::Abs(C.Z-20.)<9.5) return false;
+                    }
+                    return true;
+                };
+                TestTrue(Label + TEXT(" projects beyond the coat from the original grip"), VisibleAtRest() && BladeClear());
+                P->GetCharacterMovement()->Velocity = P->GetActorForwardVector() * 600.;
+                bool Running = true;
+                for (int32 Frame=0; Frame<16; ++Frame)
+                {
+                    P->UpdateFighterVisuals(1.f/30.f);
+                    Running &= VisibleAtRest() && BladeClear();
+                }
+                P->GetCharacterMovement()->Velocity = FVector::ZeroVector;
+                TestTrue(Label + TEXT(" keeps the blade visible throughout a stride"), Running);
+                // Sample the actual draw, skill slash and guard poses with
+                // only the presentation clock advanced. No attack is sent.
+                bool Clear = true;
+                const float Time = P->CombatTime();
+                for (int32 Frame=0; Frame<=16; ++Frame)
+                {
+                    P->Combat.SwitchReadyAt = Time + .15f*(1.f-Frame/16.f);
+                    P->UpdateFighterVisuals(0);
+                    Clear &= BladeClear();
+                }
+                for (int32 Frame=0; Frame<=16; ++Frame)
+                {
+                    P->Combat.SkillStarted = Time - Frame*.025f;
+                    P->UpdateFighterVisuals(0);
+                    Clear &= BladeClear();
+                }
+                P->Combat.SkillStarted = -100.f;
+                P->Combat.ParryUntil = Time+.1f;
+                P->UpdateFighterVisuals(0);
+                Clear &= BladeClear();
+                P->Combat.ParryUntil = -1.f;
+                P->UpdateFighterVisuals(0);
+                TestTrue(Label + TEXT(" clears the breastplate and pauldrons through draw, slash and guard"),
+                    Clear && VisibleAtRest());
+            }
             const FVector RestFoot = Foot->GetRelativeLocation();
             const FVector RestKnee = Knee->GetRelativeLocation();
+            const FVector RestHip = Hip->GetRelativeLocation();
             if (Family<3)
             {
                 P->BeginSwordSwing(FVector::ForwardVector);
@@ -476,10 +542,28 @@ bool FRogueFighterPerformanceTest::RunTest(const FString&)
                     P->UpdateSwordAnimation(Seconds);
                     P->UpdateFighterVisuals(Seconds);
                 };
-                Move(P->SwordCycleDuration * (P->ActiveStart+P->ActiveEnd) * .5f);
-                TestTrue(Label + TEXT(" lead knee and foot travel into the committed swing"),
-                    Foot->GetRelativeLocation().X>RestFoot.X+4. && Knee->GetRelativeLocation().X>RestKnee.X+1. &&
-                    P->WeaponMesh->GetUpVector().X>.97);
+                const float ContactAt = P->SwordCycleDuration * (P->ActiveStart+P->ActiveEnd) * .5f;
+                const float LiftAt = Family == 0 ? P->SwordCycleDuration * P->ActiveStart * .45f : 0.f;
+                if (Family == 0)
+                {
+                    Move(LiftAt);
+                    TestTrue(Label + TEXT(" lifts the front boot before contact"),
+                        Foot->GetRelativeLocation().Z > RestFoot.Z + 4. && P->GetSwordCyclePhase() < P->ActiveStart);
+                }
+                Move(ContactAt-LiftAt);
+                const FVector Step = Foot->GetRelativeLocation() - RestFoot;
+                const FVector Lead = Knee->GetRelativeLocation() - RestKnee;
+                TestTrue(FString::Printf(TEXT("%s lead foot advances (dx=%.2f cm)"), *Label, Step.X),
+                    Step.X > (Family == 0 ? 17. : 4.));
+                TestTrue(FString::Printf(TEXT("%s lead knee advances (dx=%.2f cm)"), *Label, Lead.X),
+                    Lead.X > (Family == 0 ? 3. : 1.));
+                TestTrue(Label + TEXT(" blade points through contact"), P->WeaponMesh->GetUpVector().X > .97);
+                if (Family == 0)
+                {
+                    const FVector Shift = Hip->GetRelativeLocation() - RestHip;
+                    TestTrue(FString::Printf(TEXT("%s bears weight on planted foot (hip=%.2f,%.2f footZ=%.2f cm)"),
+                        *Label, Shift.X, Shift.Z, Step.Z), Shift.X > 1. && Shift.Z < -1.5 && FMath::Abs(Step.Z) < .1);
+                }
                 if (Family != 1)
                 {
                     const FVector Pommel = P->WeaponMesh->GetComponentLocation() -

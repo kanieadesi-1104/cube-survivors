@@ -244,7 +244,14 @@ void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
     const float Speed = GetVelocity().Size2D();
     const float Run = FMath::Clamp(Speed / 650, 0.0f, 1.0f);
     const bool Air = GetCharacterMovement()->IsFalling();
+    // Each foot touches down on a zero crossing. Follow the animated
+    // stride, even at walking speed. Landing already has its own contact.
+    const int32 PreviousStep=FMath::FloorToInt(LocomotionPhase/PI);
     if (!bDead) LocomotionPhase += DeltaSeconds * Speed * .022f;
+    const int32 NewStep=FMath::FloorToInt(LocomotionPhase/PI);
+    if (NewStep!=PreviousStep && Speed>65.f && !Air && Now-LandingTime>.14f &&
+        GetCharacterMovement()->IsMovingOnGround())
+        FootContact((NewStep&1)!=0,false,Speed,GetCharacterMovement()->CurrentFloor.HitResult.GetActor());
     const float Gait = FMath::Sin(LocomotionPhase) * Run;
     const FVector LocalTravel = GetActorTransform().InverseTransformVectorNoScale(GetVelocity()).GetSafeNormal2D();
     if (bDead) DeathVisualElapsed = FMath::Min(DeathVisualElapsed + DeltaSeconds, 1.f);
@@ -358,8 +365,11 @@ void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
     Place(VisorFrame, HeadAt + HeadRotation.RotateVector(FVector(18.2,0,2)), FVector(.022f,.39f,.15f), HeadRotation);
     Place(Crest, HeadAt + HeadRotation.RotateVector(Gun ? FVector(14,0,18) : FVector(-3, 0, 20)),
         Gun ? FVector(.20f,.42f,.035f) : FVector(.32f,.085f,.085f), HeadRotation);
-    const FVector Waist = (StockPose + WeightShift) * .46 +
-        FVector(0, 0, -36 + Bob - Land * 4 - Slide * 16 - Fall * 25 - Reach * 6 - Fracture * 3);
+    // The shoulder turn keeps both hands on the greatsword. Let the pelvis
+    // settle over the planted leg independently so its knee stays bent.
+    const float Transfer = bHeavy && !Air ? Plant : 0.f;
+    const FVector Waist = (StockPose + WeightShift) * .46 + CutDirection * (5.f * Transfer) +
+        FVector(0, 0, -36 + Bob - Land * 4 - Slide * 16 - Fall * 25 - Reach * 6 - Fracture * 3 - Transfer * 4);
     const FRotator BeltRotation(0, TorsoRotation.Yaw * .42f, Gait * -2.4f);
     Place(Hip, Waist, FVector(.39f, .38f, .16f), BeltRotation);
     Place(Buckle, Waist + BeltRotation.RotateVector(FVector(20,0,1)), FVector(.04f,.125f,.10f), BeltRotation);

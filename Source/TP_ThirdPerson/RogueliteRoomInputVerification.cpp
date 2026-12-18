@@ -186,6 +186,12 @@ bool ARogueliteDungeonVerification::PlanInputDetour(int32 SourceRoom)
 void ARogueliteDungeonVerification::RoomInputTick(double Now)
 {
     if (Now - Started < .8) return;
+    if (Weapons.bAdaptive && (!JourneyInput.Weapons.bEnabled || !JourneyInput.bEnabled))
+    {
+        FinishRoomInput(false, TEXT("weapontactics requires weaponinput and journeyinput or padinput"));
+        return;
+    }
+    if (Weapons.Room.Id != INDEX_NONE) ObserveWeaponRoom();
     if (JourneyInput.Weapons.bEnabled && !JourneyInput.bEnabled)
     {
         FinishRoomInput(false, TEXT("weaponinput requires journeyinput or padinput"));
@@ -457,6 +463,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
         Move(FVector::ZeroVector);
         if (Room.State != ERogueliteRoomState::Combat) return;
         Phase = 2;
+        if (JourneyInput.Weapons.bEnabled) BeginWeaponRoom();
         if (Detour && Floor == 1 && (DetourStep == EDetour::ToBattle || DetourStep == EDetour::ToMain))
         {
             if (Dungeon->GetCurrentRoomId()!=Destination || Dungeon->GetActiveRoomId()!=Destination || Dungeon->GetClearedMainRooms()!=1)
@@ -497,6 +504,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
                 FVector Wedge;
                 if (Mode->GetBoss()->GetWedgeTarget(Wedge))
                 {
+                    if (Weapons.Active()) ReleaseWeaponSight();
                     Key(EKeys::RightMouseButton,false);Key(EKeys::LeftMouseButton,false);
                     if (Mode->GetBoss()->IsWithinWedge())
                     {

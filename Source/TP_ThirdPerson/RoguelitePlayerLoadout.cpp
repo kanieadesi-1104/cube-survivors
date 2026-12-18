@@ -456,9 +456,9 @@ void ARoguelitePlayerCharacter::UpdateRoleVisuals()
 	if (UStaticMesh* Model = LoadObject<UStaticMesh>(nullptr, *Path)) WeaponMesh->SetStaticMesh(Model);
 	else UE_LOG(LogTemp, Error, TEXT("Missing equipped weapon asset %s"), *Path);
 	const bool bMelee = WeaponIndex < 3;
-	// The greatsword rests outside the right pauldron. The active sweep
-	// keeps its independent orientation and unchanged contact origin.
-	const FRotator Rest = WeaponIndex == 1 ? FRotator(-48, 8, -42) : WeaponIndex == 2 ? FRotator(-72, -14, 6) : FRotator(-25, 64, 14);
+	// Present the short blade outside the right elbow and the katana
+	// diagonally to the left. Keep the grip and active sweep independent.
+	const FRotator Rest = WeaponIndex == 1 ? FRotator(-62, 112, -40) : WeaponIndex == 2 ? FRotator(-58, -88, -14) : FRotator(-25, 64, 14);
 	SwordRestTransform = FTransform(bMelee ? Rest : FRotator::ZeroRotator);
 	WeaponMesh->SetRelativeTransform(SwordRestTransform);
 	SwordPivot->SetRelativeLocation(bMelee ? GetBladeGripRest() : FVector(22, 20, 18));

@@ -139,6 +139,13 @@ void ARogueliteDungeonVerification::Key(FKey Code, bool Down)
     {
         // Do not pound an empty magazine or press reload every frame of
         // a dodge. Camp practice and the independent baseline are unchanged.
+        if (Code == EKeys::R && Weapons.Active())
+        {
+            // A cycle can briefly put an empty intermediate weapon in
+            // hand. Finish the requested switch before deciding to reload.
+            if (Weapons.Requested!=INDEX_NONE && Weapons.Requested!=Player->GetWeaponIndex()) return;
+            if (GetWorld()->GetTimeSeconds()<Weapons.NextReload) return;
+        }
         if (Code == EKeys::R && (!Player->CanStartReload() ||
             (JourneyInput.bPad && !Player->GetNearbyPrompt().IsEmpty()))) return;
         if (Code == EKeys::LeftMouseButton && (Player->IsDashing() || Player->IsReloading() ||
@@ -159,6 +166,7 @@ void ARogueliteDungeonVerification::Key(FKey Code, bool Down)
         ++JourneyInput.Keys;
         JourneyInput.AimKeys += int32(Code == EKeys::RightMouseButton);
         JourneyInput.ReloadKeys += int32(Code == EKeys::R);
+        if (Code == EKeys::R && Weapons.Active()) Weapons.NextReload = GetWorld()->GetTimeSeconds() + .25;
         JourneyInput.Cycles += int32(Code == EKeys::Q);
     }
     PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), Physical,
@@ -400,7 +408,19 @@ void ARogueliteDungeonVerification::Combat()
             const float D = FVector::Dist2D(It->GetActorLocation(), Player->GetActorLocation());
             if (D < Distance) { Distance = D; Target = *It; }
         }
-    if (!Target) { if (WantedRoute) Key(EKeys::RightMouseButton, false); Key(EKeys::LeftMouseButton, false); Move(FVector::ZeroVector); return; }
+    if (!Target)
+    {
+        if (Weapons.Active())
+        {
+            ReleaseWeaponSight();
+            if (JourneyInput.bGunner && Player->GetPrecisionReadySeconds()>0.f && !Player->IsBurstActive() &&
+                (!JourneyInput.bPad || Player->GetNearbyPrompt().IsEmpty())) Pulse(EKeys::R);
+        }
+        if (WantedRoute) Key(EKeys::RightMouseButton, false);
+        Key(EKeys::LeftMouseButton, false);
+        Move(FVector::ZeroVector);
+        return;
+    }
     bSawBoss |= Target->IsGuard();
     const bool DefensiveInput = JourneyInput.bEnabled || FParse::Param(FCommandLine::Get(), TEXT("v8defense"));
     const FVector Toward = (Target->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D();
@@ -422,9 +442,22 @@ void ARogueliteDungeonVerification::Combat()
             Stats.Attempts, Stats.Landed, Stats.Damage);
     }
     if (JourneyInput.Precision.Required() && TryPrecisionInput(*Target, Distance, bAvoiding)) return;
-    if (bAvoiding) return;
+    if (bAvoiding)
+    {
+        if (Weapons.Active()) ReleaseWeaponSight();
+        return;
+    }
     if (JourneyInput.Weapons.Required() && TryWeaponInput()) return;
-    if (AbilityInput.bEnabled && TryAbilityInput(*Target, Distance)) return;
+    if (AbilityInput.bEnabled && TryAbilityInput(*Target, Distance))
+    {
+        if (Weapons.Active())
+        {
+            ReleaseWeaponSight();
+            Key(EKeys::LeftMouseButton,false);
+        }
+        return;
+    }
+    if (Weapons.Active() && DriveWeaponTactics(*Target,Distance)) return;
     if (Gunner)
     {
         const float Time = GetWorld()->GetTimeSeconds();
@@ -458,7 +491,8 @@ void ARogueliteDungeonVerification::Combat()
         const bool ClearMuzzle = Muzzle && !GetWorld()->LineTraceSingleByChannel(Clearance, Here + FVector(0, 0, 25), Muzzle->GetComponentLocation(), ECC_Visibility, Query)
             && HasShot(Muzzle->GetComponentLocation());
         const bool BodyRange = FParse::Param(FCommandLine::Get(),TEXT("v6bodyrange")) && Player->GetRoute() == ERogueRoute::Precision;
-        const bool ClearAim = ClearMuzzle && (BodyRange || Player->GetCombatTarget() == Target);
+        const bool ClearAim = ClearMuzzle && (BodyRange || Player->GetCombatTarget() == Target) &&
+            (!Weapons.Active() || !Player->IsManualAiming());
         const bool SafeStation = InRoom(Here) && !InWarning(Here) && Distance >= (BodyRange ? 780 : 440) && Distance <= (BodyRange ? 1600 : 710) && ClearAim;
         if (SafeStation) { Move(FVector::ZeroVector); NextGunnerPlan = 0; }
         else
@@ -537,6 +571,13 @@ void ARogueliteDungeonVerification::Combat()
             }
             if (Player->GetMagazineAmmo() <= Player->GetMagazineCapacity() - 3 && Aim && !Player->IsReloading())
                 Pulse(EKeys::R);
+        }
+        if (Weapons.Active() && Player->GetWeaponIndex()==4)
+        {
+            // The game, not a per-frame tap loop, supplies the SMG cadence.
+            Key(EKeys::LeftMouseButton, ClearAim && Distance <= 700.f && !Player->IsManualAiming() &&
+                !Player->IsReloading() && !Player->IsDashing() && Player->Combat.SwitchReadyAt<=Time);
+            return;
         }
         if (ClearAim && BodyShotClear && Distance <= (BodyRange ? 1900 : 1100) && Time >= NextAttackAt && Player->GetAttackCooldownRemaining() <= .001f)
         {
@@ -985,6 +1026,7 @@ void ARogueliteDungeonVerification::Tick(float DeltaSeconds)
         JourneyInput.Branch.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("branchinput"));
         JourneyInput.Precision.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("precisioninput"));
         JourneyInput.Weapons.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("weaponinput"));
+        Weapons.bAdaptive = FParse::Param(FCommandLine::Get(), TEXT("weapontactics"));
     }
     PC = Cast<ARoguelitePlayerController>(UGameplayStatics::GetPlayerController(this, 0));
     Player = PC ? Cast<ARoguelitePlayerCharacter>(PC->GetPawn()) : nullptr;

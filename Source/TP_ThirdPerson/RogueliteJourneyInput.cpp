@@ -67,6 +67,7 @@ void ARogueliteDungeonVerification::JourneyAdvance(FRogueJourneyInput::EStep Nex
 void ARogueliteDungeonVerification::JourneyFail(const TCHAR* Reason)
 {
     const auto& Probe = JourneyInput;
+    if (Probe.Weapons.bEnabled) LogWeaponFailure(Reason);
     const auto Page = PC ? PC->Page : nullptr;
     const FRotator Aim = Probe.View.Get(FRotator::ZeroRotator);
     UE_LOG(LogTemp, Error, TEXT("JOURNEY_INPUT FAIL reason=%s device=%s step=%d seconds=%.2f page=%s focus=%d floor=%d room=%d phase=%d loc=%s velocity=%s camera=%s desired=%s stick=%s look=%s invalid=%d"),
@@ -126,6 +127,11 @@ void ARogueliteDungeonVerification::JourneyEndCombat()
             Probe.Device(), Probe.Precision.Attempts, Probe.Precision.Shots, Probe.Precision.Interrupts,
             Player->GetRouteTriggers(), Player->GetRouteUses());
         JourneyFail(TEXT("incomplete-manual-precision-reload"));
+        return;
+    }
+    if (Probe.Weapons.bEnabled && !ReportWeaponComparison())
+    {
+        JourneyFail(TEXT("incomplete-weapon-comparison"));
         return;
     }
     if (!Abilities || !Mode->DidWin() || LastInputLockedWedges != 3 || InputBosses != 3 ||
@@ -207,6 +213,11 @@ void ARogueliteDungeonVerification::JourneyTick(double Now, float DeltaSeconds)
         UE_LOG(LogTemp, Display, TEXT("JOURNEY_INPUT RETURN new_world=1 clean_camp=1 cold_read=1 history=%d depth=%d wins=%d record=%s"),
             Cold.History.Num(), Cold.MaxDepth, Cold.Wins, *Probe.Record.ToString());
         JourneyFinish(nullptr);
+        return;
+    }
+    if (Probe.Step == Step::FirstRun && Weapons.bAdaptive && !Probe.Weapons.bEnabled)
+    {
+        JourneyFail(TEXT("weapontactics-requires-weaponinput"));
         return;
     }
     if (Probe.Step == Step::FirstRun && Probe.Precision.bEnabled && !Probe.bGunner)

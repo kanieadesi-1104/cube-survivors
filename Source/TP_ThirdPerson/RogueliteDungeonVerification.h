@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "InputCoreTypes.h"
 #include "RogueliteJourneyInput.h"
+#include "RogueliteJourneyInputTactics.h"
 #include "RogueliteDungeonVerification.generated.h"
 class ARogueliteDungeon;
 class ARoguelitePlayerController;
@@ -55,6 +56,18 @@ private:
     bool JourneyChoice(double Now);
     bool JourneyBranch(double Now);
     bool TryWeaponInput();
+    FRogueWeaponComparison Weapons;
+    void BeginWeaponRoom();
+    void ObserveWeaponRoom();
+    void ObserveWeaponContacts(int32 Slot, double Now);
+    void FinishWeaponRoom();
+    bool ReportWeaponComparison() const;
+    void LogWeaponFailure(const TCHAR* Reason) const;
+    bool DriveWeaponTactics(ARogueliteEnemy& Target, float Distance);
+    bool DriveRifleSight(ARogueliteEnemy& Target, float Distance);
+    void ReleaseWeaponSight();
+    int32 SelectTacticalFamily(const ARogueliteEnemy& Target, float Distance) const;
+    bool CycleTacticalWeapon(double Now, int32 Desired, float Distance);
     void ObservePrecisionInput();
     bool TryPrecisionInput(ARogueliteEnemy& Target, float Distance, bool bAvoiding);
     void RetryPrecisionInput(const TCHAR* Reason);
