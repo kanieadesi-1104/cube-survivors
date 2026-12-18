@@ -17,6 +17,8 @@ param(
     [switch]$MenuKeys,
     [switch]$RegionAudit,
     [switch]$EventAudit,
+    [switch]$StoryFrames,
+    [switch]$WeaponPortraits,
     [switch]$Detour,
     [switch]$BranchInput,
     [switch]$PrecisionInput,
@@ -68,6 +70,14 @@ if ($KnifeFixture) {
     $role = 'Knife'
 }
 $name = "$Suite-$Seed-$role-$display"
+if ($StoryFrames) {
+    if (!$RegionAudit -or $EventAudit -or $Suite -ne 'Campaign' -or !$Rendered) { throw 'Use StoryFrames with Campaign -RegionAudit -Rendered.' }
+    $name += '-Stories'
+}
+if ($WeaponPortraits) {
+    if ($Suite -ne 'Weapons' -or !$Rendered) { throw 'Use WeaponPortraits with Weapons -Rendered.' }
+    $name += '-Portraits'
+}
 if ($FullInput) { $name += '-Full' }
 if ($PadInput) { $name += '-PadInput' }
 elseif ($JourneyInput) { $name += '-JourneyInput' }
@@ -125,7 +135,7 @@ $settings = @{
 }[$Suite]
 $log = Join-Path $out "$name.log"
 if (Test-Path -LiteralPath $log) { throw "Existing evidence at $log. Use a new Report directory." }
-if ($JourneyInput -and (Test-Path -LiteralPath (Join-Path $out ($name+'-Profile')))) {
+if (($JourneyInput -or $WeaponPortraits -or $StoryFrames) -and (Test-Path -LiteralPath (Join-Path $out ($name+'-Profile')))) {
     throw 'The input campaign requires an unused profile directory. Choose a new Report directory.'
 }
 $binaryHash = (Get-FileHash -LiteralPath $Executable).Hash
@@ -155,6 +165,8 @@ if ($RegionAudit) {
     if ($Suite -ne 'Campaign') {throw 'RegionAudit runs with the Campaign suite.'}
     $arguments += '-v7audit'
 }
+if ($StoryFrames) { $arguments += '-storyframes' }
+if ($WeaponPortraits) { $arguments += '-weaponportraits' }
 if ($EventAudit) { $arguments += '-eventaudit' }
 if ($Detour) { $arguments += '-v7detour' }
 if ($MenuKeys) { $arguments += '-v6menukeys' }
@@ -171,12 +183,14 @@ if ($Fps) { $arguments += "-ExecCmds=`"t.MaxFPS $Fps`"" }
 if ($Fallback) { $arguments += '-fallbackmap' }
 if ($Rendered) {
     $captures = Join-Path $out "$name-Images"
+    if (($WeaponPortraits -or $StoryFrames) -and (Test-Path -LiteralPath $captures)) { throw "Existing capture directory: $captures" }
+    $arguments += '-ForceRes'
     $arguments += @('-RenderOffScreen','-windowed','-ResX=1280','-ResY=720',"-capturefolder=`"$captures`"")
 } else { $arguments += '-nullrhi' }
 if ($EventAudit -and $Rendered) { $eventLaunchUtc = [DateTime]::UtcNow }
 $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$timeout = if ($BranchInput) { 2540 } elseif ($JourneyInput) { 2170 } elseif ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
+$timeout = if ($StoryFrames) { 410 } elseif ($WeaponPortraits) { 255 } elseif ($BranchInput) { 2540 } elseif ($JourneyInput) { 2170 } elseif ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
 $timedOut = !$process.WaitForExit(1000 * $timeout)
 if ($timedOut) { $process.Kill(); $process.WaitForExit() }
 $content = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw -Encoding UTF8 } else { '' }
@@ -286,6 +300,55 @@ if ($JourneyInput) {
         $result.Failures += "Incomplete $device journey evidence. Missing counters [$($missing -join ', ')]."
         $result.Failures += @([regex]::Matches($content,'JOURNEY_INPUT FAIL [^\r\n]*') | ForEach-Object Value)
     }
+}
+if ($WeaponPortraits -or $StoryFrames) {
+    Add-Type -AssemblyName System.Drawing
+    $checks=@()
+    $files=@()
+    $issues=@()
+    if ($WeaponPortraits) {
+        foreach ($family in 0..5) {
+            foreach ($form in 0..2) {
+                $file="weapon-f$family-v$form.png"
+                $files+=$file
+                $escaped=[regex]::Escape($file)
+                $frames=[regex]::Matches($content,"WEAPON_PORTRAIT SAVED family=$family variant=$form action=[a-zA-Z_-]+ file=$escaped pixels=([\d\.]+)")
+                if ($frames.Count -ne 1 -or [double]$frames[0].Groups[1].Value -lt 28) {
+                    $issues+="No unique usable pose for $file"
+                }
+            }
+        }
+        if ($content -notmatch 'WEAPON_PORTRAIT COMPLETE saved=18 families=6 actions=18\b') {
+            $issues+='Weapon coverage is incomplete.'
+        }
+    } else {
+        foreach ($floor in 1..3) {
+            foreach ($room in 0,7,3) {
+                $files+="floor-$floor-room-$room-story.png"
+                if ([regex]::Matches($content,"STORY_MEDIA floor=$floor room=$room\b").Count -ne 1) {
+                    $issues+="Missing story landmark on floor $floor room $room"
+                }
+            }
+            $files+="floor-$floor-room-7-notes.png"
+        }
+        if ($content -notmatch 'STORY_COVERAGE exhibits=9/9 notes=3/3\b') { $issues+='Story captures are incomplete.' }
+    }
+    foreach ($file in $files) {
+        $photo=Join-Path $captures $file
+        $bmp=$null
+        try {
+            $bmp=[Drawing.Image]::FromFile($photo)
+            if ($bmp.Width -ne 1280 -or $bmp.Height -ne 720) { $issues+="Dimensions do not match: $file" }
+            $checks+=[pscustomobject]@{File=$file;SHA256=(Get-FileHash -LiteralPath $photo).Hash}
+        } catch { $issues+="Unreadable capture $file" }
+        finally { if ($null -ne $bmp) { $bmp.Dispose() } }
+    }
+    $result['SceneDirectory']=$captures
+    $result['ArtProof']=$checks
+    if (@($checks.SHA256 | Sort-Object -Unique).Count -ne $files.Count) {
+        $issues+='Missing or duplicate rendered pose.'
+    }
+    if ($issues.Count) { $result.Failures+=$issues; $result.Passed=$passed=$false }
 }
 if ($RegionAudit -or $EventAudit) {
     $sweep = [regex]::Match($content,'REGION_V7 live maps ordinary_and_elite=30 links=(\d+) slopes=(\d+)')

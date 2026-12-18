@@ -72,6 +72,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
 #if !UE_BUILD_SHIPPING
+    if (FParse::Param(FCommandLine::Get(),TEXT("speciesaudit"))) { TickPracticeAudit(); return; }
     int32 Process=INDEX_NONE;
     if (FParse::Value(FCommandLine::Get(),TEXT("interfaceaudit="),Process))
     {
@@ -147,7 +148,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             {
                 PC->SetControlRotation(FRotator(-15,0,0));
                 Hero->SetActorRotation(FRotator::ZeroRotator);
-                Next(54);
+                Next(bEnding?114:54);
             }
             else Next(Phase+1);
         }
@@ -256,6 +257,69 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Check(Journey->Profile.Setup.Role==int32(ChosenRole) && Journey->Profile.Setup.Weapon[int32(ChosenRole)]==Hero->GetWeaponIndex(),
             TEXT("rack and departure loadout agree"));
         Next(60);break;
+    case 114:
+    {
+        const int32 Other=1-int32(ChosenRole);
+        RogueUI::Workshop(*PC,Other*9);
+        Check(PC->Page && PC->Page->Focus==Other*9 && PC->Page->WeaponSketch.Num()==18,
+            TEXT("workshop offers schematics for all eighteen usable forms"));
+        Shot(TEXT("workshop-other")); Next(115,.42); break;
+    }
+    case 115:
+        PC->FocusPage(17);
+        Shot(TEXT("workshop-rifle")); Next(116,.42); break;
+    case 116:
+        PC->FocusPage(4);
+        Shot(TEXT("workshop-dagger")); Next(117,.42); break;
+    case 117:
+        PC->FocusPage((1-int32(ChosenRole))*9); TapJourney(EKeys::Enter);
+        if (!PC->Page || PC->Page->Focus!=1 || !PC->Page->Items.IsValidIndex(1))
+        { Check(false,TEXT("workshop could not open the known family")); Next(99);break; }
+        Check(PC->Page->Items[1].bEnabled,TEXT("the basic weapon is free to try"));
+        TapJourney(EKeys::Enter); Next(118,.75); break;
+    case 118:
+        Check(PC->IsGameplayInputAllowed() && Hero->IsTryingWeapon() && Hero->GetRole()!=ChosenRole &&
+            Journey->Profile.Setup.Role==int32(ChosenRole) && Journey->CampRole==ChosenRole,
+            TEXT("cross-role tryout only changes the practice body"));
+        Place(*Hero,ARogueliteCamp::Origin()+FVector(830,0,0));
+        Key(*PC,EKeys::E,true); Next(119,.47); break;
+    case 119:
+        Key(*PC,EKeys::E,false);
+        if (!PC->Page || PC->Page->Title!=TEXT("结束试用并出发？"))
+        { Check(false,TEXT("gate bypassed tryout confirmation")); Next(99);break; }
+        Check(Mode->IsInCamp() && PC->Page->Focus==0 && PC->IsPaused(),
+            TEXT("gate offers to retain the trial and shows the stored loadout"));
+        Shot(TEXT("trial-gate")); Next(120,.42); break;
+    case 120:
+        TapJourney(EKeys::Escape);
+        Check(Mode->IsInCamp() && Hero->IsTryingWeapon() && PC->IsGameplayInputAllowed(),
+            TEXT("cancelling departure keeps the trial in progress"));
+        Next(121,.4); break;
+    case 121:
+        Key(*PC,EKeys::E,true); Next(122,.44); break;
+    case 122:
+        Key(*PC,EKeys::E,false);
+        if (!PC->Page || PC->Page->Title!=TEXT("结束试用并出发？"))
+        { Check(false,TEXT("gate confirmation did not reopen")); Next(99);break; }
+        PC->FocusPage(1); TapJourney(EKeys::Enter); Next(8,1); break;
+    case 123:
+    {
+        FVector At=FVector::ZeroVector;
+        if (!Dungeon->GetStoryAnchor(0,At)) {Check(false,TEXT("missing entry note"));Next(99);break;}
+        At.Z=Dungeon->GetRooms()[0].Center.Z;
+        const auto Toward=(Dungeon->GetRooms()[0].Center-At).GetSafeNormal2D();
+        Place(*Hero,At+Toward*265);
+        Next(124,.68); break;
+    }
+    case 124:
+        Check(Journey->KnowsNote(1,0) && !Journey->KnowsNote(1,7) && !Journey->KnowsNote(4,0),
+            TEXT("visiting one letter does not unlock unseen locations"));
+        Next(10,.25);break;
+    case 125:
+        TapJourney(EKeys::Escape);
+        Check(PC->Page && PC->Page->Title==TEXT("档案馆") && PC->Page->Focus==7,
+            TEXT("reading a letter returns to the same archive entry"));
+        PC->FocusPage(0); Next(126,.25);break;
     case 54:
         Place(*Hero,ARogueliteCamp::Origin()+FVector(830,0,0));
         Key(*PC,EKeys::E,true); Next(8,1); break;
@@ -267,7 +331,9 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             Dummies+=It->IsTrainingDummy() && FVector::Dist2D(It->GetActorLocation(),ARogueliteCamp::Origin())<1800;
           Check(Dummies==0,TEXT("camp dummies removed from campaign")); }
         Check(Journey->Profile.Saved.Exists() && Journey->Profile.Saved.Record.Room==0,TEXT("departure recorded immediately at a safe start"));
-        Next(10,1); break;
+        Check(!Hero->IsTryingWeapon() && Hero->GetRole()==ChosenRole && Journey->Active.Setup.Role==int32(ChosenRole)
+            && Hero->GetWeaponIndex()==Journey->Active.Setup.Weapon[int32(ChosenRole)],TEXT("departure restores the stored role and family"));
+        Next(bEnding?123:10,1); break;
     case 10:
         if (!Dungeon->ValidateNavigation() || !Dungeon->GetRooms().IsValidIndex(RoomId)) break;
         Place(*Hero,Dungeon->GetRooms()[RoomId].Center);
@@ -444,6 +510,20 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         PC->FocusPage(4);
         TapJourney(EKeys::Enter);
         Check(PC->Page && PC->Page->Title==TEXT("档案馆"),TEXT("the result opens this profile's archive"));
+        if (bEnding)
+        {
+            PC->FocusPage(7);TapJourney(EKeys::Enter);
+            FExpeditionProfile Readback;
+            Check(PC->Page && PC->Page->Title==TEXT("沿途手记") && PC->Page->Items.Num()==9 &&
+                PC->Page->Items[0].Title.Contains(TEXT("石牌上的炭画")) &&
+                FRogueProfileStore().Read(Journey->Slot,Readback)==FRogueProfileStore::ELoad::Ready &&
+                (Readback.FieldNotes&1)!=0,TEXT("ending keeps a readable field journal on disk"));
+            Shot(TEXT("archive-letter"));Next(125,.45);break;
+        }
+        Next(126,.2);break;
+    }
+    case 126:
+    {
         TapJourney(EKeys::Enter);
         const int32 Index=int32(bEnding?ERogueliteEnemyType::ZeroCore:ERogueliteEnemyType::Guard);
         Check(PC->Page && PC->Page->Title==TEXT("生物与机关") && PC->Page->Items.IsValidIndex(Index) &&
