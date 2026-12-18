@@ -385,14 +385,14 @@ void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
             }
             else
             {
-                const float Length = WeaponIndex == 0 ? 26.f : WeaponIndex == 1 ? 9.f : 18.f;
+                const float StripeLength = WeaponIndex == 0 ? 26.f : WeaponIndex == 1 ? 9.f : 18.f;
                 const float Start = WeaponIndex == 0 ? 18.f : WeaponIndex == 1 ? 11.f : 13.f;
                 const float End = WeaponIndex == 0 ? 111.f : WeaponIndex == 1 ? 30.f : 86.f;
                 const float Y = WeaponIndex == 0 ? 2.54f : WeaponIndex == 1 ? 1.12f : .96f;
                 const float Curvature = WeaponIndex == 0 ? 0.f : WeaponIndex == 1 ? 1.4f : -5.8f;
                 const float Slope = -FMath::RadiansToDegrees(FMath::Atan(2.f * Curvature * Travel / (End - Start)));
                 Place(Index, FVector(Curvature * Travel * Travel, Sign * Y, FMath::Lerp(Start, End, Travel)),
-                    FVector((WeaponIndex == 0 ? .038 : .022) * Pulse, .012, Length * .01 * Pulse), FRotator(Slope,0,0));
+                    FVector((WeaponIndex == 0 ? .038 : .022) * Pulse, .012, StripeLength * .01 * Pulse), FRotator(Slope,0,0));
             }
         }
     }
