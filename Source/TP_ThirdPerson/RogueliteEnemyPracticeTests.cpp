@@ -6,6 +6,7 @@
 #include "AIController.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -141,6 +142,37 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	To(Dummy->StrikeStarted+.21f);
 	TestTrue(TEXT("Remaining in the sector never awards a successful dodge"),
 		!Dummy->bRunnerLunging && !Dummy->HasPracticeSuccess() && Safe());
+	const auto Part = [&](int32 Index)
+	{
+		return Dummy->Decorations.IsValidIndex(Index) && IsValid(Dummy->Decorations[Index])
+			? Dummy->Decorations[Index]->GetRelativeLocation() : FVector::ZeroVector;
+	};
+	Start(E::RuinsMite);
+	To(Dummy->AttackStarted+.85f*Dummy->WindupDuration);
+	TestTrue(TEXT("Two mandibles open before the bite"),Part(2).Y< -30 && Part(4).Y>30);
+	Release();
+	To(Dummy->StrikeStarted+.065f);
+	TestTrue(TEXT("The jaws snap shut during the real forward sweep"),
+		Dummy->bRunnerLunging && Part(2).X>45 && Part(4).X>45 && Part(4).Y-Part(2).Y<20 && Safe());
+	Start(E::GateRoller);
+	const FVector Axle = Dummy->GetActorLocation();
+	const FVector Tread = Part(2);
+	To(Dummy->AttackStarted+.75f*Dummy->WindupDuration);
+	TestTrue(TEXT("Both wheels stay still during a stationary forecast"),
+		Tread.X>45 && Part(2).Equals(Tread,.01) && FMath::IsNearlyZero(Dummy->WheelDegrees));
+	Release();
+	To(Dummy->StrikeStarted+.105f);
+	const double Rolled = FVector::Dist2D(Axle,Dummy->GetActorLocation());
+	TestTrue(TEXT("The track turns by signed distance over wheel radius"),
+		Rolled>75. && Part(2).Z<Tread.Z-20. && Part(10).Z< -26. &&
+		FMath::Abs(Dummy->WheelDegrees-FMath::RadiansToDegrees(Rolled/(46.*Dummy->VisualBaseScale.X)))<.1 && Safe());
+	Start(E::TwinRoller);
+	TestTrue(TEXT("The guide on the committed bank rises first"),
+		Dummy->Pattern==P::Roll && Part(23).Z>Part(22).Z+15);
+	Release();
+	To(Dummy->StrikeStarted+.37f);
+	TestTrue(TEXT("The bank guide stays committed while the remote drum moves"),
+		Dummy->ActionVisual && Dummy->ActionVisual->IsVisible() && Part(23).Z>Part(22).Z+15 && Safe());
 	Start(E::Bulwark);
 	float Damage = 100, Stagger = 16;
 	Dummy->AdjustPracticeHit(Hero,Damage,Stagger);
@@ -155,9 +187,13 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	Damage = 100;
 	Dummy->AdjustPracticeHit(Hero,Damage,Stagger);
 	TestTrue(TEXT("The rehearsal guard visibly shares frontal damage"),
+		Dummy->Decorations.IsValidIndex(7) && Dummy->Decorations[7]->GetRelativeScale3D().X>.44 &&
 		FMath::IsNearlyEqual(Damage,44.f,.01f) && Dummy->LinkVisual && Dummy->LinkVisual->IsVisible() &&
 		Dummy->Practice.Allies[0].IsValid() && Dummy->Practice.Allies[1].IsValid());
 	if (!Dismantle(D::Flag)) return false;
+	Dummy->UpdateVisuals(.01f);
+	TestTrue(TEXT("A shattered field flag folds the matching pennant"),
+		Dummy->Decorations.IsValidIndex(7) && Dummy->Decorations[7]->GetRelativeScale3D().X<.13);
 	Damage = 100;
 	Dummy->AdjustPracticeHit(Hero,Damage,Stagger);
 	TestTrue(TEXT("The shield stays in effect when sharing ends"),FMath::IsNearlyEqual(Damage,80.f) &&
@@ -181,25 +217,31 @@ bool FRoguePracticeTest::RunTest(const FString&)
 		!Dummy->Practice.bDimmed && Dummy->Practice.Allies[0].IsValid() && Dummy->Practice.Allies[0]->IsVisible());
 	Start(E::DeepLantern);
 	Release();
+	TestTrue(TEXT("The two raised lamps announce the pending escort pair"), Part(9).Z>75 && Part(10).Z>75);
 	if (!Dismantle(D::Lamp)) return false;
+	Dummy->UpdateVisuals(.01f);
+	TestTrue(TEXT("Both guide lamps retract when the call is prevented"), Part(9).Z<65 && Part(10).Z<65);
 	To(Dummy->StrikeStarted + 3.4f);
 	TestTrue(TEXT("A broken practice lamp cannot call even projected allies"),!Dummy->bEscortsCalled && Safe());
 	Start(E::DeepLantern);
 	Release();
 	To(Dummy->Practice.NextPair);
 	TestTrue(TEXT("An intact lamp projects two unarmed escorts without enrolling real actors"),
+		Part(9).Z<65 && Part(10).Z<65 &&
 		Dummy->bEscortsCalled && Dummy->Practice.Allies[0].IsValid() && Dummy->Practice.Allies[1].IsValid() &&
 		Dummy->Practice.Allies[0]->GetCollisionEnabled()==ECollisionEnabled::NoCollision && Safe());
 	if (!Dismantle(D::Lamp)) return false;
 	Start(E::MasterMender);
 	Release();
 	if (!TestTrue(TEXT("Two repair recipients are projected during the channel"),Dummy->Practice.LinkIndex==0 &&
+		Part(5).Z>Part(3).Z+10 && Part(10).Z>Part(9).Z+10 &&
 		Dummy->Pattern==P::Repair && Dummy->LinkVisual && Dummy->LinkVisual->IsVisible() &&
 		Dummy->Practice.Allies[1].IsValid())) return false;
 	const FVector FirstLine = Dummy->LinkVisual->GetComponentLocation();
 	To(Dummy->PatternUntil);
 	To(Dummy->NextPreview);
 	TestTrue(TEXT("The next repair line changes sides"),Dummy->Practice.LinkIndex==1 &&
+		Part(3).Z>Part(5).Z+10 && Part(9).Z>Part(10).Z+10 &&
 		FVector::Dist2D(FirstLine,Dummy->LinkVisual->GetComponentLocation())>100);
 	Release();
 	Dummy->AddStagger(150);
@@ -261,6 +303,8 @@ bool FRoguePracticeTest::RunTest(const FString&)
 
 	Start(E::WindAlpha);
 	const FVector LockedDive = Dummy->AirEndpoint;
+	To(Dummy->AttackStarted+.84f*Dummy->WindupDuration);
+	TestTrue(TEXT("The first gold vane tracks the first committed dive"),Part(0).Z>Part(1).Z+8);
 	TestTrue(TEXT("Only the real dive height is vulnerable at the marked point"),
 		Dummy->Practice.bInPath && Dummy->InWarningArea(LockedDive+FVector(0,0,114)) &&
 		!Dummy->InWarningArea(LockedDive+FVector(0,0,115)));
@@ -269,6 +313,11 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	To(Dummy->StrikeStarted+.49f);
 	TestTrue(TEXT("Vertical clearance earns the same safe response as moving outside the circle"),
 		Dummy->IsInAirRecovery() && Dummy->HasPracticeSuccess() && !Dummy->Practice.bTouched && Safe());
+	TestTrue(TEXT("The raised opposite vane warns of the short follow-up"),Part(1).Z>Part(0).Z+10);
+	To(Dummy->NextPreview);
+	To(Dummy->AttackStarted+.84f*Dummy->WindupDuration);
+	TestTrue(TEXT("The second dive comes with its own warning and vane"),
+		Dummy->DiveNumber==2 && Dummy->IsTelegraphing() && Part(1).Z>Part(0).Z+8 && Safe());
 	Hero->SetActorLocation({Home.X,Home.Y,96});
 	Dummy->PreviewSpecies(E::WindDiver);
 	To(Dummy->NextPreview);
@@ -285,7 +334,10 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("Five safe moving projections replace damaging fan actors"),
 		Dummy->Practice.Directions.Num()==5 && Dummy->Practice.Bolts[2].IsValid() && Safe())) return false;
 	To(Dummy->StrikeStarted+.27f);
+	const auto* PracticeBolt = Cast<UInstancedStaticMeshComponent>(Dummy->Practice.Bolts[2].Get());
 	TestTrue(TEXT("The middle bolt flies at combat speed and cannot participate in collision"),
+		PracticeBolt && PracticeBolt->GetInstanceCount()==RogueBoltShape::PartCount &&
+		PracticeBolt->PerInstanceSMCustomData.Num()==RogueBoltShape::PartCount*6 &&
 		Dummy->Practice.Bolts[2]->IsVisible() && Dummy->Practice.Bolts[2]->GetCollisionEnabled()==ECollisionEnabled::NoCollision &&
 		FMath::IsNearlyEqual(float(FVector::Dist(Dummy->Practice.Muzzle,Dummy->Practice.Bolts[2]->GetComponentLocation())),185.f,3.f));
 	To(Dummy->NextPreview);
@@ -314,7 +366,11 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	To(Dummy->NextPreview);
 	TestTrue(TEXT("The forge lesson forecasts one furnace jet"),Dummy->Pattern==P::Vent && Dummy->WindupDuration>=1.09f);
 	Release();
+	To(Dummy->StrikeStarted+.31f);
+	TestTrue(TEXT("Both pressure valves open while the forge jet is active"),
+		Dummy->AreaBoundary.IsValid() && Part(12).Z>75 && Part(13).Z>75 && Safe());
 	To(Dummy->PatternUntil);
+	TestTrue(TEXT("Both valves retract with the jet"),!Dummy->AreaBoundary.IsValid() && Part(12).Z<64 && Part(13).Z<64);
 	To(Dummy->NextPreview);
 	TestTrue(TEXT("The double charge starts with a new full warning"),Dummy->bFollowThrough &&
 		Dummy->IsTelegraphing() && Dummy->WindupDuration>=.94f);

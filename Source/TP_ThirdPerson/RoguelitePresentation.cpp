@@ -333,6 +333,16 @@ ARoguelitePresentation* ARoguelitePresentation::ChargeLane(UWorld* World, const 
     const bool bStrong = RogueEnemySignals::Read(World).HighContrast();
     auto Rail = [&](const FVector& A, const FVector& B, bool bArrow = false)
     {
+        if (bProjectile)
+        {
+            // A 5 cm stripe can project to less than one pixel on the far
+            // side of the ring. Keep the whole stroke inside a 24 cm bolt,
+            // lift it clear of floor inlays and separate the arrowheads.
+            const FVector Lift(0,0,bArrow ? 5.f : 3.f);
+            Effect->AddLine(A+Lift-FVector::UpVector,B+Lift-FVector::UpVector,bStrong ? 22.f : 18.f,Border);
+            Effect->AddLine(A+Lift,B+Lift,bStrong ? 12.f : 10.f,bArrow ? Guide : Edge);
+            return;
+        }
         Effect->AddLine(A - FVector::UpVector, B - FVector::UpVector, bStrong ? 18.f : 13.f, Border);
         Effect->AddLine(A, B, bStrong ? 7.f : 5.f, bArrow ? Guide : Edge);
     };

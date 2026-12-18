@@ -10,33 +10,67 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
-#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+
+void RogueBoltShape::Prepare(UInstancedStaticMeshComponent& Mesh)
+{
+    Mesh.SetCanEverAffectNavigation(false);
+    Mesh.SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Mesh.SetGenerateOverlapEvents(false);
+    Mesh.SetMobility(EComponentMobility::Movable);
+    Mesh.SetCastShadow(false);
+    Mesh.SetReceivesDecals(false);
+    Mesh.SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+    Mesh.SetNumCustomDataFloats(6);
+    Mesh.SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/Roguelite/Materials/M_OutpostVoxel.M_OutpostVoxel")));
+}
+
+void RogueBoltShape::Paint(UInstancedStaticMeshComponent& Mesh, const RogueEnemySignals::FStyle& Style)
+{
+    if (!Mesh.GetInstanceCount())
+    {
+        // The first diamond is centred on the 12 cm sweep. Its dark rim
+        // reads head-on, the pale nose and swept wings read in profile.
+        static const TArray<FTransform> Shape = {
+            FTransform(FRotator(0,0,45), FVector(0,0,0), FVector(.16,.14,.14)),
+            FTransform(FRotator(0,0,45), FVector(-6,0,0), FVector(.09,.17,.17)),
+            FTransform(FRotator(0,0,45), FVector(9.75,0,0), FVector(.045,.067,.067)),
+            FTransform(FRotator(0,0,45), FVector(-23,0,0), FVector(.31,.059,.059)),
+            FTransform(FRotator(0,22,0), FVector(-11,-6,0), FVector(.32,.06,.07)),
+            FTransform(FRotator(0,-22,0), FVector(-11,6,0), FVector(.32,.06,.07)),
+            FTransform(FRotator(0,22,0), FVector(-18,-8.8,4), FVector(.17,.029,.028)),
+            FTransform(FRotator(0,-22,0), FVector(-18,8.8,4), FVector(.17,.029,.028))
+        };
+        Mesh.AddInstances(Shape,false,false,false);
+    }
+    if (Mesh.GetInstanceCount() != PartCount) return;
+    float Pigments[PartCount*6]{};
+    auto Color = [&](int32 Index, const FLinearColor& Dye, float Glow)
+    {
+        const FLinearColor Emission = Dye * (Style.bLowFlash ? Glow*.5f : Glow);
+        float* Data = Pigments + 6*Index;
+        Data[0]=Dye.R; Data[1]=Dye.G; Data[2]=Dye.B;
+        Data[3]=Emission.R; Data[4]=Emission.G; Data[5]=Emission.B;
+    };
+    Color(0,Style.Bolt(),.28f);
+    Color(1,Style.Border(),0);
+    Color(2,Style.Direction(),.8f);
+    Color(3,Style.Bolt()*.34f,.17f);
+    Color(4,Style.Border(),0);
+    Color(5,Style.Border(),0);
+    Color(6,Style.Direction()*.82f,.28f);
+    Color(7,Style.Direction()*.82f,.28f);
+    Mesh.SetCustomData(0,PartCount-1,MakeArrayView(Pigments),true);
+}
 
 ARogueliteHostileProjectile::ARogueliteHostileProjectile()
 {
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PostPhysics;
-    Visual = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("EmberBolt"));
-    SetRootComponent(Visual);
-    Visual->SetCanEverAffectNavigation(false);
-    Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    Visual->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-    Visual->SetRelativeScale3D(FVector(.34f, .24f, .24f));
-    Visual->SetCastShadow(false);
-    Visual->SetGenerateOverlapEvents(false);
-    Fletching = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("DirectionalTail"));
-    Fletching->SetupAttachment(Visual);
-    Fletching->SetAbsolute(false, false, true);
-    Fletching->SetCanEverAffectNavigation(false);
-    Fletching->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    Fletching->SetGenerateOverlapEvents(false);
-    Fletching->SetCastShadow(false);
-    Fletching->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
-    // Use the same opaque instanced pigment as the room blocks. The character
-    // tint is compiled for individual meshes only in packaged builds.
-    Fletching->SetNumCustomDataFloats(6);
-    Fletching->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,
-        TEXT("/Game/Roguelite/Materials/M_OutpostVoxel.M_OutpostVoxel")));
+    BoltMesh = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("EmberBolt"));
+    SetRootComponent(BoltMesh);
+    RogueBoltShape::Prepare(*BoltMesh);
 }
 
 void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Direction, float Speed, float Damage, TSharedPtr<bool> SharedVolleyDamage)
@@ -58,19 +92,6 @@ void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Directi
         FiringRoom = Mode->GetDungeon()->GetEnemyRoomId(Cast<ARogueliteEnemy>(Shooter));
     }
     SetActorRotation(Direction.Rotation());
-    // The swept hit remains centered in the bright head. The dark split tail
-    // points back along the path, including when the bolt descends from above.
-    if (!Fletching->GetInstanceCount())
-    {
-        for (float Side : {-1.f,1.f})
-        {
-            const FVector Tip(-3,0,0), End(-32,13*Side,0);
-            Fletching->AddInstance(FTransform((Tip-End).Rotation(), (Tip+End)*.5, FVector(.32,.064,.073)));
-        }
-        Fletching->AddInstance(FTransform(FRotator::ZeroRotator, FVector(-16,0,0), FVector(.27,.062,.145)));
-    }
-    if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_RogueliteTint.M_RogueliteTint")))
-        Visual->CreateDynamicMaterialInstance(0, Material);
     PaintedPalette = INDEX_NONE;
     RefreshPigments();
     SetLifeSpan(TravelSeconds);
@@ -79,18 +100,10 @@ void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Directi
 void ARogueliteHostileProjectile::RefreshPigments()
 {
     const auto Style = RogueEnemySignals::Read(GetWorld());
-    if (PaintedPalette == Style.Palette) return;
+    if (PaintedPalette == Style.Palette && bPaintedLowFlash == Style.bLowFlash) return;
     PaintedPalette = Style.Palette;
-    if (auto* MID = Cast<UMaterialInstanceDynamic>(Visual->GetMaterial(0)))
-        MID->SetVectorParameterValue(TEXT("Tint"), Style.Bolt());
-    const FLinearColor Tail = Style.Border();
-    const float Pigments[] = {
-        Tail.R,Tail.G,Tail.B, 0,0,0,
-        Tail.R,Tail.G,Tail.B, 0,0,0,
-        Tail.R,Tail.G,Tail.B, Tail.R,Tail.G,Tail.B
-    };
-    if (Fletching->GetInstanceCount() == 3)
-        Fletching->SetCustomData(0,2,MakeArrayView(Pigments),true);
+    bPaintedLowFlash = Style.bLowFlash;
+    RogueBoltShape::Paint(*BoltMesh, Style);
 }
 
 bool ARogueliteHostileProjectile::Dispel()

@@ -89,6 +89,8 @@ void ARogueliteEnemy::ResetModel()
 	LastPaint = -1.f;
 	CoreOpening = .34f;
 	CoreSeals = CoreSpin = 0.f;
+	WheelDegrees = 0.f;
+	bWheelTracking = false;
 }
 
 void ARogueliteEnemy::MakeSpeciesModel()
@@ -152,8 +154,10 @@ void ARogueliteEnemy::MakeSpeciesModel()
 			Block({-20,S*25.,31},{22,16,41},Black,FRotator(-18,0,0));
 			Block({-24,S*25.,53},{21,16,7},Amber,FRotator(-18,0,0),true);
 		}
-		Block({36,0,-7},{7,36,11},Amber,FRotator::ZeroRotator,true);
-		Block({14,0,53},{42,52,12},Rust);
+		Block({36,0,-7},EnemyType==E::IronRam ? FVector(10,53,23) : FVector(7,36,11),Amber,FRotator::ZeroRotator,true);
+		Block({14,0,53},EnemyType==E::IronRam ? FVector(57,68,16) : FVector(42,52,12),Rust);
+		if (EnemyType==E::IronRam)
+			for (int32 S : {-1,1}) Block({-24,S*25.,62},{37,28,10},Gold,FRotator(-18,0,0));
 		break;
 	case E::Shooter:
 		Block({62,34,5},{16,23,26},Black);
@@ -206,6 +210,8 @@ void ARogueliteEnemy::MakeSpeciesModel()
 			Block({0,S*43.,-6},{35,14,35},Black,FRotator(45,0,0));
 			Block({0,S*51.,-6},{19,6,19},Water,FRotator(45,0,0),true);
 		}
+		if (EnemyType==E::TwinRoller)
+			for (int32 S : {-1,1}) Block({1,S*47.,40},{14,12,41},Water,FRotator(0,0,-S*26.f),true);
 		break;
 	case E::MistMage: case E::DeepLantern:
 		Block({16,43,6},{11,11,114},Gold);
@@ -214,6 +220,8 @@ void ARogueliteEnemy::MakeSpeciesModel()
 		Block({0,0,55},{71,72,10},Alloy);
 		Block({-6,0,64},{35,41,12},Gold);
 		for (int32 S : {-1,1}) Block({-20,23.*S,-12},{31,24,79},PartTints[0],FRotator(12,0,S*9.f));
+		if (EnemyType==E::DeepLantern)
+			for (int32 S : {-1,1}) Block({-8,S*38.,63},{19,19,29},Jade,FRotator(0,45,0),true);
 		break;
 	case E::WaterAmbusher:
 		for (int32 S : {-1,1})
@@ -239,6 +247,8 @@ void ARogueliteEnemy::MakeSpeciesModel()
 		Block({36,0,-3},{4,38,10},Pearl);
 		Block({36,0,-3},{5,10,38},Pearl);
 		Block({1,0,51},{37,56,8},Gold);
+		if (EnemyType==E::MasterMender)
+			for (int32 S : {-1,1}) Block({-4,S*42.,67},{44,10,9},Gold,FRotator(24,0,0));
 		break;
 	case E::ChainWarden:
 		for (int32 I=0; I<6; ++I) Block({11.*I,44,0},{20,7,8},I%2 ? Bone : Alloy);

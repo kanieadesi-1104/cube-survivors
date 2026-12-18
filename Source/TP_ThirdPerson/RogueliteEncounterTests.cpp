@@ -100,15 +100,53 @@ bool FRogueEnemySignalTest::RunTest(const FString&)
 		PC->Controls.Palette = Index;
 		auto* Bolt = World->SpawnActor<ARogueliteHostileProjectile>();
 		if (!Bolt) return false;
-		Bolt->Launch(nullptr,Forward,700.f,4.f);
-		TestTrue(TEXT("The swept projectile head uses the active danger palette"),
-			Matches(Cast<UStaticMeshComponent>(Bolt->GetRootComponent()),Style.Bolt()));
+		const FVector FlightPath = FRotator(-24,36,0).Vector();
+		Bolt->Launch(nullptr,FlightPath,700.f,4.f);
+		const auto* Shape = Cast<UInstancedStaticMeshComponent>(Bolt->GetRootComponent());
+		if (!Shape || Shape->PerInstanceSMCustomData.Num()!=6*RogueBoltShape::PartCount)
+		{
+			AddError(TEXT("Missing projectile instance pigments"));
+			return false;
+		}
+		auto Dye = [Shape](int32 Part)
+		{
+			const auto& Data = Shape->PerInstanceSMCustomData;
+			return FLinearColor(Data[Part*6],Data[Part*6+1],Data[Part*6+2]);
+		};
+		FTransform Core, Tip, Shaft, Left, Right, WorldTip, WorldShaft;
+		TestTrue(TEXT("One legible swept head, dark rim and forward tip use the active palette"),
+			Dye(0).Equals(Style.Bolt()) && Dye(1).Equals(Style.Border()) && Dye(2).Equals(Style.Direction()) &&
+			Shape->GetInstanceTransform(0,Core) && Core.GetLocation().IsNearlyZero() &&
+			Shape->GetInstanceTransform(2,Tip) && Tip.GetLocation().X>0 &&
+			Shape->GetInstanceTransform(3,Shaft) && Shaft.GetLocation().X<0 &&
+			Shape->GetInstanceTransform(4,Left) && Shape->GetInstanceTransform(5,Right) &&
+			Left.GetLocation().Y<0 && Right.GetLocation().Y>0);
+		TestTrue(TEXT("A descending shot keeps its front and tail on the physical trajectory"),
+			Shape->GetInstanceTransform(2,WorldTip,true) && Shape->GetInstanceTransform(3,WorldShaft,true) &&
+			FVector::DotProduct((WorldTip.GetLocation()-Bolt->GetActorLocation()).GetSafeNormal(),FlightPath)>.999 &&
+			FVector::DotProduct((WorldShaft.GetLocation()-Bolt->GetActorLocation()).GetSafeNormal(),FlightPath)<-.999);
+		const float Glow = Shape->PerInstanceSMCustomData[3];
+		PC->Controls.bLowFlash = true;
+		RogueBoltShape::Paint(*CastChecked<UInstancedStaticMeshComponent>(Bolt->GetRootComponent()),Style);
+		TestTrue(TEXT("Low flash attenuates emission without shrinking or recoloring the swept head"),
+			Shape->PerInstanceSMCustomData[3]<Glow && Dye(0).Equals(Style.Bolt()) &&
+			Shape->GetInstanceCount()==RogueBoltShape::PartCount);
 		Bolt->Destroy();
 	}
 	auto* Ray = ARoguelitePresentation::ChargeLane(World,FVector::ZeroVector,Forward,970,11,970,1.f,true);
 	TestTrue(TEXT("Thin volley paths leave spaces between rays and still give the travel direction"),
 		Layer(Ray,13) && Layer(Ray,14) && Layer(Ray,15) && Layer(Ray,15)->GetInstanceCount()==4 &&
 		!Layer(Ray,12) && Ray->GetVisiblePieceCount()==10);
+	FTransform BorderLine, CenterLine, Guide;
+	TestTrue(TEXT("Distant volley rail clears floor inlays and stays narrower than the swept diameter"),
+		Layer(Ray,13) && Layer(Ray,14) && Layer(Ray,15) &&
+		Layer(Ray,13)->GetInstanceTransform(0,BorderLine,true) &&
+		Layer(Ray,14)->GetInstanceTransform(0,CenterLine,true) &&
+		Layer(Ray,15)->GetInstanceTransform(0,Guide,true) &&
+		CenterLine.GetScale3D().Y>=.099 && CenterLine.GetScale3D().Y<BorderLine.GetScale3D().Y &&
+		BorderLine.GetScale3D().Y*100<ARogueliteHostileProjectile::Radius*2 &&
+		BorderLine.GetLocation().Z>=5 && CenterLine.GetLocation().Z>BorderLine.GetLocation().Z &&
+		Guide.GetLocation().Z>CenterLine.GetLocation().Z);
 	auto* Strike = ARoguelitePresentation::Telegraph(World,FVector::ZeroVector,Forward,140,180,1.f);
 	auto* Repair = ARoguelitePresentation::Telegraph(World,FVector::ZeroVector,Forward,72,180,1.f,EMarker::Repair);
 	auto* Ward = ARoguelitePresentation::Telegraph(World,FVector::ZeroVector,Forward,72,180,1.f,EMarker::Ward);
@@ -1164,12 +1202,14 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		if (!Bolt) return false;
 		Bolt->Launch(Guardian, FVector::ForwardVector, 700, 3);
 		const auto* Tail = Bolt->FindComponentByClass<UInstancedStaticMeshComponent>();
+		TInlineComponentArray<UPrimitiveComponent*> BoltComponents(Bolt);
 		FTransform FirstFin;
 		TestTrue(TEXT("The bolt tail uses a cooked instance-capable material and trails the swept head"),
 			Tail && Tail->GetMaterial(0) && Tail->GetMaterial(0)->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes) &&
-			Tail->GetInstanceCount() == 3 && Tail->PerInstanceSMCustomData.Num() == 18 &&
+			BoltComponents.Num()==1 && Tail->GetInstanceCount()==RogueBoltShape::PartCount &&
+			Tail->PerInstanceSMCustomData.Num()==6*RogueBoltShape::PartCount &&
 			!Tail->CanEverAffectNavigation() && Tail->GetCollisionEnabled() == ECollisionEnabled::NoCollision &&
-			Tail->GetInstanceTransform(0, FirstFin, true) &&
+			Tail->GetInstanceTransform(4, FirstFin, true) &&
 			FVector::DotProduct(FirstFin.GetLocation() - Bolt->GetActorLocation(), Bolt->GetFlightVelocity()) < 0);
 		Guardian->BeginGuardSlam();
 		const float First = Type==E::Guard ? .7f : .65f;

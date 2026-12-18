@@ -5,6 +5,7 @@
 #include "RoguelitePresentation.h"
 
 #include "Components/CapsuleComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -144,7 +145,8 @@ void ARogueliteEnemy::StartPracticeVolley(float Now)
 	Practice.BoltSpeed = ProjectileSpeed();
 	Practice.BoltReach = ProjectileTravel();
 	Practice.Bolts.SetNum(FMath::Max(Count,Practice.Bolts.Num()));
-	const FLinearColor BoltColor = RogueEnemySignals::Read(GetWorld()).Bolt();
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	Practice.BoltPigment = Style.Palette + (Style.bLowFlash ? 4 : 0);
 	for (int32 I=0; I<Count; ++I)
 	{
 		const FVector Direction = ShotDirection.RotateAngleAxis(ProjectileAngle(I),FVector::UpVector);
@@ -152,14 +154,15 @@ void ARogueliteEnemy::StartPracticeVolley(float Now)
 		auto& Weak = Practice.Bolts[I];
 		if (!Weak.IsValid())
 		{
-			auto* Head = AddModelBlock(RootComponent,FVector::ZeroVector,FVector(20),BoltColor,FRotator::ZeroRotator,true);
+			auto* Head = NewObject<UInstancedStaticMeshComponent>(this,NAME_None,RF_Transient);
+			Head->SetupAttachment(RootComponent);
 			Head->SetAbsolute(true,true,true);
-			for (float S : {-1.f,1.f})
-				AddModelBlock(Head,{-75,S*29,0},{158,23,31},FLinearColor(.11f,.105f,.14f),FRotator(0,-S*24,0));
+			RogueBoltShape::Prepare(*Head);
+			Head->RegisterComponent();
+			Decorations.Add(Head);
 			Weak = Head;
 		}
-		if (auto* Mat = Cast<UMaterialInstanceDynamic>(Weak->GetMaterial(0)))
-			Mat->SetVectorParameterValue(TEXT("Tint"),BoltColor);
+		RogueBoltShape::Paint(*CastChecked<UInstancedStaticMeshComponent>(Weak.Get()),Style);
 		Weak->SetWorldLocationAndRotation(Practice.Muzzle,Direction.Rotation());
 		Weak->SetVisibility(true,true);
 	}
@@ -174,11 +177,16 @@ void ARogueliteEnemy::TickPracticeVolley(float Now)
 	auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(PracticeBolt),false,this);
 	constexpr float Radius = ARogueliteHostileProjectile::Radius;
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	const int32 Pigment = Style.Palette + (Style.bLowFlash ? 4 : 0);
+	const bool bRepaint = Practice.BoltPigment != Pigment;
+	Practice.BoltPigment = Pigment;
 	bool bMoving = false;
 	for (int32 I=0; I<Practice.Directions.Num(); ++I)
 	{
 		auto* Bolt = Practice.Bolts[I].Get();
 		if (!Bolt || !Bolt->IsVisible()) continue;
+		if (bRepaint) RogueBoltShape::Paint(*CastChecked<UInstancedStaticMeshComponent>(Bolt),Style);
 		const FVector Dir = Practice.Directions[I];
 		const FVector From = Practice.Muzzle + Dir*Practice.LastTravel;
 		const FVector To = Practice.Muzzle + Dir*Travel;

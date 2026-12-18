@@ -101,7 +101,28 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 	}
 	else for (auto& Fin : CounterFins) if (Fin->IsVisible()) Fin->SetVisibility(false);
 
-	if (IsAirborneFoe()) return;
+	if (IsAirborneFoe())
+	{
+		if (EnemyType==E::WindAlpha)
+		{
+			// Alternate the leader's gold vanes on the actual dive count.
+			// The first low perch leaves one vane raised for the follow-up.
+			for (int32 I=0; I<2; ++I)
+			{
+				const float S = I ? 1.f : -1.f;
+				const bool bNext = DiveNumber%2 && I==1 && AirPhase==EAirPhase::Rest;
+				const float Fan = bNext ? .7f : I==1-DiveNumber%2 ? T : T*.17f;
+				Place(I,{-10-5*Fan,S*(31+9*Fan),16+18*Fan},FRotator(-26-18*Fan,S*(34+15*Fan),0));
+			}
+		}
+		return;
+	}
+	auto Signal = [&](int32 Index, const FLinearColor& Color)
+	{
+		if (Decorations.IsValidIndex(Index) && Decorations[Index])
+			if (auto* Material = Cast<UMaterialInstanceDynamic>(Decorations[Index]->GetMaterial(0)))
+				Material->SetVectorParameterValue(TEXT("Tint"),Color);
+	};
 	switch (EnemyType)
 	{
 	case E::Runner:
@@ -110,6 +131,22 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 	case E::Grunt:
 		BodyMesh->SetRelativeRotation(FRotator(0,-12*T+Strike*21,0));
 		break;
+	case E::RuinsMite:
+	{
+		// Split the mandibles while winding up, then bite through the
+		// actual 140 ms swept lunge. Recoil starts once the sweep ends.
+		const float Bite = bRunnerLunging ? 1.f : Strike;
+		for (int32 I=0; I<2; ++I)
+		{
+			const float S = I ? 1.f : -1.f;
+			Place(2+2*I,{25-9*T+22*Bite,S*(23+13*T-14*Bite),14+5*T-8*Bite},
+				FRotator(10-11*Bite,S*(-18+35*T+5*Bite),0));
+			Place(3+2*I,{-16,S*6.,22+T*7-Bite*5},FRotator(25+T*12,S*7.,S*(15+8*T)));
+			const FVector Claw(14+Bite*25,S*(41+T*7-Bite*16),-19+T*13-Bite*4);
+			if (I) Right=Claw; else Left=Claw;
+		}
+		break;
+	}
 	case E::Bulwark: case E::BannerBulwark:
 	{
 		const float Yaw = 31*T - Strike*58;
@@ -119,6 +156,13 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 		Place(4,Turn.RotateVector({52,-28,0}),FRotator(0,Yaw,45));
 		Place(5,Turn.RotateVector({56,-28,0}),FRotator(0,Yaw,45));
 		Left = Turn.RotateVector({23,-32,0});
+		if (EnemyType==E::BannerBulwark && Decorations.IsValidIndex(7))
+		{
+			const float Unfurl = Mechanism.IsValid() ? 1.f : Pattern==EPattern::Banner ? T : 0.f;
+			Place(6,{-28,35,20+11*Unfurl});
+			Place(7,{-34-17*Unfurl,35,60+11*Unfurl},FRotator(0,Unfurl*Breath*11,0));
+			Decorations[7]->SetRelativeScale3D({.12+.33*Unfurl,.06,.29});
+		}
 		break;
 	}
 	case E::ForgeCharger: case E::MoltenRam: case E::IronRam:
@@ -140,6 +184,17 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 			const FRotator Yaw(0,Turn,0);
 			const FVector Base = Yaw.RotateVector({41+12*T,S*28.,21-(bSweep ? 0.f : 18.f*T)});
 			Place(4+N*3,Base,FRotator(Pitch,Turn+S*8.f,0));
+			if (EnemyType==E::IronRam)
+			{
+				const bool bVent = Pattern==EPattern::Vent;
+				const float Vent = !bVent ? 0.f : IsTelegraphing() ? T : 1.f;
+				const float Lift = Vent*(17.f+Breath*2.f);
+				Place(12+N,{-24-Lift*.34f,S*(25+Lift*.7f),62+Lift},FRotator(-18-Lift,0,S*Lift*1.8f));
+				Place(6+N*3,{-24-Lift*.16f,S*25,53+Lift*.31f},FRotator(-18,0,0));
+				if (Decorations.IsValidIndex(6+N*3))
+					Decorations[6+N*3]->SetRelativeScale3D({.21,.16,.07+.13*Vent});
+				Signal(6+N*3,bVent ? Style.Threat() : FLinearColor(1.9f,.64f,.08f));
+			}
 		}
 		break;
 	}
@@ -182,13 +237,39 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 		break;
 	case E::GateRoller: case E::TwinRoller:
 	{
-		const float Spin = bRunnerLunging ? Now*980.f : GetVelocity().SizeSquared2D() > 30 ? Now*260.f : T*42.f;
+		// Integrate signed travel around the axle. A stationary windup or
+		// a speed change must never snap both wheels to a new clock phase.
+		const FVector Here = GetActorLocation();
+		const FVector Step = Here-WheelPrevious;
+		if (bWheelTracking && Step.SizeSquared2D()<FMath::Square(250.))
+		{
+			const double Radius = 46.*FMath::Max(.1,VisualBaseScale.X);
+			const double Roll = FMath::RadiansToDegrees(FVector::DotProduct(Step,GetActorForwardVector())/Radius);
+			WheelDegrees = float(FMath::Fmod(WheelDegrees+Roll,360.));
+		}
+		WheelPrevious = Here;
+		bWheelTracking = true;
 		for (int32 S=0; S<2; ++S)
 			for (int32 N=0; N<8; ++N)
 			{
-				const FRotator Rotation(N*45.f-Spin,0,0);
+				const FRotator Rotation(N*45.f-WheelDegrees,0,0);
 				Place(2+S*8+N, FVector(0,S ? 32 : -32,-6) + Rotation.Vector()*46, Rotation);
 			}
+		if (EnemyType==E::TwinRoller)
+		{
+			// SideSign changes on release in combat. The committed lane,
+			// not the following attack, selects the illuminated guide.
+			const FVector Mid=(PatternStart+PatternEnd)*.5;
+			const bool bRight=FVector::DotProduct(Mid-Here,GetActorRightVector())>0;
+			for (int32 I=0; I<2; ++I)
+			{
+				const float S = I ? 1.f : -1.f;
+				const bool bLane = Pattern==EPattern::Roll && (I==1)==bRight;
+				const float Raise = bLane ? 1.f : 0.f;
+				Place(22+I,{1,S*(47+8*Raise),40+20*Raise},FRotator(0,0,-S*(26-19*Raise)));
+				Signal(22+I,bLane ? Style.Threat() : Style.Ward()*.42f);
+			}
+		}
 		break;
 	}
 	case E::MistMage: case E::DeepLantern:
@@ -198,6 +279,17 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 		Place(3,{16,43,62+Lift},FRotator(0,45+Now*37,0));
 		Place(4,{16,43,81+Lift});
 		Right = {15,43,Lift};
+		if (EnemyType==E::DeepLantern)
+		{
+			const bool bCalling=Mechanism.IsValid() && !bEscortsCalled;
+			const float Prime=bCalling ? 1.f : Pattern==EPattern::Fog && IsTelegraphing() ? T : 0.f;
+			for (int32 I=0; I<2; ++I)
+			{
+				const float S=I ? 1.f : -1.f;
+				Place(9+I,{-8,S*(38+11*Prime),60+Prime*(20+3*Breath)},FRotator(0,45,-S*12*Prime));
+				Signal(9+I,Prime>0.f ? Style.Ward()*(.3f+.7f*Prime) : FLinearColor(.045f,.15f,.21f));
+			}
+		}
 		break;
 	}
 	case E::WaterAmbusher:
@@ -223,6 +315,21 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 		{
 			Right = {45,22,18+Breath*4};
 			Left = {45,-22,18-Breath*4};
+		}
+		if (EnemyType==E::MasterMender)
+		{
+			const bool bRight = bPreviewSpecies ? Practice.LinkIndex==0 : AllyTarget.IsValid() &&
+				FVector::DotProduct(AllyTarget->GetActorLocation()-GetActorLocation(),GetActorRightVector())>=0.;
+			for (int32 I=0; I<2; ++I)
+			{
+				const float S=I ? 1.f : -1.f;
+				const bool bPumping = Pattern==EPattern::Repair && (I==1)==bRight;
+				const float Lift = bPumping ? 15.f+Breath*2.f : 0.f;
+				Place(2+I*2,{-22,S*(31+Lift*.37f),27+Lift},FRotator(0,0,S*12));
+				Place(3+I*2,{-21,S*(38+Lift*.37f),59+Lift});
+				Place(9+I,{-4,S*(42+Lift*.37f),67+Lift},FRotator(24-Lift,0,0));
+				Signal(3+I*2,Style.Repair()*(bPumping ? 1.f : .23f));
+			}
 		}
 		break;
 	case E::ChainWarden:
