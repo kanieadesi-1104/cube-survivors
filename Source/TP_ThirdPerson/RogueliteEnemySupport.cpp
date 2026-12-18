@@ -325,21 +325,7 @@ bool ARogueliteEnemy::IsInTideWater() const
 	const auto* Dungeon = GetCombatDungeon();
 	if (!Dungeon || Dungeon->GetFloorNumber() != 2 || !Dungeon->GetRooms().IsValidIndex(Dungeon->GetActiveRoomId())) return false;
 	const auto& Room = Dungeon->GetRooms()[Dungeon->GetActiveRoomId()];
-	const FVector Here = GetActorLocation() - Room.Center;
-	const double X = FMath::Abs(Here.X), Y = FMath::Abs(Here.Y);
-	const double W = Room.HalfExtent.X, H = Room.HalfExtent.Y;
-	if (Here.Z >= 108. || X > W * .815 || Y < H * .149 || Y > H * .699) return false;
-	if (X <= W * .8 && (Y <= 250. || (Room.Type == ERogueliteRoomType::Combat && !Room.bElite &&
-		Room.TemplateIndex == 3 && FMath::Abs(Y - H * .46) <= 173.))) return false;
-	// Even the low toes of a ramp are dry. Height alone cannot distinguish
-	// these from the adjacent shallows.
-	for (const auto& Deck : RogueRegion::Features(2, Room))
-	{
-		if (Deck.Type != RogueRegion::EFeature::Quay && Deck.Type != RogueRegion::EFeature::Dam) continue;
-		const FVector Offset = Here - Deck.Base;
-		if (FMath::Abs(Offset.X) <= Deck.Size.X * .5 + Deck.Ramp && FMath::Abs(Offset.Y) <= Deck.Size.Y * .5) return false;
-	}
-	return true;
+	return RogueRegion::InShallows(Room,GetActorLocation());
 }
 
 void ARogueliteEnemy::TickSpecials(ARoguelitePlayerCharacter& Hero, float Dt)

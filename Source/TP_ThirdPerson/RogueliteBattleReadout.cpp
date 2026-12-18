@@ -394,10 +394,13 @@ void ARogueliteHUD::DrawVitals(const ARoguelitePlayerCharacter* Hero, bool Camp)
     }
     else
     {
-        BarHUD(V+FVector2D(15,123), {Width-30,3},float(Hero->GetExperience())/FMath::Max(1,Hero->GetNextLevelExperience()),ShieldColor);
+        const int32 Threshold=Hero->GetNextLevelExperience();
+        const bool AtCap=Threshold<=0;
+        const float Fraction=AtCap ? 1.f : float(Hero->GetExperience())/Threshold;
+        BarHUD(V+FVector2D(15,123), {Width-30,3},Fraction,AtCap?RewardColor:ShieldColor);
         const FString Level=Sword ? TEXT("") : FString::Printf(TEXT("Lv. %d   "),Hero->GetLevel());
-        FitText(Level+FString::Printf(TEXT("经验  %d / %d"),Hero->GetExperience(),Hero->GetNextLevelExperience()),
-            V+FVector2D(15,133),Width-132,12,Muted);
+        FitText(Level+Hero->GetExperienceReadout(),
+            V+FVector2D(15,133),Width-132,12,AtCap?RewardColor:Muted);
         FitText(FString::Printf(TEXT("%d  金"),Hero->GetGold()),V+FVector2D(Right,132),96,13,RewardColor,true,true);
     }
 

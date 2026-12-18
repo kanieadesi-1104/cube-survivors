@@ -225,6 +225,8 @@ void ARoguelitePlayerCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);
 	LandingTime = GetWorld()->GetTimeSeconds();
+	const float DownSpeed = -GetVelocity().Z;
+	if (DownSpeed >= 220.f) FootContact(false,true,DownSpeed,Hit.GetActor());
 }
 
 FRotator ARoguelitePlayerCharacter::ViewRotationTo(FVector Point) const

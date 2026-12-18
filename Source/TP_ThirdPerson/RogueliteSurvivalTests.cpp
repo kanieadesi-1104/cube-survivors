@@ -136,8 +136,10 @@ bool FRogueV8SurvivalTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Multi-level shield reward remains capped"), Hero->GetShield(), 5.f);
 	Hero->AddExperience(594 - 34 - 1);
 	TestEqual(TEXT("One short of cap"), Hero->GetLevel(), 9);
+	TestEqual(TEXT("Progress still visible at level nine"), Hero->GetExperienceReadout(), FString(TEXT("经验 135 / 136")));
 	Hero->AddExperience(1);
 	TestEqual(TEXT("594 cumulative experience reaches cap"), Hero->GetLevel(), 10);
+	TestEqual(TEXT("HUD and build page agree at cap"), Hero->GetExperienceReadout(), FString(TEXT("已满级")));
 	Hero->AddExperience(500);
 	TestEqual(TEXT("Cap cannot be exceeded"), Hero->GetLevel(), 10);
 	TestEqual(TEXT("No banked levels above cap"), Hero->GetExperience(), 0);

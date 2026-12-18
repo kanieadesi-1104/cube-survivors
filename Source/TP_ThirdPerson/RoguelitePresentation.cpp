@@ -1,4 +1,5 @@
 #include "RoguelitePresentation.h"
+#include "RogueliteFoley.h"
 #include "RogueliteEnemySignals.h"
 #include "RogueliteEffectPool.h"
 #include "EngineUtils.h"
@@ -708,15 +709,26 @@ void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Loca
         Volume *= PC->Controls.Master*PC->Controls.Effects;
     if (Volume<=.0001f) return;
     if (bImportant) WarnUntil = Now+.7f;
-    if (!bImportant && Now<WarnUntil && (bWeapon || Cue==TEXT("Hit") || Cue==TEXT("Coin"))) Volume*=.42f;
+    const bool bFootfall = Name.StartsWith(TEXT("Step")) || Name.StartsWith(TEXT("Land"));
+    if (!bImportant && Now<WarnUntil && (bWeapon || bFootfall || Cue==TEXT("Hit") || Cue==TEXT("Coin")))
+        Volume*=bFootfall?.25f:.42f;
     const float Gap=Cue==TEXT("Coin")?.12f:Cue==TEXT("Select")?.06f:Cue==TEXT("Stamina")?.38f:.035f;
     if (const float* Last = LastPlayback.Find(Cue); Last && Now >= *Last && Now - *Last < Gap) return;
     LastPlayback.Add(Cue, Now);
     static TMap<FName, TWeakObjectPtr<USoundBase>> Cache;
-    USoundBase* Asset = Cache.FindRef(Cue).Get();
+    // Fire rate limiting belongs to the action. The cache is per recording.
+    FName Voice=Cue;
+    if (bWeapon)
+    {
+        const int32 Family=Name[6]-'0';
+        if (const auto* Hero=Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(World,0)))
+            Voice=RogueFoley::Weapon(Family,Hero->GetWeaponVariant(Family));
+    }
+    USoundBase* Asset = Cache.FindRef(Voice).Get();
     if (!Asset)
     {
-        const FString Path = FString::Printf(TEXT("/Game/Roguelite/Audio/SFX_%s.SFX_%s"), *Name, *Name);
+        const FString Stem = Voice.ToString();
+        const FString Path = FString::Printf(TEXT("/Game/Roguelite/Audio/SFX_%s.SFX_%s"), *Stem, *Stem);
         Asset = LoadObject<USoundBase>(nullptr, *Path);
         if (!Asset)
         {
@@ -724,7 +736,7 @@ void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Loca
             if (!Reported.Contains(Cue)) { Reported.Add(Cue); UE_LOG(LogTemp, Warning, TEXT("Missing cue %s. Check the combat and expedition audio manifests."), *Path); }
             return;
         }
-        Cache.Add(Cue, Asset);
+        Cache.Add(Voice, Asset);
     }
     if (Cue == TEXT("Upgrade") || (!bImportant && Location.IsNearlyZero()) || Cue==TEXT("Wedge") || Cue==TEXT("BurstReady") || Cue==TEXT("Trade") || Cue==TEXT("Chest"))
     {
@@ -744,17 +756,7 @@ void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Loca
         Attenuation->Attenuation.FalloffDistance = 2200;
         CachedAttenuation = Attenuation;
     }
-    float Pitch = FMath::FRandRange(.975f,1.025f);
-    if (bWeapon)
-    {
-        const int32 Family = Name[6]-'0';
-        if (const auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(World,0)))
-        {
-            static constexpr float FormPitch[][3] = {{1,1.10f,.82f},{1,1.17f,.87f},{1,1.14f,.8f},
-                {1,1.12f,.84f},{1,1.13f,.86f},{1,.82f,1.16f}};
-            Pitch *= FormPitch[Family][FMath::Clamp(Hero->GetWeaponVariant(Family),0,2)];
-        }
-    }
+    const float Pitch = bFootfall ? 1.f+.049f*FMath::Sin(Now*17.81f) : FMath::FRandRange(.975f,1.025f);
     LastDispatchedSound = UGameplayStatics::SpawnSoundAtLocation(World, Asset, Location, FRotator::ZeroRotator,
         FMath::Clamp(Volume, 0.0f, 1.5f) * 0.65f, Pitch, 0, Attenuation, nullptr, true);
 }

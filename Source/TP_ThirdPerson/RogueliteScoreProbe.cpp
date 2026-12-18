@@ -2,6 +2,8 @@
 #if !UE_BUILD_SHIPPING
 #include "RogueliteMVP.h"
 #include "RoguelitePresentation.h"
+#include "RogueliteFoley.h"
+#include "Sound/SoundBase.h"
 #include "AudioMixerBlueprintLibrary.h"
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
@@ -27,7 +29,7 @@ bool URogueliteScore::Probe(ARoguelitePlayerController& PC, double Now)
         ProbeStart=Now;
         // This unattended window never acquires keyboard focus.
         FApp::SetUnfocusedVolumeMultiplier(1.f);
-        UAudioMixerBlueprintLibrary::StartRecordingOutput(this,58);
+        UAudioMixerBlueprintLibrary::StartRecordingOutput(this,85);
         UE_LOG(LogTemp,Display,TEXT("AUDIO_PROBE begin"));
     }
     const double T=Now-ProbeStart;
@@ -37,12 +39,12 @@ bool URogueliteScore::Probe(ARoguelitePlayerController& PC, double Now)
         {11,1,1,2,TEXT("elite")},{14,2,2,0,TEXT("tide")},{20,3,3,1,TEXT("forge")},
         {26,5,3,2,TEXT("guard")},{31,4,4,2,TEXT("axis")},{37,6,0,0,TEXT("dawn")},
         {43,6,0,0,TEXT("mute")},{45,6,0,0,TEXT("left")},{47,6,0,0,TEXT("right")},
-        {49,6,0,0,TEXT("ambience")},{52,6,0,0,TEXT("music")},{55,6,0,0,TEXT("end")}
+        {49,6,0,0,TEXT("ambience")},{52,6,0,0,TEXT("music")},{55,6,0,0,TEXT("foley")},{82,6,0,0,TEXT("end")}
     };
     auto& Settings=PC.Controls;
-    Settings.Master=(T>=43 && T<45) || T>=55 ? 0.f:.84f;
+    Settings.Master=(T>=43 && T<45) || T>=82 ? 0.f:.84f;
     Settings.Effects=.9f;
-    Settings.Music=(T>=43 && T<52)?0:.7f;
+    Settings.Music=(T>=43 && T<52) || T>=55 ? 0:.7f;
     Settings.Ambience=(T>=43 && T<49) || T>=52 ? 0:.72f;
     if (ProbeIndex+1<int32(UE_ARRAY_COUNT(Sections)) && T>=Sections[ProbeIndex+1].At)
     {
@@ -65,7 +67,7 @@ bool URogueliteScore::Probe(ARoguelitePlayerController& PC, double Now)
             if (IsValid(ARoguelitePresentation::GetLastDispatchedSound())) ++ProbePlayed;
             else ++ProbeErrors;
         }
-        if (Index==14)
+        if (Index==15)
         {
             IFileManager::Get().MakeDirectory(*Folder,true);
             UAudioMixerBlueprintLibrary::StopRecordingOutput(this,EAudioRecordingExportType::WavFile,TEXT("Survey"),Folder);
@@ -73,8 +75,42 @@ bool URogueliteScore::Probe(ARoguelitePlayerController& PC, double Now)
         UE_LOG(LogTemp,Display,TEXT("AUDIO_PROBE section=%s t=%.3f"),Sections[Index].Name,T);
     }
     const auto& Part=Sections[ProbeIndex];
-    if (T<55) Mix(Part.Theme,Part.Region,Part.Energy,PC,Now);
-    if (T>57 && (IFileManager::Get().FileSize(*(Folder/TEXT("Survey.wav")))>200000 || T>65))
+    if (T<82) Mix(Part.Theme,Part.Region,Part.Energy,PC,Now);
+    // Play into the game mixer. Check the actual SoundWave selected as well
+    // as the samples heard in each isolated recording window.
+    if (T>=56 && T<82 && ProbeVoice<=30 && T>=56+.8*ProbeVoice)
+    {
+        FVector Eye; FRotator View;
+        PC.GetPlayerViewPoint(Eye,View);
+        const FVector Near=Eye+View.RotateVector(FVector(240,0,0));
+        auto Inspect=[&](FName Cue,float Gain)
+        {
+            ARoguelitePresentation::Sound(GetWorld(),Cue,Near,1.f);
+            UAudioComponent* PartSound=ARoguelitePresentation::GetLastDispatchedSound();
+            const FString Expected=TEXT("SFX_")+Cue.ToString();
+            const bool Good=IsValid(PartSound) && PartSound->IsPlaying() && PartSound->GetSound() &&
+                PartSound->GetSound()->GetName()==Expected &&
+                FMath::IsNearlyEqual(PartSound->VolumeMultiplier,.84f*.9f*.65f*Gain,.001f);
+            if (!Good) ++ProbeErrors;
+            UE_LOG(LogTemp,Display,TEXT("AUDIO_PROBE %s sound=%s time=%.3f volume=%.5f"),
+                Good?TEXT("VOICE"):TEXT("FAIL"),*Expected,T,IsValid(PartSound)?PartSound->VolumeMultiplier:0.f);
+        };
+        if (ProbeVoice<30)
+        {
+            TArray<FString> Names;
+            RogueFoley::AppendBank(Names);
+            if (Names.IsValidIndex(ProbeVoice)) Inspect(FName(*Names[ProbeVoice]),1.f);
+            else ++ProbeErrors;
+        }
+        else
+        {
+            Inspect(TEXT("Bow"),1.f);
+            Inspect(TEXT("StepWaterL"),.25f);
+            Inspect(TEXT("Weapon4"),.42f);
+        }
+        ++ProbeVoice;
+    }
+    if (T>84 && (IFileManager::Get().FileSize(*(Folder/TEXT("Survey.wav")))>200000 || T>92))
     {
         UE_LOG(LogTemp,Display,TEXT("AUDIO_PROBE COMPLETE failures=%d cues=%d folder=%s"),ProbeErrors,ProbePlayed,*Folder);
         FPlatformMisc::RequestExit(false);

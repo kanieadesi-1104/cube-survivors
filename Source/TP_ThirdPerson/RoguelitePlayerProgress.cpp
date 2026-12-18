@@ -160,9 +160,14 @@ FString ARoguelitePlayerCharacter::GetRouteRules() const
     return Result;
 }
 
+FString ARoguelitePlayerCharacter::GetExperienceReadout() const
+{
+    return NextLevelExperience>0 ? FString::Printf(TEXT("经验 %d / %d"),Experience,NextLevelExperience) : TEXT("已满级");
+}
+
 FString ARoguelitePlayerCharacter::GetVitalReadout() const
 {
-    const FString Progress = Level < 10 ? FString::Printf(TEXT("经验 %d / %d"), Experience, NextLevelExperience) : TEXT("已满级");
+    const FString Progress = GetExperienceReadout();
     return FString::Printf(TEXT("等级 %d    %s\n生命 %.1f / %.0f    护盾 %.1f / %.0f\n自然回盾等待 %.1f 秒\n体力 %.1f / %.0f    每秒回复 %.0f\n下次闪避耗 %.0f    位移 %.1f 米\n持续 %.2f 秒    无敌 0.18 秒\n地面移速 %+.0f%%    拾取 %.1f 米"),
         Level, *Progress, Health, MaxHealth, Shield, MaxShield, ShieldDelay(), Stamina, MaxStamina, StaminaPerSecond,
         GetRouteDashCost(), DashDistanceCm / 100.f, DashDurationSeconds, GetGroundSpeedBonus() * 100.f, GetPickupRange() / 100.f);

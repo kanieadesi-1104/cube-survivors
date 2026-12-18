@@ -146,6 +146,7 @@ public:
 	FString GetBuildReadout() const;
 	FString GetRouteRules() const;
 	FString GetInfusionOrder() const;
+	FString GetExperienceReadout() const;
 	FString GetVitalReadout() const;
 	FString GetCombatLedger() const;
 	FString GetDamageBreakdown() const;
@@ -406,6 +407,7 @@ private:
 	void UpdateRoleVisuals();
 	void CreateFighterVisuals();
 	void UpdateFighterVisuals(float DeltaSeconds);
+	void FootContact(bool bRight, bool bLanding, float Speed, AActor* FloorActor);
 	friend class ARogueliteFinale;
 	void TintFighterVisuals();
 	void RefreshLevelUp();

@@ -20,6 +20,7 @@ namespace RogueRegion
         float Ramp = 0.f;
     };
     TArray<FFeature> Features(int32 Floor, const FRogueliteRoom& Room);
+    bool InShallows(const FRogueliteRoom& Room, const FVector& Center);
     bool ValidateGraph(const TArray<FRogueliteRoom>& Rooms);
     bool MakeSpawnSites(int32 Floor, FRogueliteRoom& Room);
     const TCHAR* EventName(int32 EventId);

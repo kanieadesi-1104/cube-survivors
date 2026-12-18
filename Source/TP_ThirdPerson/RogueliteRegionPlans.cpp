@@ -3,6 +3,26 @@
 
 namespace RogueRegion
 {
+    // Shared by ambusher concealment and dry/wet foot contacts.
+    bool InShallows(const FRogueliteRoom& Room, const FVector& Center)
+    {
+        const FVector Here = Center - Room.Center;
+        const double X = FMath::Abs(Here.X), Y = FMath::Abs(Here.Y);
+        const double W = Room.HalfExtent.X, H = Room.HalfExtent.Y;
+        if (Here.Z >= 108. || X > W * .815 || Y < H * .149 || Y > H * .699) return false;
+        if (X <= W * .8 && (Y <= 250. || (Room.Type == ERogueliteRoomType::Combat && !Room.bElite &&
+            Room.TemplateIndex == 3 && FMath::Abs(Y - H * .46) <= 173.))) return false;
+        // Even the low toes of a ramp are dry. Height alone cannot distinguish
+        // these from the adjacent shallows.
+        for (const auto& Deck : RogueRegion::Features(2, Room))
+        {
+            if (Deck.Type != RogueRegion::EFeature::Quay && Deck.Type != RogueRegion::EFeature::Dam) continue;
+            const FVector Offset = Here - Deck.Base;
+            if (FMath::Abs(Offset.X) <= Deck.Size.X * .5 + Deck.Ramp && FMath::Abs(Offset.Y) <= Deck.Size.Y * .5) return false;
+        }
+        return true;
+    }
+
     // Coordinates in centimetres. The centre is reserved for a reward or a combat objective.
     TArray<FFeature> Features(int32 Floor, const FRogueliteRoom& Room)
     {

@@ -47,5 +47,6 @@ private:
     int32 ProbeIndex = INDEX_NONE;
     int32 ProbeErrors = 0;
     int32 ProbePlayed = 0;
+    int32 ProbeVoice = 0;
 #endif
 };

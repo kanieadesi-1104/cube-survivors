@@ -1,4 +1,5 @@
 #include "RogueliteScore.h"
+#include "RogueliteFoley.h"
 #include "RogueliteMVP.h"
 #include "RogueliteDungeon.h"
 #include "Components/AudioComponent.h"
@@ -68,9 +69,10 @@ void URogueliteScore::WarmBank()
         for (int32 I=0; I<Theme.Tracks; ++I) Files.Emplace(Path(Stem(Theme,I)));
     for (int32 I=0; I<=4; ++I) Files.Emplace(Path(Bed(I)));
     // Small one-shots should already be resident before the first encounter.
-    FString Names=TEXT("Back Bell BossPhase Bow Burst BurstEnd BurstReady Charge Chest Coin Confirm Dash Deflect Dive Empty GuardBreak GuardRestore Guide Hammer Headshot Heal Hit Hurt Keeper Kill Locked Map MapPin Mechanic Pulse React Reload ReloadCancel ReloadDone Ripple Select Skill0 Skill1 Skill2 Skill3 Stamina Swap Trade Upgrade Vent Warning Weapon0 Weapon1 Weapon2 Weapon3 Weapon4 Weapon5 Wedge");
+    FString Names=TEXT("Back Bell BossPhase Bow Burst BurstEnd BurstReady Charge Chest Coin Confirm Dash Deflect Dive Empty GuardBreak GuardRestore Guide Hammer Headshot Heal Hit Hurt Keeper Kill Locked Map MapPin Mechanic Pulse React Reload ReloadCancel ReloadDone Ripple Select Skill0 Skill1 Skill2 Skill3 Stamina Swap Trade Upgrade Vent Warning Wedge");
     TArray<FString> Cues;
     Names.ParseIntoArrayWS(Cues);
+    RogueFoley::AppendBank(Cues);
     for (const FString& Cue:Cues) Files.Emplace(Path(TEXT("SFX_")+Cue));
     Bank = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Files));
 }

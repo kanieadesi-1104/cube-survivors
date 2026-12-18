@@ -42,6 +42,14 @@ def inspect_recording(path: Path) -> dict:
         "mute": (43.6, 44.65), "left": (44.8, 46.6), "right": (46.8, 48.6),
         "ambience": (49.5, 51.8), "music": (52.6, 54.6),
     }
+    voices = [x for material in ("Stone", "Board", "Iron", "Water") for x in
+              (f"Step{material}L", f"Step{material}R", f"Land{material}")]
+    voices += [f"Weapon{w}" + (f"V{v}" if v else "") for w in range(6) for v in range(3)]
+    for i, name in enumerate(voices):
+        at = 56 + .8 * i
+        windows[name] = (at-.1, at+.54)
+    windows["priority"] = (79.91, 80.83)
+    windows["quiet"] = (81.4, 81.87)
     sections = {}
     for label, (begin, end) in windows.items():
         segment = data[int(rate * begin) * channels:int(rate * end) * channels]
@@ -56,14 +64,14 @@ def inspect_recording(path: Path) -> dict:
         }
     report["sections"] = sections
     checks = {
-        "duration": 54 <= seconds <= 56.5,
+        "duration": 81 <= seconds <= 83.5,
         "noHardClipping": report["clippedSamples"] == 0,
-        "silence": sections["mute"]["rmsDb"] < -85,
+        "silence": sections["mute"]["rmsDb"] < -85 and sections["quiet"]["rmsDb"] < -85,
         "leftWarning": sections["left"]["leftDb"] - sections["left"]["rightDb"] > 5,
         "rightWarning": sections["right"]["rightDb"] - sections["right"]["leftDb"] > 5,
     }
     for name, value in sections.items():
-        if name != "mute":
+        if name not in ("mute", "quiet"):
             checks[f"sound-{name}"] = value["rmsDb"] > -67
     report["checks"] = checks
     return report
@@ -84,6 +92,11 @@ def main():
         errors.append(f"Unexpected Quartz clocks: {themes}")
     if "AUDIO_PROBE COMPLETE failures=0 cues=2" not in log:
         errors.append("No clean audio probe completion")
+    voices = re.findall(r"AUDIO_PROBE VOICE sound=SFX_(\w+) time=([\d.]+) volume=([\d.]+)", log)
+    if len(voices) != 33 or len({e[0] for e in voices[:30]}) != 30:
+        errors.append(f"Expected 30 isolated and 3 simultaneous sounds, found {len(voices)}")
+    elif [e[0] for e in voices[30:]] != ["Bow", "StepWaterL", "Weapon4"]:
+        errors.append("Missing warning priority check")
     recorded = {}
     if len(found) == 1:
         try:
@@ -94,7 +107,7 @@ def main():
     else:
         errors.append(f"Expected one mixer recording. Found {len(found)}")
     result = {"passed": not errors, "errors": errors, "quartz": themes, "transitions": passed,
-              "recording": recorded, "scope": "Game submix only. Does not assess speakers, headphones or player recognition."}
+              "voices": voices, "recording": recorded, "scope": "Game submix only. Does not assess speakers, headphones or player recognition."}
     (args.folder / "Measurements.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"passed": not errors, "errors": errors, "transitions": passed, "peakDb": recorded.get("peakDb")}))
     return 1 if errors else 0
