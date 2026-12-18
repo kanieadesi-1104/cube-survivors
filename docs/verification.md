@@ -22,6 +22,9 @@
 | [VerifyWeaponMcp.ps1](../Scripts/VerifyWeaponMcp.ps1) | 原生武器测试；`-WithRoutes` 比较 12 行路线配置；`-WithFlightMeshes` 读回 6 个飞敌网格；`-WithBalance`、`-WithJourney` 扩展测试；`-Port` 必须来自当前编辑器配置 |
 | [VerifyJourney.ps1](../Scripts/VerifyJourney.ps1) | 从新档开始。默认测试阵亡救援，`-ReturnAfterGuardian` 先回营再出发，`-Ending` 经三章、三楔到片尾和收藏。可用 `-Gunner`、`-LaunchEntry`、`-Rendered`、`-LowQuality`。位置和清敌含注入，奖励、交互与片尾走实际菜单 |
 | [VerifyCampaign.ps1](../Scripts/VerifyCampaign.ps1) | `Campaign/Input/Weapons/Enemies/Routes`。地图用 `-RegionAudit`，九事件和驿站用 `-EventAudit`，整局操作用 `-Suite Input -FullInput -AbilityInput -MenuKeys -DefensiveInput -Detour -Fps 60`。加入 `-Gunner` 复验枪手 |
+| [VerifyChallenges.ps1](../Scripts/VerifyChallenges.ps1) | 用旧版偏好和独立档位依次运行首胜、五级深层、三个地区、限时与两种固定构筑。十二次启动共用该测试档，清场、站位和职业考验信号含注入。可加 `-Rendered` 采图 |
+| [VerifyManual.ps1](../Scripts/VerifyManual.ps1) | 指定 `-Executable`，从布置的场景检查瞄准、切换、遮挡、暂停与失焦恢复。用 `-Fps` 与 `-Rendered` 切换条件 |
+| [VerifySwordDash.ps1](../Scripts/VerifySwordDash.ps1) | `-ReportName Validation/Run001/Dash`。对照地面和空中冲刺距离、碰撞与体力。不同帧率各用独立用户目录 |
 | [VerifyRecovery.ps1](../Scripts/VerifyRecovery.ps1) | 同一职业顺序启动六次，比较每次退出前与继续后的快照哈希，覆盖战斗回退、交易、换区、重试、结算与档位隔离。清敌和移动包含注入 |
 | [VerifyExpeditionAudio.ps1](../Scripts/VerifyExpeditionAudio.ps1) | 在游戏内录制分组混音，使用 [检查脚本](../Scripts/CheckExpeditionAudio.py) 复核电平、切换、左右定位、静音与削波。未观察耳机或音箱上的听辨 |
 | [VerifyPressure.ps1](../Scripts/VerifyPressure.ps1) | 单独运行普通、精英、终局和极限场景。`-Capture` 保存图像，`-Report` 接受简单目录名。用 `-LowQuality`、`-Palette 1`、`-Palette 2 -LowFlash` 对照画质与辅助，核对实际设置、帧时间、有效对象、危险节奏和材质回退 |
@@ -35,7 +38,13 @@
 .\Scripts\VerifyJourney.ps1 -LaunchEntry -Report Validation/Run001/Journey
 .\Scripts\VerifyJourney.ps1 -Gunner -ReturnAfterGuardian -Report Validation/Run001/Journey
 .\Scripts\VerifyCampaign.ps1 -Suite Input -FullInput -MenuKeys -Seed 441 -Report Validation/Run001/Combat
+.\Scripts\VerifyCampaign.ps1 -Suite Input -JourneyInput -Detour -Fps 60 -Seed 441 -Report Validation/Run001/Keyboard
+.\Scripts\VerifyCampaign.ps1 -Suite Input -PadInput -Gunner -Detour -Fps 60 -Seed 441 -Report Validation/Run001/Pad
 ```
+
+上述专项使用支持测试参数的 Development 版本。执行候选包时，显式将 `-Executable` 指向候选目录内 `UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe`。默认无渲染的输入回归用于核对逻辑。渲染采图另跑，硬件性能采样独占游戏进程。
+
+普通 `-FullInput` 直接进入战役并自动控制转镜。`-JourneyInput` 从新档设置页开始，以输入事件走菜单、练习场、战役和片尾，`-PadInput` 改用模拟手柄按键和摇杆。两者都需复核完整日志中的开场、各区、锁楔、片尾、回营和正常退出。测试驱动可读取世界和目标位置，无法代替真人寻找路线、操作实体设备或主观评价。
 
 MCP 验证前必须确认监听者是当前工程的编辑器，再握手、枚举工具和读取资产。连接失败、端口冲突或插件缺失是环境限制，不能据此宣称资产不存在，也不应为文档任务重启编辑器。
 
