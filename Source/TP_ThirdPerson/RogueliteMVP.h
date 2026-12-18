@@ -972,6 +972,7 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void SetupInputComponent() override;
 	virtual void PlayerTick(float DeltaSeconds) override;
+	virtual void UpdateRotation(float DeltaSeconds) override;
 	void ShowPage(TSharedPtr<FExpeditionPage> NewPage, ERogueliteMenuScreen Screen = ERogueliteMenuScreen::Page);
 	void ReloadBindings();
 	void AcceptPage(int32 Index);

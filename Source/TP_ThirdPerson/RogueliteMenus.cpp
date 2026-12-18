@@ -126,7 +126,9 @@ void ARoguelitePlayerController::ShowPage(TSharedPtr<FExpeditionPage> NewPage, E
 
 void ARoguelitePlayerController::FocusPage(int32 Index)
 {
-    if (!Page || Page->Items.IsEmpty() || bSelecting) return;
+    // Callbacks may restore a focus or move the route cursor. Guard entry
+    // into callbacks (accept/back/adjust), not the non-dispatching focus write.
+    if (!Page || Page->Items.IsEmpty()) return;
     const int32 Next=(Index+Page->Items.Num())%Page->Items.Num();
     if (Next==Page->Focus) return;
     Page->Focus=Next;

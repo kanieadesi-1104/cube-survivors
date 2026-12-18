@@ -159,6 +159,36 @@ void ARoguelitePlayerController::OnReleaseAction(FKey Key)
     }
 }
 
+namespace
+{
+    float ReadStick(const ARoguelitePlayerController& PC,FKey Key)
+    {
+        const float Value=PC.GetInputAnalogKeyState(Key);
+        return FMath::Sign(Value)*FMath::Clamp((FMath::Abs(Value)-.17f)/.83f,0.f,1.f);
+    }
+}
+
+void ARoguelitePlayerController::UpdateRotation(float DeltaSeconds)
+{
+    // PlayerTick consumes look deltas in this call. TickActor discards any
+    // rotation input submitted afterwards, even when the stick stays held.
+    if (IsLocalController() && IsGameplayInputAllowed())
+    {
+        const float RX=ReadStick(*this,EKeys::Gamepad_RightX);
+        const float RY=ReadStick(*this,EKeys::Gamepad_RightY);
+        if (RX || RY)
+        {
+            FlagInputDevice(true);
+            const auto* Hero=GetRoguelitePawn();
+            const float Speed=Controls.LookSpeed * (Hero && Hero->IsManualAiming()?Controls.AimSensitivity:1.f) * DeltaSeconds;
+            AddYawInput(RX*FMath::Abs(RX)*185*Speed);
+            // SceneViewport reverses RightY before dispatch to PlayerInput.
+            AddPitchInput(RY*FMath::Abs(RY)*124*Speed*(Controls.bInvertY ? -1.f:1.f));
+        }
+    }
+    Super::UpdateRotation(DeltaSeconds);
+}
+
 void ARoguelitePlayerController::PlayerTick(float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
@@ -167,22 +197,13 @@ void ARoguelitePlayerController::PlayerTick(float DeltaSeconds)
     if (!Hero || !IsGameplayInputAllowed()) return;
     using A=ESurveyAction;
     const auto Pressed=[&](A Action){ return IsInputKeyDown(Controls.Keyboard[int32(Action)])?1.f:0.f; };
-    const auto Stick=[&](FKey Key)
-    {
-        const float Value=GetInputAnalogKeyState(Key);
-        return FMath::Sign(Value)*FMath::Clamp((FMath::Abs(Value)-.17f)/.83f,0.f,1.f);
-    };
-    const float Up=Stick(EKeys::Gamepad_LeftY), Side=Stick(EKeys::Gamepad_LeftX);
-    const float RX=Stick(EKeys::Gamepad_RightX), RY=Stick(EKeys::Gamepad_RightY);
-    if (Up || Side || RX || RY) FlagInputDevice(true);
+    const float Up=ReadStick(*this,EKeys::Gamepad_LeftY), Side=ReadStick(*this,EKeys::Gamepad_LeftX);
+    if (Up || Side) FlagInputDevice(true);
     float DX=0,DY=0;
     GetInputMouseDelta(DX,DY);
     if (FMath::Abs(DX)+FMath::Abs(DY)>.1f) FlagInputDevice(false);
     Hero->MoveForward(FMath::Clamp(Pressed(A::Forward)-Pressed(A::Back)+Up,-1.f,1.f));
     Hero->MoveRight(FMath::Clamp(Pressed(A::Right)-Pressed(A::Left)+Side,-1.f,1.f));
-    const float Speed=Controls.LookSpeed * (Hero->IsManualAiming()?Controls.AimSensitivity:1.f) * DeltaSeconds;
-    if (RX) AddYawInput(RX*FMath::Abs(RX)*185*Speed);
-    if (RY) AddPitchInput(RY*FMath::Abs(RY)*124*Speed*(Controls.bInvertY ? -1.f:1.f));
     UpdateExpedition(DeltaSeconds);
 }
 
