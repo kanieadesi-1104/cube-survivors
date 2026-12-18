@@ -1,4 +1,5 @@
 #include "RogueliteJourney.h"
+#include "RogueliteFieldNotes.h"
 #include "Engine/World.h"
 
 namespace RogueUI
@@ -125,7 +126,7 @@ namespace RogueUI
         auto* J=RogueJourney::Get(&PC);
         auto P=MakeShared<FExpeditionPage>();
         const auto& F=J->Profile;
-        P->Title=Kind==3?TEXT("旧路手记"):Kind==4?TEXT("地区见闻"):Kind==5?TEXT("回路图鉴"):TEXT("遗物图鉴");
+        P->Title=Kind==7?TEXT("沿途手记"):Kind==3?TEXT("旧路手记"):Kind==4?TEXT("地区见闻"):Kind==5?TEXT("回路图鉴"):TEXT("遗物图鉴");
         P->Kicker=TEXT("档案馆    /    记录员  宁");
         if (Kind==3)
         {
@@ -134,6 +135,18 @@ namespace RogueUI
                 const bool bRead=I==0 || (F.Stories & (1u<<(I-1)))!=0;
                 P->Add(Chapter[I],bRead?FString(Words[I]):TEXT("完成以下地区的任务后开放。\n")+RogueProfile::Region(I),
                     bRead?TEXT("阅读"):TEXT("尚未记录"),bRead);
+            }
+        }
+        else if (Kind==7)
+        {
+            for (int32 I=0;I<RogueNotes::Count;++I)
+            {
+                const bool Recorded=(F.FieldNotes & (1u<<I))!=0;
+                const auto& Letter=RogueNotes::At(I);
+                const FString Caption=FString::Printf(TEXT("%02d   %s"),I+1,Recorded?Letter.Title:TEXT("未发现"));
+                const FString Body=Recorded?FString::Printf(TEXT("%s%s%s\n\n%s"),Letter.Lines[0],Letter.Lines[1],
+                    Letter.Lines[2],Letter.Postscript):RogueNotes::Hint(I);
+                P->Add(Caption,Body,RogueProfile::Region(I/3+1));
             }
         }
         else if (Kind==4)
@@ -185,13 +198,14 @@ namespace RogueUI
         P->Add(TEXT("地区见闻"),TEXT("在岔路上遇见的人与做过的决定。"),FString::Printf(TEXT("%d / 9"),Seen));
         P->Add(TEXT("回路图鉴"),TEXT("十八种基础回路和三种组合，记录实际发现的效果。"),Count(F.Circuits,21));
         P->Add(TEXT("遗物图鉴"),TEXT("每次只能佩戴一件，替换时旧效果消失。"),Count(F.Relics,12));
+        P->Add(TEXT("沿途手记"),TEXT("三只羊、一盏船灯和一串铜铃。靠近主路上的白纸收录手记，在地图上读原文，回营读大家的补记。"),Count(F.FieldNotes,RogueNotes::Count));
         P->Add(bFromResult?TEXT("返回结算"):TEXT("返回任务台"));
         P->Focus=Focus;
         P->Accept=[&PC,bFromResult](int32 I)
         {
             if (!I) Bestiary(PC,bFromResult);
             else if (I==1 || I==2) Records(PC,bFromResult,I==2);
-            else if (I<=6) IndexPage(PC,bFromResult,I);
+            else if (I<=7) IndexPage(PC,bFromResult,I);
             else if (bFromResult) PC.ShowRunResult();
             else Camp(PC);
         };

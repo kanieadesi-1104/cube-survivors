@@ -8,7 +8,7 @@ namespace RogueProfile
 {
     constexpr int32 Slots = 3;
     constexpr int32 Rules = 1;
-    constexpr int32 SaveSchema = 3;
+    constexpr int32 SaveSchema = 4;
     constexpr int32 FirstTideGoal=13, LastGoal=16, TideTarget=3;
     int32 TideGoal(ERogueRoute Route);
     FString TideAction(int32 Goal);
@@ -40,6 +40,11 @@ struct FExpeditionSetup
     int32 Goal = 0;
     EExpeditionChallenge Challenge = EExpeditionChallenge::Campaign;
     bool CanTrack(int32 Id) const;
+    void SelectRole(int32 Selected)
+    {
+        Role=Selected;
+        if (!CanTrack(Goal)) Goal=0;
+    }
     void Serialize(FArchive& Ar);
     bool IsValid() const;
 };
@@ -113,6 +118,7 @@ struct FExpeditionProfile
     uint32 Lessons[2] = {};
     uint32 LessonSeen[2] = {}, LessonRepeated[2] = {};
     FString Events[9];
+    uint16 FieldNotes=0;
     int64 Modified = 0;
     bool bIntroduced = false;
     bool bRepaired = false;

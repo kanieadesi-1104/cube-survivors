@@ -54,6 +54,15 @@ struct FExpeditionPage
     double RevertAt = 0, StickRepeatAt = 0;
     int32 FirstVisible = INDEX_NONE;
     int32 PreviewSection = -2;
+    TMap<int32,int32> WeaponSketch;
+    uint32 AdjustableRows=0;
+    bool HasAdjustment(int32 I) const
+    {
+        if (!Adjust || !Items.IsValidIndex(I) || !Items[I].bEnabled) return false;
+        if (PreviewSection>=0 && PreviewSection<4) return PreviewSection!=3 || I!=8;
+        if (PreviewSection==9) return I>0;
+        return I<32 && (AdjustableRows & (1u<<I))!=0;
+    }
     bool bChoice = false, bTitle = false, bDanger = false;
     void Add(FString Name, FString Help = {}, FString Tag = {}, bool bEnabled = true)
     {
@@ -76,6 +85,7 @@ namespace RogueUI
     void Camp(ARoguelitePlayerController& PC, int32 Station = 3, int32 Focus = 0);
     void Archive(ARoguelitePlayerController& PC, bool bFromResult = false, int32 Focus = 0);
     void Workshop(ARoguelitePlayerController& PC, int32 Focus = 0);
+    void LeaveWeaponTrial(ARoguelitePlayerController& PC);
     void Build(ARoguelitePlayerController& PC, bool bFromPause = true, int32 Focus = 0);
     void Slots(ARoguelitePlayerController& PC);
     void Confirm(ARoguelitePlayerController& PC, FString Title, FString Detail, FString Positive, TFunction<void()> Yes, TFunction<void()> No);

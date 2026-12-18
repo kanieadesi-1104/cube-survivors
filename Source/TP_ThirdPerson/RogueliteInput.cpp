@@ -293,6 +293,8 @@ void ARoguelitePlayerController::UpdateExpedition(float Dt)
     if (Now>=NextDiscovery)
     {
         J->Observe(*Mode);
+        if (D && J->IsRecording() && !Mode->IsInCamp() && !Mode->IsRunOver() && IsGameplayInputAllowed())
+            J->ObserveFieldNote(*D,*Hero);
         J->UpdateHint(*Hero,*Mode);
         NextDiscovery=Now+.15f;
     }

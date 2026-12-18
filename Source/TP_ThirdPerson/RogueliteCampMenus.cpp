@@ -120,6 +120,7 @@ namespace RogueUI
         P->Add(TEXT("地区连战"),TEXT("用左右方向键预览地区，确认后生效。清完三间主战斗房，再取回守卫的定界楔。"),bUnlocked?RogueProfile::Region(Region):FString(TEXT("首胜开放")),bUnlocked);
         P->Add(TEXT("计时勘探"),TEXT("从石门出发，清空第三间主战斗房即停止计时。可选择绕路，暂停和选卡时间不计入成绩。"),bUnlocked?TEXT("3 房"):TEXT("首胜开放"),bUnlocked);
         P->Focus=PreviewRegion?2:int32(S.Challenge);
+        P->AdjustableRows=1u<<2;
         P->Adjust=[&PC,Region,bUnlocked](int32 I,int32 D)
         {
             if (I==2 && bUnlocked && D) SetJourneyType(PC,1+(Region+2+D)%3);
@@ -164,6 +165,7 @@ namespace RogueUI
                     FString Description=FHero::WeaponDescription(W,V);
                     if (!bOpen) Description+=V?TEXT("\n\n可在工坊研究蓝图。"):TEXT("\n\n先以本职业找回石楔。");
                     if (bSelected) P->Focus=P->Items.Num();
+                    P->WeaponSketch.Add(P->Items.Num(),W*3+V);
                     P->Add(FHero::WeaponLabel(W,V),Description,bSelected?TEXT("已装备"):bOpen?TEXT("可用"):TEXT("待解锁"),bOpen);
                 }
         }
@@ -251,6 +253,8 @@ namespace RogueUI
         P->Add(TEXT("观景台"),TEXT("更换职业外观，眺望桥梁，查看通关纪念。"));
         P->Add(TEXT("重温序章"),TEXT("认识营地的三名同伴，了解三枚定界楔的来历。"));
         P->Add(TEXT("返回练习场"),TEXT("在木靶上试用当前准备的装备。练习不会获得资源或消耗本局物品。"));
+        P->WeaponSketch.Add(1,bFixed?R*9:S.Weapon[R]*3+S.Form[R]);
+        P->AdjustableRows=(1u<<4)|(1u<<6);
         P->Adjust=[&PC,J](int32 K,int32 D)
         {
             auto& Config=J->Profile.Setup;
@@ -261,8 +265,7 @@ namespace RogueUI
             }
             else if (K==6)
             {
-                Config.Role=1-Config.Role;
-                if (Config.Goal>=1 && Config.Goal<=6) Config.Goal=0;
+                Config.SelectRole(1-Config.Role);
                 EquipCamp(PC);
             }
             else return;
@@ -291,6 +294,21 @@ namespace RogueUI
         P->Cancel=[&PC](){PC.ResumeGame();};
         PC.ShowPage(P);
     }
+    void LeaveWeaponTrial(ARoguelitePlayerController& PC)
+    {
+        auto* J=RogueJourney::Get(&PC);
+        if (!J) return;
+        const FString Details=FString(TEXT("试用装备会留在营地。本次将使用任务台的配置。\n\n"))+Equipment(J->Profile)
+            +TEXT("\n\n目标    ")+Plan(J->Profile.Setup)+TEXT("\n\n要带走其他装备，请在工坊选择「设为起手」。");
+        Confirm(PC,TEXT("结束试用并出发？"),Details,TEXT("按原配置出发"),[&PC,J]()
+        {
+            EquipCamp(PC);
+            if (!J->Save()) {Camp(PC);return;}
+            PC.ResumeGame();
+            if (auto* Mode=PC.GetWorld()->GetAuthGameMode<ARogueliteGameMode>()) Mode->LeaveCamp();
+        },[&PC](){PC.ResumeGame();});
+    }
+
     static void Workpiece(ARoguelitePlayerController& PC,int32 Value)
     {
         const int32 W=Value/3,V=Value%3;
@@ -316,6 +334,7 @@ namespace RogueUI
         P->Add(TEXT("设为起手"),bStart ? Info : TEXT("完成该职业首位守卫并解锁对应形态。"),
             S.Weapon[W/3]==W && S.Form[W/3]==V ? TEXT("已装备"):TEXT("保存"),bStart);
         P->Add(TEXT("返回工坊"));
+        for (int32 K=0;K<3;++K) P->WeaponSketch.Add(K,Value);
         P->Focus=bOwned?1:0;
         P->Cancel=[&PC,Value](){Workshop(PC,Value);};
         P->Accept=[&PC,J,W,V,G,Value](int32 I)
@@ -337,11 +356,24 @@ namespace RogueUI
             else if (I==1 || I==2)
             {
                 auto& Config=J->Profile.Setup;
-                if (Config.Role!=W/3 && Config.Goal>0 && Config.Goal<=6) Config.Goal=0;
-                Config.Role=W/3;
-                if (I==2) {Config.Weapon[W/3]=W;Config.Form[W/3]=V;}
-                EquipCamp(PC);
-                if (I==1 && Hero(PC)) Hero(PC)->BeginVariantTrial(W,V);
+                if (I==1)
+                {
+                    auto* Preview=Hero(PC);
+                    if (!Preview) return;
+                    const int32 Role=W/3;
+                    Preview->SetRole(ERogueliteRole(Role));
+                    Preview->ConfigureStartingLoadout(Config.Weapon[Role],Config.Form[Role],Config.Skill[Role],
+                        RogueExpedition::HasBurst(&PC,Role),Config.Outfit[Role]);
+                    Preview->SetRunActive(true);
+                    Preview->BeginVariantTrial(W,V);
+                }
+                else
+                {
+                    Config.SelectRole(W/3);
+                    Config.Weapon[W/3]=W;
+                    Config.Form[W/3]=V;
+                    EquipCamp(PC);
+                }
                 if (auto* Mode=PC.GetWorld()->GetAuthGameMode<ARogueliteGameMode>()) Mode->StartTraining(ERogueliteEnemyType::Device);
                 if (Hero(PC)) Hero(PC)->SetStatusMessage((I==1?TEXT("试用    "):TEXT("起手装备    "))+FHero::WeaponLabel(W,V));
                 J->Save();
@@ -366,10 +398,15 @@ namespace RogueUI
                 const bool bOwned=J->Profile.Owns(W,V);
                 const FString Info=Profession(W/3)+TEXT("    /    ")+(V?RogueProfile::Region(G):FString(TEXT("基础装备")))+
                     TEXT("\n\n")+FHero::WeaponDescription(W,V);
+                P->WeaponSketch.Add(P->Items.Num(),W*3+V);
                 P->Add(FHero::WeaponLabel(W,V),Info,bOwned ? FString(TEXT("可试用")) : FString::Printf(TEXT("%d 点"),60*G));
             }
         for (int32 I=18;I<21;++I)
-            P->Add(FHero::CircuitLabel(I),FHero::CircuitDescription(I)+TEXT("\n\n潮汐回廊起，驿站组合台每局可合成一次。消耗 180 金和两片对应的二阶回路，腾出一个空槽。"),TEXT("组合配方"));
+        {
+            const bool CanSet=J->Profile.Setup.CanTrack(7+I-18);
+            const FString Extra=CanSet?TEXT("\n\n确认后设为下次目标。"):TEXT("\n\n本次挑战没有合成台。切换到战役即可追踪。");
+            P->Add(FHero::CircuitLabel(I),FHero::CircuitDescription(I)+TEXT("\n\n潮汐回廊起，驿站组合台每局可合成一次。消耗 180 金和两片对应的二阶回路，腾出一个空槽。")+Extra,TEXT("组合配方"),CanSet);
+        }
         P->Add(TEXT("返回任务台"));
         P->Focus=Focus;
         P->Accept=[&PC,J](int32 I)

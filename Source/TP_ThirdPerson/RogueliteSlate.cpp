@@ -3,6 +3,7 @@
 #include "RogueliteRouteBook.h"
 #include "RogueliteSurveyStamps.h"
 #include "RogueliteSettingSamples.h"
+#include "RogueliteWorkshopArt.h"
 #include "RogueliteFirstMove.h"
 #include "Input/Events.h"
 #include "Input/Reply.h"
@@ -347,9 +348,7 @@ namespace SurveyArt
                     P.Diamond(ListX+19,Y+23.5f,5.5f,Ink,1.8f);
                 }
                 const FLinearColor C=bFocus?Ink:Entry.bEnabled?Milk:Muted;
-                const bool CanAdjust=Entry.bEnabled && Model->Adjust &&
-                    ((Model->PreviewSection>=0 && Model->PreviewSection<4 && !(Model->PreviewSection==3 && I==8)) ||
-                    (Model->PreviewSection==9 && I>0));
+                const bool CanAdjust=Model->HasAdjustment(I);
                 const float TagW=Entry.Tag.IsEmpty()?0:FMath::Clamp(P.Width(Entry.Tag,14)+19,76.f,190.f);
                 const float Far=ListX+ListW;
                 const float Right=Far-(CanAdjust?42:17);
@@ -382,7 +381,9 @@ namespace SurveyArt
             if (!Model->Notes.IsEmpty()) Copy+=(Copy.IsEmpty()?TEXT(""):TEXT("\n\n"))+Model->Notes;
             const int32 Size=FMath::Clamp(FMath::RoundToInt(15*Owner->Controls.HUDScale),13,19);
             const float Lead=FMath::RoundToFloat(Size*1.77f);
-            const bool Preview=DrawSettingSample(P,*Model,Owner->Controls);
+            const int32* Blueprint=Model->WeaponSketch.Find(Model->Focus);
+            if (Blueprint) DrawWeaponSketch(P,*Blueprint);
+            const bool Preview=Blueprint!=nullptr || DrawSettingSample(P,*Model,Owner->Controls);
             const float Height=Preview?118.f:245.f;
             const int32 Lines=FMath::FloorToInt(Height/Lead);
             const auto Rows=P.Wrap(Copy,Size,530);
@@ -396,7 +397,7 @@ namespace SurveyArt
                 P.Box(1168,306+(Height-9)*Offset/Rows.Num(),4,(Height-9)*Lines/Rows.Num(),A);
                 P.Text(620,561,Owner->UsingPad()?TEXT("右摇杆  阅读"):TEXT("滚轮 / PgDn  阅读"),12,Muted);
             }
-            if (Model->Adjust)
+            if (Model->HasAdjustment(Model->Focus))
             {
                 for (int32 I=0;I<2;++I)
                 {
@@ -515,7 +516,7 @@ namespace SurveyArt
             const bool bPad=Owner->UsingPad();
             const bool bCredits=IsCredits();
             FString Entry=bPad?TEXT("十字键   选择"):TEXT("↑ ↓   选择");
-            if (Model->Adjust || Model->bChoice) Entry+=TEXT("      ← →   切换");
+            if (Model->bTitle || Model->HasAdjustment(Model->Focus) || Model->bChoice) Entry+=TEXT("      ← →   切换");
             if (Model->bChoice && MaxOffset>0) Entry+=bPad?TEXT("      右摇杆   阅读"):TEXT("      滚轮 / PgDn   阅读");
             if (Model->Capture) Entry=TEXT("按下要绑定的按键");
             if (bCredits) Entry=TEXT("片尾可以随时跳过");

@@ -1,4 +1,5 @@
 #include "RogueliteProfile.h"
+#include "RogueliteFieldNotes.h"
 #include "HAL/FileManager.h"
 #include "Misc/Crc.h"
 #include "Misc/FileHelper.h"
@@ -371,6 +372,7 @@ int32 FExpeditionProfile::UnlockRegion(int32 Floor, int32 Role)
 
 bool FExpeditionProfile::IsValid() const
 {
+    if (FieldNotes >= (1u<<RogueNotes::Count)) return false;
     if (!Saved.IsValid() || !Setup.IsValid() || Points < 0 || Rooms < 0 || Wins < 0 || MaxDepth < 0 || MaxDepth > 5 ||
         CompletedDepth < 0 || CompletedDepth > MaxDepth || Setup.Depth > MaxDepth ||
         History.Num() > RogueProfile::HistoryLimit || Favorites.Num() > RogueProfile::CollectionLimit) return false;
@@ -390,6 +392,8 @@ void FExpeditionProfile::Serialize(FArchive& Ar,int32 Schema)
     RogueProfile::List(Ar, History, RogueProfile::HistoryLimit, RecordIO);
     RogueProfile::List(Ar, Favorites, RogueProfile::CollectionLimit, RecordIO);
     Saved.Serialize(Ar,Schema);
+    if (Schema>=4) Ar << FieldNotes;
+    else if (Ar.IsLoading()) FieldNotes=0;
 }
 
 FRogueProfileStore::FRogueProfileStore(FString Base)

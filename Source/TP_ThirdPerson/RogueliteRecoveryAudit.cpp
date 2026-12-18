@@ -298,9 +298,9 @@ namespace RecoveryAudit
             Next(41,1.78);break;
         case 41:
             if (!M->IsRunOver()) { H->ReceiveEnemyHit(10000); Next(41,.85);break; }
+            if (PC->GetMenuScreen()!=ERogueliteMenuScreen::Result) break;
             Check(!S.Exists() && !J->IsRecording() && J->Profile.Points==29 && J->Profile.History.Num()==1,
                 TEXT("defeat kept earned credit and retired the snapshot"));
-            if (PC->GetMenuScreen()!=ERogueliteMenuScreen::Result) break;
             if (!Pick(*PC,6)) { Finish();return; }
             Check(J->Profile.Setup.Goal==RogueProfile::TideGoal(H->GetRoute()) &&
                 J->Active.Setup.Goal==0 && J->Profile.History.Num()==1 && J->Profile.History[0].Setup.Goal==0,

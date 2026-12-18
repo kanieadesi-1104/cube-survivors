@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "RogueliteProfile.h"
+#include "RogueliteFieldNotes.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Crc.h"
@@ -238,6 +239,13 @@ bool FRogueTideTrackingTest::RunTest(const FString&)
         }
     }
     TestFalse(TEXT("Unselected route has no recommendation"),R.Setup.CanTrack(RogueProfile::TideGoal(ERogueRoute::None)));
+    FExpeditionSetup JourneySetup;
+    JourneySetup.Goal=13;
+    JourneySetup.SelectRole(1);
+    TestEqual(TEXT("Switching profession clears an incompatible tide goal"),JourneySetup.Goal,0);
+    JourneySetup.Goal=11;
+    JourneySetup.SelectRole(0);
+    TestEqual(TEXT("Shared objectives survive a role switch"),JourneySetup.Goal,11);
     FSurveyStop Start;
     Start.Floor=2;
     Start.Name=TEXT("堤岸入口");
@@ -312,6 +320,50 @@ bool FRogueBlueprintLedgerTest::RunTest(const FString&)
         TestEqual(TEXT("Six families have two unlocks each"),Profile.Blueprints,4095u);
         TestEqual(TEXT("Both classes graduated"),Profile.Graduates,3u);
     }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueFieldNoteTest, "Roguelite.Expedition.Saves.FieldNotes",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FRogueFieldNoteTest::RunTest(const FString&)
+{
+    using ELoad=FRogueProfileStore::ELoad;
+    const FString Dir=FPaths::ProjectSavedDir() / TEXT("Validation/SaveIO") / FGuid::NewGuid().ToString();
+    FRogueProfileStore Store(Dir);
+    FExpeditionProfile Profile,Reopened;
+    TSet<FString> Titles;
+    for (int32 Floor=1;Floor<=3;++Floor)
+    {
+        for (int32 Room:{0,7,3})
+        {
+            const int32 Index=RogueNotes::Index(Floor,Room);
+            if (!TestTrue(TEXT("Known landmark"),Index>=0 && Index<RogueNotes::Count)) return false;
+            const auto& Letter=RogueNotes::At(Index);
+            Titles.Add(FString(Letter.Title));
+            for (const auto& Line:Letter.Lines)
+                TestTrue(TEXT("A complete map line fits in the short card"),FCString::Strlen(Line)>1 && FCString::Strlen(Line)<=14);
+            TestTrue(TEXT("A companion adds context in the archive"),FCString::Strlen(Letter.Postscript)>14);
+            Profile.FieldNotes|=uint16(1u<<Index);
+        }
+        TestEqual(TEXT("No note on unmarked branches"),RogueNotes::Index(Floor,8),INDEX_NONE);
+    }
+    TestEqual(TEXT("Distinct titles"),Titles.Num(),9);
+    TestEqual(TEXT("The final arena has no region notes"),RogueNotes::Index(4,0),INDEX_NONE);
+    TestTrue(TEXT("Full notebook survives across storage generations"),
+        Profile.FieldNotes==511 && Store.Write(0,Profile) && Store.Read(0,Reopened)==ELoad::Ready &&
+        Reopened.FieldNotes==511 && !Reopened.Stories && !Reopened.Points);
+    TestTrue(TEXT("Empty slot has no borrowed discoveries"),Store.Read(2,Reopened)==ELoad::Empty && !Reopened.FieldNotes);
+    TArray<uint8> Bytes;
+    FMemoryWriter Prior(Bytes,true);
+    Profile.Serialize(Prior,3);
+    Reopened.FieldNotes=511;
+    FMemoryReader Reader(Bytes,true);
+    Reopened.Serialize(Reader,3);
+    TestTrue(TEXT("V3 discards stale note bits, without appending to its record"),Reader.AtEnd() &&
+        !Reader.IsError() && !Reopened.FieldNotes && Reopened.IsValid());
+    Reopened.FieldNotes=512;
+    TestFalse(TEXT("Unknown bits cannot be saved"),Store.Write(1,Reopened));
+    IFileManager::Get().DeleteDirectory(*Dir,false,true);
     return true;
 }
 #endif

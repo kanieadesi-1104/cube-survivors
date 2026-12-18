@@ -190,8 +190,7 @@ void URogueliteJourney::StartRecord(int32 Seed, ERogueliteRole ChosenRole, int32
 {
     ResetRoom();
     Active = {};
-    Profile.Setup.Role = int32(ChosenRole);
-    if (!Profile.Setup.CanTrack(Profile.Setup.Goal)) Profile.Setup.Goal=0;
+    Profile.Setup.SelectRole(int32(ChosenRole));
     Active.Id = FGuid::NewGuid();
     Active.Time = FDateTime::UtcNow().GetTicks();
     Active.Setup = Profile.Setup;

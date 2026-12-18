@@ -20,6 +20,8 @@ public:
     bool Save();
     void ResetHints();
     void Observe(const ARogueliteGameMode& Mode);
+    void ObserveFieldNote(const ARogueliteDungeon& Dungeon,const ARoguelitePlayerCharacter& Hero);
+    bool KnowsNote(int32 Floor,int32 RoomId) const;
     void StartRecord(int32 Seed, ERogueliteRole ChosenRole, int32 Retries = 0);
     void UpdateRecord(const ARogueliteGameMode& Mode, const ARoguelitePlayerCharacter& Hero);
     void Finish(ARogueliteGameMode& Mode, bool bVictory, bool bWithdrew = false);

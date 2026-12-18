@@ -269,7 +269,7 @@ void ARogueliteHUD::DrawCamp(const ARoguelitePlayerCharacter* Hero) const
     // Keep the practice board, its counter target and the enemy silhouette
     // clear. Nearby facilities remain identifiable when walking up to them.
     const auto* Practice=J?J->PracticeTarget.Get():nullptr;
-    FVector2D Partner;
+    FVector2D Partner=FVector2D::ZeroVector;
     const bool bRehearsal=Practice && ProjectHUD(Practice->GetActorLocation(),Partner);
     for (TActorIterator<ARogueliteCampStation> It(GetWorld());It;++It)
     {

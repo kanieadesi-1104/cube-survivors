@@ -205,8 +205,7 @@ void ARoguelitePlayerController::SelectMenuRole(ERogueliteRole NewRole)
         J->CampRole=NewRole;
         if (!J->IsRecording() && !J->Profile.Saved.Exists())
         {
-            J->Profile.Setup.Role=int32(NewRole);
-            if (!J->Profile.Setup.CanTrack(J->Profile.Setup.Goal)) J->Profile.Setup.Goal=0;
+            J->Profile.Setup.SelectRole(int32(NewRole));
         }
     }
 }

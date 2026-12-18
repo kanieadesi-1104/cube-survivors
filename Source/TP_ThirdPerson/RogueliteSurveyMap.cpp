@@ -1,4 +1,6 @@
 #include "RogueliteHUDStyle.h"
+#include "RogueliteJourney.h"
+#include "RogueliteFieldNotes.h"
 #include "RogueliteRegionPlans.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -139,6 +141,32 @@ void ARogueliteHUD::DrawRoomMap(const ARogueliteGameMode* Mode, bool bExpanded) 
             FitText(Action, Info+FVector2D(111,118), 210, 15, ShieldColor, true, true);
             if (S.Id != Current && SurveyMap::NextStep(*D, S.Id)==INDEX_NONE)
                 TextHUD(TEXT("通路未开放，标记将保留"), Info+FVector2D(0,157), 12, WarningColor);
+            if (S.bDiscovered)
+            {
+                const auto* Journal=RogueJourney::Get(D);
+                const int32 Letter=RogueNotes::Index(D->GetFloorNumber(),S.Id);
+                if (Journal && Letter>=0)
+                {
+                    const auto& Note=RogueNotes::At(Letter);
+                    const bool Read=Journal->KnowsNote(D->GetFloorNumber(),S.Id);
+                    const FVector2D Card=Info+FVector2D(0,181);
+                    RectHUD(Card,{222,91},Track);
+                    RectHUD(Card,{3,91},Read?RewardColor:Muted);
+                    FitText(Read?Note.Title:TEXT("沿途手记    /    待发现"),Card+FVector2D(12,5),202,13,Read?RewardColor:Muted,false,true);
+                    if (Read)
+                    {
+                        for (int32 Row=0; Row<3; ++Row)
+                            FitText(Note.Lines[Row],Card+FVector2D(12,28+Row*19),202,12,White);
+                    }
+                    else
+                    {
+                        const TCHAR* Location=S.Id==0 ? TEXT("出发时留意小路左侧") :
+                            S.Id==7 ? TEXT("在补给柜台旁找一找") : TEXT("清场后查看出口左侧");
+                        FitText(Location,Card+FVector2D(12,32),202,12,White);
+                        FitText(TEXT("走近盖有印记的白纸"),Card+FVector2D(12,54),202,12,White);
+                    }
+                }
+            }
         }
         const FVector2D Legend = TL + FVector2D(Divider+25,Size.Y-172);
         for (int32 Row=0; Row<3; ++Row)
@@ -151,7 +179,7 @@ void ARogueliteHUD::DrawRoomMap(const ARogueliteGameMode* Mode, bool bExpanded) 
             TextHUD(Row==0?TEXT("主路   /   金纹"):Row==1?TEXT("支路   /   双纹"):TEXT("封门   /   暂时无法通过"),Dot+FVector2D(38,-9),12,Muted);
         }
         StrokeHUD(TL+FVector2D(22,Size.Y-84),TL+FVector2D(Size.X-22,Size.Y-84),Edge);
-        TextHUD(TEXT("实心为当前位置    ·    菱形为待领奖励    ·    旗帜为标记"), TL+FVector2D(28,Size.Y-73),13,Muted);
+        TextHUD(TEXT("实心   当前位置      菱形   待领奖励      旗帜   标记      信封   沿途手记"), TL+FVector2D(28,Size.Y-73),13,Muted);
         const FString Navigate = PC->UsingPad() ? TEXT("十字键   切换地点") : TEXT("方向键   切换地点");
         FitText(Navigate + TEXT("        ") + PC->Binding(ESurveyAction::Interact) + TEXT("   标记或取消        ") + MapKey + TEXT("   返回冒险"),
             TL+FVector2D(28,Size.Y-45), Size.X-56, 15, White, false, true);
@@ -234,6 +262,19 @@ void ARogueliteHUD::DrawRoomMap(const ARogueliteGameMode* Mode, bool bExpanded) 
             const FVector2D Loot = At + FVector2D(-Half.X,-Half.Y);
             RectHUD(Loot-FVector2D(4,4),{8,8},Ink);
             DiamondHUD(Loot,bExpanded?6:4,RewardColor,2);
+        }
+        if (bExpanded && Room->bDiscovered)
+        {
+            const auto* Journal=RogueJourney::Get(D);
+            if (Journal && Journal->KnowsNote(D->GetFloorNumber(),Room->Id))
+            {
+                const FVector2D Stamp=At+FVector2D(Half.X-8,Half.Y+3);
+                RectHUD(Stamp-FVector2D(2,2),{20,15},Ink);
+                RectHUD(Stamp,{16,11},White);
+                StrokeHUD(Stamp,Stamp+FVector2D(8,6),Ink,1.5f);
+                StrokeHUD(Stamp+FVector2D(16,0),Stamp+FVector2D(8,6),Ink,1.5f);
+                DiamondHUD(Stamp+FVector2D(8,6),2.5,WarningColor,2.4f);
+            }
         }
         if (Room->Id==Pinned)
         {

@@ -228,7 +228,6 @@ void ARogueliteCampStation::Interact(ARoguelitePlayerCharacter* Player)
     if (auto* J=RogueJourney::Get(this))
     {
         auto& S=J->Profile.Setup;
-        if (S.Role!=Kind && S.Goal>=1 && S.Goal<=6) S.Goal=0;
         PC->SelectMenuRole(Kind==0?ERogueliteRole::Swordfighter:ERogueliteRole::Gunner);
         Player->SetRole(J->CampRole);
         Player->ConfigureStartingLoadout(S.Weapon[Kind],S.Form[Kind],S.Skill[Kind],RogueExpedition::HasBurst(this,Kind),S.Outfit[Kind]);
@@ -526,7 +525,7 @@ void ARogueliteGameMode::EnterCamp(ERogueliteRole ChosenRole)
     if (auto* Journey = RogueJourney::Get(this))
     {
         Journey->CampRole = ChosenRole;
-        Journey->Profile.Setup.Role = int32(ChosenRole);
+        Journey->Profile.Setup.SelectRole(int32(ChosenRole));
         const auto& S = Journey->Profile.Setup;
         Hero->ConfigureStartingLoadout(S.Weapon[S.Role],S.Form[S.Role],S.Skill[S.Role],
             RogueExpedition::HasBurst(this,S.Role),S.Outfit[S.Role]);
@@ -541,7 +540,8 @@ void ARogueliteGameMode::LeaveCamp()
     if (!bInCamp || bRunStarted || bRunOver) return;
     auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
     if (!Hero) return;
-    const auto ChosenRole = Hero->GetRole();
+    const auto* J=RogueJourney::Get(this);
+    const auto ChosenRole=J ? ERogueliteRole(J->Profile.Setup.Role) : Hero->GetRole();
     Hero->SetRunActive(false);
     bInCamp = false;
     if (Camp) Camp->Destroy();
@@ -567,7 +567,12 @@ void ARoguelitePlayerController::BeginAdventure()
 void ARoguelitePlayerController::DepartCamp()
 {
     if (!IsGameplayInputAllowed()) return;
-    if (auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>()) Mode->LeaveCamp();
+    if (auto* Mode=GetWorld()->GetAuthGameMode<ARogueliteGameMode>(); Mode && Mode->IsInCamp())
+    {
+        const auto* Hero=GetRoguelitePawn();
+        if (Hero && Hero->IsTryingWeapon()) RogueUI::LeaveWeaponTrial(*this);
+        else Mode->LeaveCamp();
+    }
 }
 
 void ARoguelitePlayerController::ReturnToCamp()
