@@ -6,6 +6,7 @@
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteHostileProjectile.h"
 #include "RoguelitePresentation.h"
+#include "RogueliteEffectPool.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -151,6 +152,121 @@ bool FRogueEnemySignalTest::RunTest(const FString&)
 	TestTrue(TEXT("Reduced flashing keeps physical sparks but reduces count and hit brightness"),
 		Reduced > 0 && Reduced < Full && RogueEnemySignals::Read(World).HitStrength(1.f) < Style.HitStrength(1.f));
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueEnemyEffectTest, "Roguelite.Encounters.EffectReuse",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FRogueEnemyEffectTest::RunTest(const FString&)
+{
+	FTestWorldWrapper Fixture;
+	if (!Fixture.CreateTestWorld(EWorldType::Game)) { Fixture.ForwardErrorMessages(this); return false; }
+	UWorld* World = Fixture.GetTestWorld();
+	TGuardValue<uint64> RestoreFrame(GFrameCounter, GFrameCounter);
+	auto Advance = [&](float Dt)
+	{
+		++GFrameCounter;
+		World->TimeSeconds += Dt;
+		World->DeltaTimeSeconds = Dt;
+		World->GetTimerManager().Tick(Dt);
+	};
+	auto Find = [&](FVector At, int32 Count) -> ARoguelitePresentation*
+	{
+		for (TActorIterator<ARoguelitePresentation> It(World); It; ++It)
+			if (It->GetActorLocation().Equals(At,.01) && It->GetVisiblePieceCount()==Count) return *It;
+		return nullptr;
+	};
+	const FVector A(-115,14,128), B(425,14,128), C(425,-206,128);
+	const FLinearColor Tint(.15f,.75f,.92f,.8f);
+	ARoguelitePresentation::Tracer(World,A,B,FLinearColor::Red,.10f);
+	auto* Line = Find(A,2);
+	if (!Line) { AddError(TEXT("Missing tracer")); return false; }
+	Line->Tick(.06f);
+	Line->Tick(.06f);
+	TestTrue(TEXT("Spent tracer is invisible and inert"),
+		IsValid(Line) && Line->IsHidden() && !Line->IsActorTickEnabled() &&
+		!Line->GetActorEnableCollision() && !Line->GetVisiblePieceCount());
+	ARoguelitePresentation::Tracer(World,B,C,Tint,.5f);
+	if (!TestTrue(TEXT("A tracer returns at a different origin"),Find(B,2)==Line)) return false;
+	TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(Line);
+	bool bNewGeometry = false;
+	for (auto* Group : Groups)
+	{
+		TestTrue(TEXT("Reused meshes stay outside gameplay collision and navigation"),
+			!Group->CanEverAffectNavigation() && !Group->GetGenerateOverlapEvents() &&
+			Group->GetCollisionEnabled()==ECollisionEnabled::NoCollision);
+		FTransform Pose;
+		if (!Group->GetInstanceTransform(0,Pose,true) || !Pose.GetLocation().Equals((B+C)*.5,.05)) continue;
+		auto* Material = Cast<UMaterialInstanceDynamic>(Group->GetMaterial(0));
+		bNewGeometry = Material && Material->K2_GetVectorParameterValue(TEXT("Tint")).Equals(Tint,.002f) &&
+			FMath::IsNearlyEqual(Material->K2_GetScalarParameterValue(TEXT("Opacity")),Tint.A,.002f) &&
+			Pose.GetUnitAxis(EAxis::X).Equals((C-B).GetSafeNormal(),.001);
+	}
+	TestTrue(TEXT("Direction, midpoint, tint and alpha are all rewritten"),bNewGeometry && Line->GetProgress()==0.f);
+	Advance(.01f);
+	Advance(.31f);
+	if (!TestTrue(TEXT("The previous timeout cannot kill a live tracer"),Find(B,2)==Line)) return false;
+	Line->Tick(.51f);
+	if (Groups.IsEmpty()) return false;
+	Groups[0]->DestroyComponent();
+	ARoguelitePresentation::Tracer(World,A,C,Tint,.1f);
+	auto* Replacement = Find(A,2);
+	if (!TestTrue(TEXT("A damaged cache entry is discarded"),
+		Replacement && Replacement!=Line && (!IsValid(Line) || Line->IsActorBeingDestroyed()))) return false;
+	Replacement->Tick(.12f);
+	Advance(.01f);
+	Advance(.31f);
+	TestTrue(TEXT("Quiet time releases retained visuals"),
+		!IsValid(Replacement) || Replacement->IsActorBeingDestroyed());
+
+	ARoguelitePresentation::Impact(World,B,C-B);
+	auto* Sparks = Find(B,7);
+	if (!Sparks) { AddError(TEXT("Missing ordinary impact")); return false; }
+	Sparks->Tick(.15f);
+	Sparks->Tick(.04f);
+	ARoguelitePresentation::Impact(World,C,A-C);
+	if (!TestTrue(TEXT("Sparks can be reused independently of tracers"),Find(C,7)==Sparks)) return false;
+	TInlineComponentArray<UInstancedStaticMeshComponent*> SparkMeshes(Sparks);
+	for (const auto* Mesh : SparkMeshes)
+		for (int32 I=0; I<Mesh->GetInstanceCount(); ++I)
+		{
+			FTransform Piece;
+			TestTrue(TEXT("No fragment retains the old displacement"),
+				Mesh->GetInstanceTransform(I,Piece,true) && FMath::IsNearlyEqual(FVector::Dist(Piece.GetLocation(),C),5.,.02));
+		}
+	Sparks->Tick(.19f);
+	auto* Warning = ARoguelitePresentation::Telegraph(World,A,FVector::ForwardVector,190,60,.6f);
+	ARoguelitePresentation::Tracer(World,A,B,Tint,.5f);
+	auto* Active = Find(A,2);
+	if (!Active || !Warning) return false;
+	ARoguelitePresentation::ResetTransientEffects(World);
+	TestTrue(TEXT("Floor change releases idle and live effects without stealing an enemy warning"),
+		(!IsValid(Active) || Active->IsActorBeingDestroyed()) && (!IsValid(Sparks) || Sparks->IsActorBeingDestroyed()) &&
+		IsValid(Warning) && Warning->IsTelegraph() && Warning->GetVisiblePieceCount()>0);
+	ARoguelitePresentation::Tracer(World,C,A,Tint,.2f);
+	auto* NextFloor = Find(C,2);
+	if (!TestTrue(TEXT("Another floor can start with a fresh actor"),NextFloor && NextFloor!=Active)) return false;
+	NextFloor->Tick(.24f);
+	auto* MainPool = World->GetSubsystem<URogueliteEffectPool>();
+	if (!MainPool) return false;
+	TWeakObjectPtr<URogueliteEffectPool> OtherPool;
+	{
+		FTestWorldWrapper Separate;
+		if (!Separate.CreateTestWorld(EWorldType::Game)) { Separate.ForwardErrorMessages(this); return false; }
+		UWorld* Other = Separate.GetTestWorld();
+		OtherPool = Other->GetSubsystem<URogueliteEffectPool>();
+		if (!OtherPool.IsValid()) return false;
+		ARoguelitePresentation::Tracer(Other,A,B,Tint,.15f);
+		for (TActorIterator<ARoguelitePresentation> It(Other); It; ++It) It->Tick(.2f);
+		TestTrue(TEXT("Concurrent game worlds own separate pools"),
+			OtherPool.Get()!=MainPool && OtherPool->Idle[2].Num()==1 && MainPool->Idle[2].Num()==1 &&
+			MainPool->Idle[2][0].Get()==NextFloor && OtherPool->Idle[2][0].Get()!=NextFloor);
+	}
+	TestTrue(TEXT("World teardown clears that world's cache without affecting the live floor"),
+		(!OtherPool.IsValid() || (OtherPool->bClosing && OtherPool->Idle[2].IsEmpty())) &&
+		MainPool->Idle[2].Num()==1 && !MainPool->bClosing);
+	ARoguelitePresentation::ResetTransientEffects(World);
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueEncounterTest, "Roguelite.Encounters.BattleRules",
@@ -804,26 +920,101 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		Archer->GetActorLocation().Z<105.f && Archer->CanTakeCombatHit() && Archer->AdditionalWarnings.IsEmpty());
 	Reset();
 
+	// Keep movement and timer order explicit. The test world does not run
+	// CharacterMovement, so provide the endpoint of a single swept update.
+	Hero->SetActorLocation({0,0,96});
+	auto* FastRam = Spawn(E::ForgeCharger,{-235,0,63});
+	if (!FastRam) return false;
+	FastRam->BeginRamCharge();
+	TestTrue(TEXT("A point in the middle of the lane is threatened before launch"),
+		FastRam->IsPlayerThreatened(Hero->GetActorLocation()));
+	Hero->SetActorLocation({0,138,96});
+	Advance(FastRam->WindupDuration+.03f);
+	const float StartVitals = Hero->GetHealth()+Hero->GetShield();
+	FastRam->SetActorLocation(FastRam->SlamOrigin+FastRam->AttackDirection*FastRam->CommittedChargeTravel);
+	Advance(.57f);
+	TestTrue(TEXT("The last charge sample covers a skipped segment before the recovery starts"),
+		FastRam->bAttackHitPlayer && !FastRam->bRunnerLunging && Hero->GetHealth()+Hero->GetShield()<StartVitals &&
+		FastRam->IsRecovering() && FastRam->GetRecoveryRemaining()>.72f);
+	Reset();
+
+	Hero->SetActorLocation({0,0,96});
+	auto* NearMiss = Spawn(E::ForgeCharger,{-235,0,63});
+	if (!NearMiss) return false;
+	NearMiss->BeginRamCharge();
+	Hero->SetActorLocation({0,148,96});
+	Advance(NearMiss->WindupDuration+.03f);
+	NearMiss->SetActorLocation(NearMiss->SlamOrigin+NearMiss->AttackDirection*NearMiss->CommittedChargeTravel);
+	Advance(.57f);
+	TestTrue(TEXT("The same skipped segment does not widen the 145 cm lane"),
+		!NearMiss->bAttackHitPlayer && NearMiss->IsRecovering());
+	Reset();
+
+	Hero->SetActorLocation({0,0,96});
+	auto* Dash = Spawn(E::Runner,{-230,0,63});
+	if (!Dash) return false;
+	Dash->BeginMeleeAttack();
+	Advance(Dash->WindupDuration+.03f);
+	TestTrue(TEXT("A runner cannot hit at the very start of the dash"),Dash->bRunnerLunging && !Dash->bAttackHitPlayer);
+	Dash->SetActorLocation({-95,0,63});
+	Advance(.2f);
+	TestTrue(TEXT("The runner samples the end of a short dash even if no movement tick ran"),
+		Dash->bAttackHitPlayer && !Dash->bRunnerLunging && Dash->IsRecovering());
+	Reset();
+
+	Hero->SetActorLocation({0,-340,96});
+	auto* Punch = Spawn(E::Grunt,{-135,-340,63});
+	if (!Punch) return false;
+	Punch->BeginMeleeAttack();
+	Hero->SetActorLocation({0,-545,96});
+	Advance(Punch->WindupDuration+.02f);
+	Dungeon->LastAttackRelease = World->GetTimeSeconds();
+	Advance(.09f);
+	if (RogueV8::UseBehavior())
+	{
+		TestTrue(TEXT("A deferred punch keeps its tell and cannot signal a counter"),
+			!Punch->bReleaseRecorded && Punch->HasVisibleWarning() && !ShowsCounter(Punch));
+		Advance(.11f);
+		TestTrue(TEXT("Waiting for the release budget preserves full punch recovery"),
+			Punch->bReleaseRecorded && !Punch->HasVisibleWarning() && !Punch->bAttackHitPlayer &&
+			Punch->GetRecoveryRemaining()>=RogueEnemyV8::Attack(E::Grunt).MissRecovery-.045f);
+		Advance(.10f);
+		TestTrue(TEXT("The extended fist folds before the punish cue"),ShowsCounter(Punch));
+	}
+	Reset();
+
+	Hero->SetActorLocation({0,-340,96});
 	auto* Stone = Spawn(E::Guard,{-350,-340,63});
 	if (!Stone) return false;
 	Stone->BeginGuardSlam();
 	auto* Tell = Cast<ARoguelitePresentation>(Stone->ActiveTelegraph.Get());
 	if (!Tell) { AddError(TEXT("Missing visible guardian windup")); return false; }
-	Tell->Tick(Stone->WindupDuration * .96f);
-	Stone->RetainWarning();
+	// Cross the complete interval in one long frame. The marker may tick
+	// before the enemy and before the delayed release has a chance to run.
+	Tell->Tick(Stone->WindupDuration * .71f);
+	Tell->Tick(Stone->WindupDuration * .56f);
+	TestTrue(TEXT("A single long render frame cannot erase a reserved warning"),
+		Stone->HasVisibleWarning() && IsValid(Tell) && Tell->GetVisiblePieceCount()>0 && Tell->GetProgress()==1.f);
 	Advance(Stone->WindupDuration+.02f);
 	TestTrue(TEXT("The guardian retains the mark through the final committed fist motion"),
-		Stone->bCommittedBlow && Stone->ActiveTelegraph.IsValid() && !Tell->IsActorTickEnabled());
+		Stone->bCommittedBlow && Stone->HasVisibleWarning() && Stone->ActiveTelegraph.IsValid() && Tell->GetVisiblePieceCount()>0);
 	Stone->AddStagger(240.f);
 	Stone->TickDebuffs(World->GetTimeSeconds(),.01f);
 	TestTrue(TEXT("A committed heavy defers its stagger threshold"),Stone->bStaggerQueued && !Stone->IsStaggered());
 	Dungeon->LastAttackRelease = World->GetTimeSeconds();
 	Advance(.11f);
 	if (RogueV8::UseBehavior())
-		TestTrue(TEXT("Release spacing cannot leave a live but invisible slam"),
-			Stone->bStaggerQueued && Stone->ActiveTelegraph.IsValid() && !Stone->bReleaseRecorded);
+	{
+		Stone->UpdateVisuals(.11f);
+		TestTrue(TEXT("Release spacing holds the hammer ahead of the hand until contact"),
+			Stone->bStaggerQueued && Stone->ActiveTelegraph.IsValid() && !Stone->bReleaseRecorded &&
+			Stone->Decorations[3]->GetRelativeLocation().X>Stone->RightFistMesh->GetRelativeLocation().X+27.);
+	}
 	Advance(.11f);
 	TestTrue(TEXT("Only the actual impact retires the heavy warning"),Stone->bReleaseRecorded && !Stone->ActiveTelegraph.IsValid());
+	if (RogueV8::UseBehavior())
+		TestTrue(TEXT("A delayed hammer does not spend its recovery while waiting for the attack budget"),
+			Stone->GetRecoveryRemaining() >= RogueEnemyV8::Attack(E::Guard).MissRecovery-.15f);
 	Stone->TickDebuffs(World->GetTimeSeconds(),.01f);
 	TestTrue(TEXT("The first recovery frame applies deferred guardian stagger"),Stone->IsStaggered() && !Stone->bStaggerQueued);
 	Reset();
@@ -917,6 +1108,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		Dungeon->CancelInvalidEscorts(Room);
 		TestTrue(Guardian->GetEnemyLabel()+TEXT(" withdraws every old hazard, reservation and queued escort"),
 			Guardian->Pattern==P::None && !Guardian->HasActiveHazard() && !Guardian->bAttackReserved && !Guardian->ActiveTelegraph.IsValid() &&
+			!Guardian->AreaBoundary.IsValid() &&
 			(!Guardian->ActionVisual || (!Guardian->ActionVisual->IsVisible() &&
 			!Guardian->ActionVisual->GetChildComponent(0)->IsVisible())) && Room.PendingEnemies==0);
 		if (bStorm)
@@ -958,9 +1150,161 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		Reset();
 	}
 
+	for (const bool bArc : {true,false})
+	{
+		Hero->SetActorLocation({920,0,96});
+		auto* Castor = Spawn(bArc ? E::Stormcaller : E::IronRam,{-735,0,87});
+		const float Duration = bArc ? 3.f : 2.4f;
+		if (!Castor || !Castor->BeginPattern(bArc ? P::Arc : P::Vent,bArc ? 1.2f : 1.1f,Room.Center,Duration)) return false;
+		auto* Edge = Cast<ARoguelitePresentation>(Castor->ActiveTelegraph.Get());
+		if (!Edge) return false;
+		const FVector LastCap = Castor->PatternEnd+Castor->AttackDirection*(Castor->PatternRadius-5.f)+FVector(0,0,90);
+		const FVector Out = LastCap+Castor->AttackDirection*10.f;
+		TestTrue(TEXT("The round end of a lane agrees with its damage boundary"),
+			Castor->IsPlayerThreatened(LastCap) && !Castor->IsPlayerThreatened(Out));
+		Advance(Castor->WindupDuration+.04f);
+		if (!TestTrue(TEXT("Release lights the jets and preserves the rounded edges on the release frame"),
+			Castor->AreaBoundary.Get()==Edge && !Edge->IsTelegraph() && Castor->ActionVisual &&
+			Castor->ActionVisual->IsVisible() && !Castor->bAttackHitPlayer && !Castor->HasVisibleWarning())) return false;
+		Edge->Tick(Duration*.75f);
+		TestTrue(TEXT("A standing hazard remains outlined"),Edge->GetVisiblePieceCount()>20);
+		Advance(Duration+.13f);
+		Hero->SetActorLocation(LastCap);
+		Castor->TickSpecials(*Hero,.32f);
+		TestTrue(TEXT("Entering on the first frame after the jets expire causes no late damage"),
+			!Castor->bAttackHitPlayer && !Castor->AreaBoundary.IsValid() && !Castor->ActionVisual->IsVisible() &&
+			(!IsValid(Edge) || Edge->IsActorBeingDestroyed()) && Castor->Pattern==P::None);
+		Reset();
+	}
+
+	// Simulate only the floor's immutable depth. Profile and unlock data
+	// are deliberately absent in this isolated combat fixture.
+	{
+		TGuardValue<int32> Depth(Dungeon->Depth,4);
+		Hero->SetActorLocation({0,0,96});
+		auto* Echo = Spawn(E::Guard,{-235,0,63});
+		if (!Echo) return false;
+		Echo->BeginGuardSlam();
+		Hero->SetActorLocation({0,510,96});
+		Advance(Echo->WindupDuration+.14f);
+		TestTrue(TEXT("Depth four queues a second slam without concurrent damage"),
+			Echo->bExtraStrike && Echo->bReleaseRecorded && !Echo->HasVisibleWarning() && !Echo->bNextStep);
+		Advance(.45f);
+		Hero->SetActorLocation({0,0,96});
+		Echo->TickGroundCombat(.02f,*Hero);
+		TestTrue(TEXT("The second slam gets a complete new warning and reservation"),
+			Echo->HasVisibleWarning() && !Echo->bReleaseRecorded && Echo->ActiveTelegraph.IsValid() &&
+			!Echo->bGuardCleave && Echo->WindupDuration>.8f && Echo->IsPlayerThreatened(Hero->GetActorLocation()));
+		Hero->SetActorLocation({0,510,96});
+		Advance(Echo->WindupDuration+.14f);
+		TestTrue(TEXT("Only one echo is added per slam"),!Echo->bExtraStrike && Echo->GuardAttackSequence==1);
+		Reset();
+
+		Hero->SetActorLocation({0,0,96});
+		auto* DeepTide = Spawn(E::Stormcaller,{-700,0,72});
+		if (!DeepTide) return false;
+		DeepTide->GuardAttackSequence = 1;
+		DeepTide->BeginVolley();
+		Advance(DeepTide->WindupDuration+.035f);
+		TestTrue(TEXT("A deep ring still leaves the original recovery window"),
+			DeepTide->bExtraStrike && DeepTide->bRingVolley && DeepTide->GetRecoveryRemaining()>1.4f);
+		Advance(1.6f);
+		DeepTide->TickGroundCombat(.02f,*Hero);
+		TestTrue(TEXT("The deep tide follow-up is a new five-line fan"),
+			DeepTide->HasVisibleWarning() && !DeepTide->bReleaseRecorded && !DeepTide->bRingVolley &&
+			DeepTide->AdditionalWarnings.Num()==4 && !DeepTide->bExtraStrike && DeepTide->GuardAttackSequence==2);
+		DeepTide->EnterBossPhase(2);
+		Advance(1.5f);
+		bool bOldShot = false;
+		for (TActorIterator<ARogueliteHostileProjectile> It(World); It; ++It)
+			if (It->GetOwner()==DeepTide) bOldShot = true;
+		TestTrue(TEXT("A phase change removes the previous ring, pending fan and all its timers"),
+			!bOldShot && !DeepTide->HasVisibleWarning() && DeepTide->AdditionalWarnings.IsEmpty() && !DeepTide->bAttackReserved &&
+			!World->GetTimerManager().IsTimerActive(DeepTide->MeleeTimer));
+		Reset();
+
+		auto* Iron = Spawn(E::IronRam,{-570,0,84});
+		if (!Iron) return false;
+		Iron->BeginRamCharge();
+		Advance(Iron->WindupDuration+1.25f);
+		Iron->TickGroundCombat(.02f,*Hero);
+		TestTrue(TEXT("The deep iron charge receives another full lane before its final phase"),
+			Iron->GetBossPhase()==1 && Iron->GuardAttackSequence==2 && Iron->bFollowThrough &&
+			Iron->HasVisibleWarning() && Iron->WindupDuration>.80f && !Iron->bReleaseRecorded);
+		Iron->EnterBossPhase(2);
+		TestTrue(TEXT("A phase transition cannot carry a queued charge over"),
+			!Iron->bFollowThrough && !Iron->HasVisibleWarning() && !Iron->bAttackReserved && !Iron->CommittedChargeTravel);
+		Reset();
+	}
+
 	Dungeon->FloorNumber = 4;
 	Dungeon->bFinalConfirmed = true;
 	Room.Type = ERogueliteRoomType::Boss;
+	{
+		TGuardValue<int32> Depth(Dungeon->Depth,4);
+		auto* Lens = Spawn(E::ZeroCore,{0,0,95});
+		if (!Lens) return false;
+		Hero->SetActorLocation({365,0,96});
+		Lens->Tick(.016f);
+		Lens->BeginGuardSlam();
+		Advance(Lens->WindupDuration*.9f);
+		Lens->UpdateVisuals(.02f);
+		TestTrue(TEXT("Both mechanical arms lift for the circular slam"),
+			Lens->HasVisibleWarning() && !Lens->bGuardCleave &&
+			Lens->LeftFistMesh->GetRelativeLocation().Z>55. && Lens->RightFistMesh->GetRelativeLocation().Z>55.);
+		Lens->CancelCommittedAttack();
+		Advance(.24f);
+		Lens->CombatCycle = 1;
+		Lens->BeginGuardSlam();
+		Advance(Lens->WindupDuration*.9f);
+		Lens->UpdateVisuals(.02f);
+		TestTrue(TEXT("The fan winds one arm outside the body at a different height"),
+			Lens->HasVisibleWarning() && Lens->bGuardCleave && Lens->RightFistMesh->GetRelativeLocation().Y>135. &&
+			Lens->RightFistMesh->GetRelativeLocation().Z+14.<Lens->LeftFistMesh->GetRelativeLocation().Z);
+		Lens->ReceiveDamage(100000,Hero);
+		FVector First;
+		if (!Lens->GetWedgeTarget(First)) return false;
+		TestTrue(TEXT("Depth four retains the ordinary safe window"),Lens->GetWedgeSafetyRemaining()>4.5f);
+		Hero->SetActorLocation(First+FVector(0,0,96));
+		Lens->TickWedge(1.f,true);
+		Advance(1.1f);
+		Lens->CombatCycle = 3;
+		Lens->ChooseBossAction(*Hero,.02f);
+		const FVector FirstRay = Lens->AttackDirection;
+		TestTrue(TEXT("An initial cross-room beam queues one additional warning"),
+			Lens->Pattern==P::Beam && Lens->bExtraStrike && Lens->IsPlayerThreatened(Hero->GetActorLocation()));
+		Advance(Lens->WindupDuration*.9f);
+		Lens->UpdateVisuals(.02f);
+		TestTrue(TEXT("The beam draws both emitters to the axis of the marked lane"),
+			Lens->RightFistMesh->GetRelativeLocation().X>77. && Lens->RightFistMesh->GetRelativeLocation().Y<55. &&
+			Lens->LeftFistMesh->GetRelativeLocation().Y>-55.);
+		Hero->SetActorLocation({925,0,96});
+		Advance(3.f);
+		Lens->ChooseBossAction(*Hero,.02f);
+		TestTrue(TEXT("The additional beam re-aims with an independent warning and preserves the attack sequence"),
+			Lens->Pattern==P::Beam && Lens->HasVisibleWarning() && !Lens->bReleaseRecorded &&
+			!Lens->bExtraStrike && Lens->CombatCycle==4 && Lens->WindupDuration>=1.f &&
+			FMath::Abs(FVector::DotProduct(FirstRay,Lens->AttackDirection))<.05 &&
+			Lens->IsPlayerThreatened(Hero->GetActorLocation()));
+		Lens->ReceiveDamage(100000,Hero);
+		Advance(1.3f);
+		TestTrue(TEXT("Cracking armor suppresses the pending second beam"),
+			!Lens->HasVisibleWarning() && !Lens->bAttackReserved && !Lens->bAttackHitPlayer && Lens->IsDamageLocked());
+		Reset();
+		Dungeon->Depth = 5;
+		auto* Short = Spawn(E::ZeroCore,{0,0,95});
+		if (!Short) return false;
+		Short->Tick(.016f);
+		Short->ReceiveDamage(100000,Hero);
+		TestTrue(TEXT("Only depth five shortens first-use protection"),Short->GetWedgeTarget(First) &&
+			FMath::IsNearlyEqual(Short->GetWedgeSafetyRemaining(),2.35f,.01f));
+		Hero->SetActorLocation(First+FVector(0,0,96));
+		for (int32 I=0; I<5; ++I) Short->TickWedge(.2f,true);
+		TestTrue(TEXT("Low frame rates still allow the full one-second seal"),
+			Short->GetLockedWedges()==1 && Short->GetBossPhase()==2);
+		Reset();
+	}
+	Hero->SetActorLocation({0,0,96});
 	auto* Core = Spawn(E::ZeroCore,{0,0,95});
 	if (!Core) return false;
 	Core->Tick(.016f);

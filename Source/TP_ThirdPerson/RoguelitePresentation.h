@@ -18,6 +18,10 @@ class TP_THIRDPERSON_API ARoguelitePresentation : public AActor
 public:
     ARoguelitePresentation();
     virtual void Tick(float DeltaSeconds) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    static void ResetTransientEffects(UWorld* World);
+    void HoldWarning(AActor* Attacker);
+    void ActivateAreaBoundary();
     static ARoguelitePresentation* Telegraph(UWorld* World, const FVector& Ground, const FVector& Direction, float Radius, float HalfAngle, float Duration,
         RogueEnemySignals::EMarker Marker = RogueEnemySignals::EMarker::Strike);
     static ARoguelitePresentation* AirStrikeMark(UWorld* World, const FVector& Ground, const FVector& Incoming, float Radius, float Duration, bool bShot);
@@ -56,6 +60,17 @@ private:
     bool bTelegraph = false;
     bool bBurst = false;
     bool bPulse = false;
+    bool bAwaitRelease = false;
+    bool bAreaBoundary = false;
+    TWeakObjectPtr<AActor> WarningSource;
+    friend class URogueliteEffectPool;
+    static ARoguelitePresentation* AcquireEffect(UWorld* World, const FVector& Position, int32 Layout);
+    bool LayoutIsIntact(int32 Layout) const;
+    void FinishRewrite();
+    bool bIdle = false;
+    int32 ReusableLayout = 0;
+    int32 RewriteIndex = INDEX_NONE;
+    uint32 BurstRevision = 0;
     FLinearColor EffectColor = FLinearColor::White;
     void AddPiece(const FVector& Location, const FVector& Scale, const FRotator& Rotation, const FLinearColor& Color, const FVector& Velocity = FVector::ZeroVector, const FVector& Spin = FVector::ZeroVector);
     void AddArc(float Radius, float FromAngle, float ToAngle, float Width, const FLinearColor& Color, float Height = 0);

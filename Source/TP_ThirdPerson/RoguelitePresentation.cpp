@@ -1,5 +1,7 @@
 #include "RoguelitePresentation.h"
 #include "RogueliteEnemySignals.h"
+#include "RogueliteEffectPool.h"
+#include "EngineUtils.h"
 #include "RogueliteMVP.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -46,6 +48,7 @@ namespace RogueWarningArt
     const FLinearColor Ward(1.f,.85f,.08f);
     const FLinearColor Repair(.1f,1.f,.8f);
     const FLinearColor Advance(.7f,.8f,1.f);
+    const FLinearColor Perch(.09f,.95f,.56f);
 
     int32 Priority(const FLinearColor& Key)
     {
@@ -65,6 +68,7 @@ namespace RogueWarningArt
         else if (Key == Ward) Color = Style.Ward();
         else if (Key == Repair) Color = Style.Repair();
         else if (Key == Advance) Color = Style.Direction();
+        else if (Key == Perch) Color = Style.Counter();
         else if (Key == Spawn) Color = Style.Palette == 0 ? Spawn : Style.Ward();
         else if (Key == Pillar) Color = Style.Palette == 0 ? Pillar : Style.Direction();
         else if (Key == Fill)
@@ -87,6 +91,89 @@ ARoguelitePresentation::ARoguelitePresentation()
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("EffectRoot"));
 }
 
+void ARoguelitePresentation::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    if (bIdle && GetWorld() && !GetWorld()->bIsTearingDown)
+        if (auto* Pool = GetWorld()->GetSubsystem<URogueliteEffectPool>()) Pool->Remove(*this);
+    bIdle = false;
+    WarningSource.Reset();
+    Super::EndPlay(EndPlayReason);
+}
+
+void ARoguelitePresentation::ResetTransientEffects(UWorld* World)
+{
+    if (!World || World->bIsTearingDown) return;
+    if (auto* Pool = World->GetSubsystem<URogueliteEffectPool>()) Pool->Clear();
+    for (TActorIterator<ARoguelitePresentation> It(World); It; ++It)
+    {
+        if (!It->ReusableLayout) continue;
+        It->bIdle = false;
+        It->SetLifeSpan(0.f);
+        It->Destroy();
+    }
+}
+
+void ARoguelitePresentation::HoldWarning(AActor* Attacker)
+{
+    if (!bTelegraph || !IsValid(Attacker) || Attacker->GetWorld() != GetWorld()) return;
+    WarningSource = Attacker;
+    bAwaitRelease = true;
+}
+
+void ARoguelitePresentation::ActivateAreaBoundary()
+{
+    if (!bTelegraph || !bAwaitRelease) return;
+    // Keep both rounded caps and the side rails while the jets are live.
+    // The direction arrows only belong to the advance warning.
+    bTelegraph = false;
+    bAreaBoundary = true;
+    Age = Lifetime;
+    for (int32 I=0; I<Palette.Num(); ++I)
+        if (Palette[I] == RogueWarningArt::Guide) Pieces[I]->SetVisibility(false);
+}
+
+bool ARoguelitePresentation::LayoutIsIntact(int32 Layout) const
+{
+    if (ReusableLayout != Layout || Visuals.Num()!=Layout || Pieces.Num()!=2 || Materials.Num()!=2 ||
+        Palette.Num()!=2 || GetActorEnableCollision() || bTelegraph || bPulse || (Layout == 2) == bBurst) return false;
+    const int32 First = (Layout+2)/3;
+    for (int32 I=0; I<2; ++I)
+    {
+        const auto* Group = Pieces[I].Get();
+        if (!IsValid(Group) || !Group->IsRegistered() || !Group->GetStaticMesh() ||
+            !IsValid(Materials[I]) || Group->GetMaterial(0) != Materials[I].Get() ||
+            Group->GetCollisionEnabled() != ECollisionEnabled::NoCollision || Group->CanEverAffectNavigation() ||
+            Group->GetInstanceCount() != (I ? Layout-First : First)) return false;
+    }
+    return true;
+}
+
+ARoguelitePresentation* ARoguelitePresentation::AcquireEffect(UWorld* World, const FVector& Position, int32 Layout)
+{
+    if (!World || World->bIsTearingDown) return nullptr;
+    if (auto* Pool = World->GetSubsystem<URogueliteEffectPool>())
+        if (auto* Effect = Pool->Take(Layout))
+        {
+            Effect->Age = 0.f;
+            Effect->RewriteIndex = 0;
+            Effect->SetActorLocationAndRotation(Position,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
+            return Effect;
+        }
+    auto* Effect = NewEffect(World,Position);
+    if (Effect) Effect->ReusableLayout = Layout;
+    return Effect;
+}
+
+void ARoguelitePresentation::FinishRewrite()
+{
+    if (RewriteIndex == INDEX_NONE) return;
+    check(RewriteIndex == Visuals.Num());
+    RewriteIndex = INDEX_NONE;
+    for (auto& Group : Pieces) Group->MarkRenderStateDirty();
+    SetActorHiddenInGame(false);
+    SetActorTickEnabled(true);
+}
+
 float ARoguelitePresentation::GetProgress() const
 {
     return FMath::Clamp(Age / FMath::Max(Lifetime, 0.001f), 0.0f, 1.0f);
@@ -97,7 +184,7 @@ void ARoguelitePresentation::AppendDangerEdgeSamples(TArray<FVector>& Points) co
 {
     // Observe the actual outer ink in actor space, including a tracking
     // warning's latest yaw. Do not count support symbols and spawn rings.
-    if (!bTelegraph || IsHidden() || IsActorBeingDestroyed()) return;
+    if ((!bTelegraph && !bAreaBoundary) || IsHidden() || IsActorBeingDestroyed()) return;
     const int32 Group = Palette.IndexOfByKey(RogueWarningArt::Edge);
     if (!Pieces.IsValidIndex(Group) || !Pieces[Group]->IsVisible()) return;
     auto* Rail = Pieces[Group].Get();
@@ -129,6 +216,24 @@ int32 ARoguelitePresentation::GetVisiblePieceCount() const
 void ARoguelitePresentation::AddPiece(const FVector& Location, const FVector& Scale, const FRotator& Rotation,
     const FLinearColor& Color, const FVector& Velocity, const FVector& Spin)
 {
+    if (RewriteIndex != INDEX_NONE)
+    {
+        // Repaint every group, including alpha left over from the previous
+        // fade. Each lease has the same fixed ordering and instance counts.
+        auto& Rewritten = Visuals[RewriteIndex++];
+        Rewritten.Initial = FTransform(Rotation, Location, Scale);
+        Rewritten.Velocity = Velocity;
+        Rewritten.Spin = Spin;
+        if (Rewritten.Instance == 0)
+        {
+            Palette[Rewritten.Group] = Color;
+            auto* Material = Materials[Rewritten.Group].Get();
+            Material->SetVectorParameterValue(TEXT("Tint"),Color);
+            Material->SetScalarParameterValue(TEXT("Opacity"),Color.A);
+        }
+        Pieces[Rewritten.Group]->UpdateInstanceTransform(Rewritten.Instance,Rewritten.Initial,false,false,true);
+        return;
+    }
     int32 GroupIndex = INDEX_NONE;
     for (int32 Index = 0; Index < Palette.Num(); ++Index)
         if (Palette[Index].Equals(Color, 0.001f)) { GroupIndex = Index; break; }
@@ -192,11 +297,12 @@ void ARoguelitePresentation::AddLine(const FVector& Start, const FVector& End, f
 void ARoguelitePresentation::Tracer(UWorld* World, const FVector& A, const FVector& B, const FLinearColor& Color, float Duration)
 {
     if (Duration <= 0.f || A.Equals(B, 1.f)) return;
-    if (auto* Effect = NewEffect(World, A))
+    if (auto* Effect = AcquireEffect(World, A, 2))
     {
         Effect->Lifetime = Duration;
         Effect->AddLine(FVector::ZeroVector, B - A, 2.4f, Color, 2.4f);
         Effect->AddLine((B - A) * .72, B - A, 1.6f, Color * FLinearColor(1.6f, 1.6f, 1.6f, .92f), 1.6f);
+        Effect->FinishRewrite();
     }
 }
 
@@ -291,7 +397,8 @@ ARoguelitePresentation* ARoguelitePresentation::Telegraph(UWorld* World, const F
     if (Marker != EMarker::Strike)
     {
         // No damaging footprint. Leave the ground empty under a broken ring.
-        const FLinearColor Ink = Marker == EMarker::Repair ? Repair : Marker == EMarker::Advance ? Advance : Ward;
+        const FLinearColor Ink = Marker == EMarker::Repair ? Repair : Marker == EMarker::Advance ? Advance :
+            Marker == EMarker::Perch ? Perch : Ward;
         for (int32 I=0; I<8; ++I)
         {
             const float Angle = 45.f * I;
@@ -309,6 +416,13 @@ ARoguelitePresentation* ARoguelitePresentation::Telegraph(UWorld* World, const F
         {
             Draw(FVector(-.53f*Radius,0,0),FVector(.53f*Radius,0,0));
             Draw(FVector(0,-.53f*Radius,0),FVector(0,.53f*Radius,0));
+        }
+        else if (Marker == EMarker::Perch)
+        {
+            // The archer's landing spot is a future melee opening, distinct
+            // from the solid, cross-marked circle of the incoming shot.
+            for (float Sign : {-1.f,1.f})
+                Draw(-D*.18f+R*(Sign*.13f),D*.24f+R*(Sign*.59f));
         }
         else if (Marker == EMarker::Advance)
         {
@@ -419,14 +533,14 @@ void ARoguelitePresentation::ThrustTrail(UWorld* World, const FVector& Center, c
 
 void ARoguelitePresentation::Impact(UWorld* World, const FVector& Location, const FVector& Direction, bool Lethal)
 {
-    ARoguelitePresentation* Effect = NewEffect(World, Location);
-    if (!Effect) return;
     const bool bLowFlash = RogueEnemySignals::Read(World).bLowFlash;
+    const int32 Count = bLowFlash ? (Lethal ? 6 : 3) : (Lethal ? 12 : 7);
+    ARoguelitePresentation* Effect = AcquireEffect(World,Location,Count);
+    if (!Effect) return;
     Effect->Lifetime = Lethal ? .32f : .18f;
     Effect->bBurst = true;
-    FRandomStream Random(Effect->GetUniqueID());
+    FRandomStream Random(int32(Effect->GetUniqueID() ^ (++Effect->BurstRevision * 0x9E3779B9u)));
     const FVector Facing = Direction.IsNearlyZero() ? FVector::ForwardVector : Direction.GetSafeNormal();
-    const int32 Count = bLowFlash ? (Lethal ? 6 : 3) : (Lethal ? 12 : 7);
     const float Strength = bLowFlash ? .32f : .9f;
     const FLinearColor Spark = Lethal ? FLinearColor(.48f,1.f,.75f,Strength) : FLinearColor(1.f,.72f,.32f,Strength);
     const FLinearColor Highlight(1.f,.96f,.76f,Strength);
@@ -437,6 +551,7 @@ void ARoguelitePresentation::Impact(UWorld* World, const FVector& Location, cons
         Effect->AddPiece(Outward * 5, FVector(Random.FRandRange(0.07f, 0.14f), 0.022f, 0.022f), Velocity.Rotation(),
             Index % 3 == 0 ? Highlight : Spark, Velocity, FVector(0, Random.FRandRange(-90, 90), 0));
     }
+    Effect->FinishRewrite();
     if (Lethal && !bLowFlash) Pulse(World, Location, 80, FLinearColor(0.25f, 0.95f, 0.68f, 0.45f));
 }
 
@@ -472,10 +587,24 @@ void ARoguelitePresentation::Pulse(UWorld* World, const FVector& Location, float
 void ARoguelitePresentation::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (bIdle) return;
+    if (bAwaitRelease && !WarningSource.IsValid()) { Destroy(); return; }
     Age += DeltaSeconds;
-    if (Age >= Lifetime) { Destroy(); return; }
+    if (Age >= Lifetime)
+    {
+        // A long frame can overshoot an entire release interval. The owner
+        // removes its final bright frame on actual impact or cancellation.
+        if (bAwaitRelease) Age = Lifetime;
+        else
+        {
+            if (ReusableLayout && GetWorld())
+                if (auto* Pool = GetWorld()->GetSubsystem<URogueliteEffectPool>(); Pool && Pool->Return(*this)) return;
+            Destroy();
+            return;
+        }
+    }
     const float Progress = GetProgress();
-    if (bTelegraph)
+    if (bTelegraph || bAreaBoundary)
     {
         const auto Style = RogueEnemySignals::Read(GetWorld());
         for (int32 Index = 0; Index < Materials.Num(); ++Index)

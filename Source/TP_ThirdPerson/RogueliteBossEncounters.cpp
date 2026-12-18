@@ -23,6 +23,13 @@ namespace RogueAxis
 	const FLinearColor Colors[] = { FLinearColor(1.65f,.88f,.14f), FLinearColor(.16f,1.18f,1.8f), FLinearColor(1.9f,.28f,.08f) };
 }
 
+int32 ARogueliteEnemy::EncounterDepth() const
+{
+	// The floor has a fixed challenge level, including after a checkpoint load.
+	const auto* Dungeon = GetCombatDungeon();
+	return Dungeon ? Dungeon->GetDepth() : RogueExpedition::Depth(this);
+}
+
 FVector ARogueliteEnemy::RoomGround() const
 {
 	if (const auto* Dungeon = GetCombatDungeon())
@@ -121,6 +128,10 @@ void ARogueliteEnemy::EnterBossPhase(int32 Phase)
 	bEscortsCalled = false;
 	bNextStep = EnemyType == ERogueliteEnemyType::Guard;
 	bGuardCleave = bRingVolley = false;
+	bAttackHitPlayer = bHitWall = bEscortHit = false;
+	CommittedChargeTravel = 0.f;
+	PatternDuration = 0.f;
+	NextPulse = NextStep = LastLinkAt = 0.f;
 	SideSign = Phase == 2 ? 1 : -1;
 	const float Now = GetWorld()->GetTimeSeconds();
 	RecoveryUntil = NextAttackTime = Now + .45f;
@@ -144,7 +155,7 @@ void ARogueliteEnemy::OpenWedge()
 	bRequireRelease = false;
 	const float Now = GetWorld()->GetTimeSeconds();
 	// A running start plus a complete one-second hold fits every main-route intermission.
-	WedgeRestUntil = Now + (RogueExpedition::Depth(this) >= 5 ? 2.35f : 4.6f);
+	WedgeRestUntil = Now + (EncounterDepth() >= 5 ? 2.35f : 4.6f);
 	RecoveryUntil = NextAttackTime = WedgeRestUntil;
 	const FVector Location = WedgeCenter + RogueAxis::Offsets[LockedWedges];
 	RogueExpedition::Sound(this, TEXT("Wedge"), Location);
@@ -299,14 +310,14 @@ bool ARogueliteEnemy::ChooseBossAction(ARoguelitePlayerCharacter& Hero, float Dt
 			if (IsTelegraphing())
 			{
 				++CombatCycle;
-				if (Index == 3 && RogueExpedition::Depth(this) >= 4) bExtraStrike = true;
+				if (Index == 3 && EncounterDepth() >= 4) bExtraStrike = true;
 			}
 		}
 		if (!IsTelegraphing()) RecordGate(TEXT("Budget"), Dt);
 		return true;
 	}
 	const bool bStorm = EnemyType == E::Stormcaller;
-	if ((bStorm || EnemyType == E::IronRam) && BossPhase >= 2 && Now >= NextAmbient && !bFollowThrough)
+	if ((bStorm || EnemyType == E::IronRam) && BossPhase >= 2 && Now >= NextAmbient && !bFollowThrough && !bExtraStrike)
 	{
 		const FVector Center = RoomGround();
 		if (BeginPattern(bStorm ? EPattern::Arc : EPattern::Vent, bStorm ? 1.2f : 1.1f, Center, bStorm ? 3.f : 2.4f))

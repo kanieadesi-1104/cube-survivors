@@ -136,6 +136,8 @@ void ARogueliteEnemy::PushBy(const FVector& Delta)
 	FHitResult Hit;
 	const FVector From = GetActorLocation();
 	AddActorWorldOffset(Step, true, &Hit);
+	// Forced displacement is not an attack sweep.
+	PreviousContact += GetActorLocation()-From;
 	if ((!IsTelegraphing() && (!bAttackReserved || bReleaseRecorded)) || IsAirborneFoe() || Pattern != EPattern::None) return;
 	// A real displacement translates the warning with the caster without changing its aim.
 	const FVector Travel = GetActorLocation() - From;

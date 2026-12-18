@@ -152,7 +152,7 @@ function Read-PressureTelemetry([string[]]$Lines) {
         } elseif ($line -match 'LogMaterial: Warning: Material .* missing usage flag ') {
             $missingUsage += ($line -split 'LogMaterial: Warning: ',2)[-1]
         }
-        if ($line -match 'PRESSURE_AUDIT (START|READY|CAPTURE|SETTINGS|IMAGE|WINDOW|STAT|COMPLETE) ') {
+        if ($line -match 'PRESSURE_AUDIT (START|READY|CAPTURE|SETTINGS|IMAGE|WINDOW|STAT|EFFECT_POOL|COMPLETE) ') {
             $marker = $Matches[1]
             $values = Read-PressureFields $line
             switch ($marker) {
@@ -204,6 +204,10 @@ function Read-PressureTelemetry([string[]]$Lines) {
             EffectDelta = if ($windows.begin.actor_samples -gt 0 -and $windows.end.actor_samples -gt 0) {
                 [Math]::Round($windows.end.effects - $windows.begin.effects,1)
             } else { $null }
+            IdleEffectDelta = if ($windows.begin.actor_samples -gt 0 -and $windows.end.actor_samples -gt 0 -and
+                $windows.begin.Contains('idle_effects') -and $windows.end.Contains('idle_effects')) {
+                [Math]::Round($windows.end.idle_effects - $windows.begin.idle_effects,1)
+            } else { $null }
             BoltDelta = if ($windows.begin.actor_samples -gt 0 -and $windows.end.actor_samples -gt 0) {
                 [Math]::Round($windows.end.bolts - $windows.begin.bolts,1)
             } else { $null }
@@ -213,9 +217,35 @@ function Read-PressureTelemetry([string[]]$Lines) {
             } else { $null }
         }
     }
+    $pool = $null
+    if ($markers.Contains('EFFECT_POOL')) {
+        $sample = $markers.EFFECT_POOL
+        $consistent = $sample.scene -eq $markers.CAPTURE.scene
+        foreach ($key in 'traces','trace_reuse','impacts','impact_reuse','peak_idle') {
+            if (!$sample.Contains($key) -or $sample[$key] -isnot [long] -or $sample[$key] -lt 0) { $consistent = $false }
+        }
+        $consistent = $consistent -and $sample.traces -ge $sample.trace_reuse -and $sample.impacts -ge $sample.impact_reuse
+        $pool = [ordered]@{
+            Valid=[bool]$consistent
+            Traces=$sample.traces
+            TraceReuses=$sample.trace_reuse
+            TraceMisses=if ($consistent) { $sample.traces - $sample.trace_reuse } else { $null }
+            TraceReusePercent=if ($consistent -and $sample.traces) {
+                [Math]::Round(100.0*$sample.trace_reuse/$sample.traces,2)
+            } else { $null }
+            Impacts=$sample.impacts
+            ImpactReuses=$sample.impact_reuse
+            ImpactMisses=if ($consistent) { $sample.impacts - $sample.impact_reuse } else { $null }
+            ImpactReusePercent=if ($consistent -and $sample.impacts) {
+                [Math]::Round(100.0*$sample.impact_reuse/$sample.impacts,2)
+            } else { $null }
+            PeakIdle=$sample.peak_idle
+        }
+    }
     return [ordered]@{
         Markers=$markers
         Metrics=$metrics
+        EffectPool=$pool
         Windows=$windows
         Trend=$trend
         Images=$images
@@ -283,6 +313,7 @@ $reportData = [ordered]@{
     Trend='Time-matched first and last quarters capped at 20s each. UE GetActorCount includes level actor array slots awaiting collection. Growth alone does not prove a leak. Working set is polled twice a second. Screenshots only precede timing.'
     Actors='ActorDelta counts all level array slots. When present, live and stale entries, effects and hostile projectiles are sampled every 0.5s. The latter four CSV fields use -1 for unsampled frames. Null trends indicate no paired counts.'
     Images='Three pre-timing viewport captures, at least 540 ms apart. Projected centres and static cover rays are logged with each image. edge_samples, edge_screen and edge_clear count physical danger rail samples, projected ones and those with clear static terrain rays. Counts are diagnostic, not pixel visibility. Image completeness checks PNG count, size and any requested palette or low-flash telemetry. Judge readability from the frames.'
+    EffectPool='Tracer and impact requests after warmup. Misses count requests without a reusable actor. A null pool means the build has no counters. A null percentage means no requests or invalid counters.'
     Scenes=@()
 }
 $summary = Join-Path $folder 'Summary.json'
@@ -363,6 +394,7 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
         VerifiedRoster=[bool]$representative
         RenderCheck=$renderCheck
         MaterialUsage=$telemetry.MaterialUsage
+        EffectPool=$telemetry.EffectPool
         HardwareCountersComplete=($captured -and $result.gpu_valid -ge .9*$frames -and $result.memory_valid -ge .9*$frames)
         FrameCount=$frames
         TimedOut=$timedOut
@@ -384,6 +416,13 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
         Log=$log
         CSV=$csv
         WarmupImages=$images
+    }
+    if ($null -ne $entry.EffectPool) {
+        $pool = $entry.EffectPool
+        if (!$pool.Valid) { Write-Warning "Inconsistent transient effect counters for $name." }
+        else {
+            Write-Host ("    tracersReused={0}/{1} impactsReused={2}/{3} peakIdle={4}" -f $pool.TraceReuses, $pool.Traces, $pool.ImpactReuses, $pool.Impacts, $pool.PeakIdle)
+        }
     }
     if (!$entry.MaterialUsage.Clean) {
         Write-Warning "Material usage diagnostics during $name. Review the fallback and game thread requests in Summary.json."

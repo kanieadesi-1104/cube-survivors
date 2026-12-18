@@ -15,7 +15,7 @@
 bool ARogueliteEnemy::HasCounterOpening() const
 {
 	if (bDead || bSubmerged || (bTrainingDummy && !bPreviewSpecies) || IsDamageLocked() ||
-		IsTelegraphing() || bRunnerLunging || IsCommittedHeavy() || HasActiveHazard()) return false;
+		HasVisibleWarning() || bRunnerLunging || IsCommittedHeavy() || HasActiveHazard()) return false;
 	if (IsAirborneFoe())
 	{
 		// A staggered flier enters Rest before actually reaching sword height.
@@ -131,6 +131,16 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 			Place(2+N, {7,Side*(38.f+Gap*23.f),10+Gap*14.f}, FRotator(0,Side*(Gap*24.f-T*8.f),Side*Gap*36.f));
 		}
 		if (bRunnerLunging) EnemyVisualRoot->SetRelativeRotation(FRotator(-14,0,Breath*4));
+		const bool bSweep = EnemyType==E::IronRam && bGuardCleave;
+		const float Turn = bSweep ? 43.f*T-56.f*Strike : 0.f;
+		const float Pitch = bSweep ? 13.f - 15.f*T : 12.f - 18.f*T;
+		for (int32 N=0; N<2; ++N)
+		{
+			const float S = N ? 1.f : -1.f;
+			const FRotator Yaw(0,Turn,0);
+			const FVector Base = Yaw.RotateVector({41+12*T,S*28.,21-(bSweep ? 0.f : 18.f*T)});
+			Place(4+N*3,Base,FRotator(Pitch,Turn+S*8.f,0));
+		}
 		break;
 	}
 	case E::Shooter: case E::TideCaster:
@@ -217,8 +227,12 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 		break;
 	case E::ChainWarden:
 	{
-		const float Length = IsTelegraphing() ? 38+T*62 : Age < 1.5f ? FMath::Lerp(170.f,38.f,Age/1.5f) : 38.f;
-		const float Sweep = IsTelegraphing() ? -T*105.f : Age < .38f ? FMath::Lerp(-105.f,103.f,FMath::Clamp(Age/.31f,0.f,1.f)) : 27.f;
+		const float ContactAge = HasVisibleWarning() && !IsTelegraphing() ? FMath::Min(Age,.07f) : Age;
+		const float Reach = FMath::SmoothStep(0.f,.07f,ContactAge);
+		const float Pull = FMath::SmoothStep(.18f,1.5f,ContactAge);
+		const float Length = IsTelegraphing() ? 38+T*62 : FMath::Lerp(FMath::Lerp(100.f,202.f,Reach),38.f,Pull);
+		const float Sweep = IsTelegraphing() ? -T*105.f : -105.f + 105.f*Reach +
+			103.f*FMath::SmoothStep(.07f,.20f,ContactAge) - 76.f*FMath::SmoothStep(.20f,.65f,ContactAge);
 		const FVector Ball = Right + FRotator(0,Sweep,0).Vector() * Length - FVector(0,0,18-Breath*5);
 		for (int32 I=0; I<6; ++I)
 			Link(2+I,FMath::Lerp(Right,Ball,I/6.f),FMath::Lerp(Right,Ball,(I+1)/6.f),I%2 ? 7.f : 9.f);
@@ -228,8 +242,17 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 	}
 	case E::Guard:
 	{
-		const float Tilt = -T*24+Strike*82;
-		const FRotator Turn(Tilt, bGuardCleave ? T*40-Strike*73 : 0, 0);
+		// The shaft's local +Z goes forward at negative pitch. Keep the
+		// raised hammer on the outside of a sweep and above a ground slam.
+		if (bGuardCleave)
+		{
+			Right += FVector(18.f*Strike,24.f*T-65.f*Strike,-42.f*T+29.f*Strike);
+			Left += FVector(-14.f*T,-11.f*Strike,-52.f*T);
+		}
+		else if (Pattern!=EPattern::Step)
+			Right += FVector(21.f*Strike,0,18.f*T-19.f*Strike);
+		const float Tilt = bGuardCleave ? -57.f*T-82.f*Strike : 24.f*T-104.f*Strike;
+		const FRotator Turn(Tilt,bGuardCleave ? T*58.f-Strike*54.f : 0.f,0);
 		const FVector Hammer = Right + Turn.RotateVector(FVector(0,0,38));
 		Place(2,Right,Turn);
 		Place(3,Hammer,Turn);
@@ -237,10 +260,16 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 		break;
 	}
 	case E::Stormcaller:
-		if (bRingVolley)
+		if (Pattern == EPattern::Arc)
 		{
-			Left = {20,-41+T*28,-7+T*54};
-			Right = {20,41-T*28,-7+T*54};
+			const float Raise = IsTelegraphing() ? T : 1.f-FMath::SmoothStep(0.f,.47f,Age);
+			Left = {16,-41-Raise*21,Raise*88-7};
+			Right = {16,41+Raise*21,Raise*88-7};
+		}
+		else if (bRingVolley)
+		{
+			Left = {20,-41+T*28-Strike*34,-7+T*54+Strike*21};
+			Right = {20,41-T*28+Strike*34,-7+T*54+Strike*21};
 		}
 		else
 		{
@@ -274,12 +303,44 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup
 			Place(17+I,Plate+Swing.RotateVector({28,-S*9.f,0}),Swing);
 			Tint(17+I,Lamp);
 			const FVector Joint(1, S*32, 3);
-			const FVector End(16+Strike*82, S*(123-T*39), T*86+Breath*8);
-			const FRotator Fist(-T*34+Strike*39,0,0);
+			FVector End(16+Strike*82, S*(123-T*39), T*86+Breath*8-Strike*21);
+			FRotator Fist(-T*34+Strike*39,0,0);
+			if (Pattern == EPattern::Beam)
+			{
+				// Two parallel emitters close around the aimed beam.
+				End = {16+T*85,S*(123-T*95),T*19+Breath*5};
+				Fist = FRotator(0,-S*T*12,0);
+			}
+			else if (Pattern == EPattern::Leg)
+			{
+				// Lift the arms clear of the separately animated piston.
+				const float Lift = IsTelegraphing() ? T : 1.f-FMath::SmoothStep(.26f,.84f,Age);
+				End = {16-Lift*28,S*(123+Lift*18),Lift*76+Breath*5};
+				Fist = FRotator(Lift*51,S*Lift*24,0);
+			}
+			else if (bGuardCleave)
+			{
+				// One arm swings across the fan. The other stays raised.
+				if (I)
+				{
+					End = {16+Strike*120,123+T*27-Strike*201,27*T+8*Strike+Breath*6};
+					Fist = FRotator(0,45*T-46*Strike,0);
+				}
+				else
+				{
+					End = {16-39*T,-123-16*Strike,63*T+49*Strike+Breath*6};
+					Fist = FRotator(29*T,-27*T,0);
+				}
+			}
+			else if (bMeleeTelegraph && Pattern == EPattern::None)
+			{
+				End = {16+T*41,S*(123+T*24),17*T+Breath*7};
+				Fist = FRotator(0,S*28*T,0);
+			}
 			Link(At+2, Joint, End, 26.f);
 			Place(At+3,End,Fist);
 			Place(At+4,End+Fist.RotateVector({30,0,0}),Fist);
-			Tint(At+4,IsTelegraphing() || HasActiveHazard() ? Style.Threat() : Lamp);
+			Tint(At+4,HasVisibleWarning() || HasActiveHazard() ? Style.Threat() : Lamp);
 			if (I) Right = End; else Left = End;
 		}
 		for (int32 N=0; N<3; ++N)
@@ -511,9 +572,10 @@ void ARogueliteEnemy::TickPreview(float Now)
 		FVector Land = bShooter ? Ahead - AttackDirection*111 : Ahead;
 		if (bShooter) FindGround(Land + FVector(0,0,68), Land);
 		AirEndpoint = Land + FVector(0,0,79.5f);
-		ActiveTelegraph = ARoguelitePresentation::AirStrikeMark(GetWorld(), Ahead, AttackDirection, bShooter ? 54.f : 104.f,
-			Duration + (bShooter ? 0.f : .46f), bShooter);
-		if (bShooter) AddWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(), Land, AttackDirection,43.f,Duration+.46f,true));
+		SetPrimaryWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(), Ahead, AttackDirection, bShooter ? 54.f : 104.f,
+			Duration + (bShooter ? 0.f : .46f), bShooter));
+		if (bShooter) AddWarning(ARoguelitePresentation::Telegraph(GetWorld(), Land, AttackDirection,43.f,180,
+			Duration+.46f,RogueEnemySignals::EMarker::Perch));
 	}
 	else if (Preview != EPattern::None)
 	{

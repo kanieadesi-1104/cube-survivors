@@ -67,11 +67,15 @@ namespace
 
 	bool VerifyEnemyCombat()
 	{
+#if !UE_BUILD_SHIPPING
 		const TCHAR* CommandLine = FCommandLine::Get();
 		return FParse::Param(CommandLine, TEXT("combatverify"))
 			|| FParse::Param(CommandLine, TEXT("swordverify"))
 			|| FParse::Param(CommandLine, TEXT("experienceverify"))
 			|| FParse::Param(CommandLine, TEXT("fullverify"));
+#else
+		return false;
+#endif
 	}
 
 	UMaterialInterface* EnemyTintMaterial(bool bVisor)
@@ -181,7 +185,6 @@ void ARogueliteEnemy::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!GetWorld()) return;
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (bAttackReserved && !bReleaseRecorded) RetainWarning();
 	if (!bDead) TickDebuffs(Now, DeltaSeconds);
 	if (IsDevice() && !bDead) { UpdateDevice(Now); return; }
 	UpdateVisuals(DeltaSeconds);
@@ -299,7 +302,7 @@ float ARogueliteEnemy::GetAttackProgress() const
 {
 	if (!GetWorld() || bDead) return 0.0f;
 	if (IsTelegraphing()) return FMath::Clamp((GetWorld()->GetTimeSeconds() - AttackStarted) / WindupDuration, 0.0f, 1.0f);
-	return GetRecoveryRemaining() > 0.0f ? 1.0f : 0.0f;
+	return HasVisibleWarning() || GetRecoveryRemaining() > 0.0f ? 1.0f : 0.0f;
 }
 
 float ARogueliteEnemy::GetRecoveryRemaining() const
@@ -378,17 +381,11 @@ bool ARogueliteEnemy::HasLungeFloor(float Distance) const
 		&& FMath::Abs(MidGround.Z - HereGround.Z) <= 50.0f;
 }
 
-void ARogueliteEnemy::RetainWarning()
+void ARogueliteEnemy::SetPrimaryWarning(AActor* Effect)
 {
-	// Long frames can move two impact timers into the same tick. The director
-	// defers one release, so keep its last bright frame until impact or cancel.
-	auto Retain = [](AActor* Actor)
-	{
-		if (auto* Warning = Cast<ARoguelitePresentation>(Actor); Warning && Warning->IsActorTickEnabled() && Warning->GetProgress() >= .83f)
-			Warning->SetActorTickEnabled(false);
-	};
-	Retain(ActiveTelegraph.Get());
-	for (const auto& Warning : AdditionalWarnings) Retain(Warning.Get());
+	if (ActiveTelegraph.IsValid() && ActiveTelegraph.Get() != Effect) ActiveTelegraph->Destroy();
+	ActiveTelegraph = Effect;
+	if (auto* Warning = Cast<ARoguelitePresentation>(Effect)) Warning->HoldWarning(this);
 }
 
 void ARogueliteEnemy::ClearTelegraph()
@@ -417,6 +414,7 @@ void ARogueliteEnemy::StartAttackPresentation(float Duration, float Radius, floa
 	AttackStarted = GetWorld()->GetTimeSeconds();
 	WindupDuration = Duration;
 	CommittedChargeTravel = 0.f;
+	PreviousContact = SlamOrigin;
 	WindupRadius = Radius;
 	WindupAngle = HalfAngle;
 	bAttackHitPlayer = bEscortHit = bHitWall = false;
@@ -436,8 +434,8 @@ void ARogueliteEnemy::StartAttackPresentation(float Duration, float Radius, floa
 	if (FindGround(SlamOrigin, GroundTelegraphLocation) && (Move || Radius > 0.f))
 	{
 		const float ThroughImpact = Duration + (bGuardSlamTelegraph ? .10f : EnemyType == ERogueliteEnemyType::Runner ? 0.f : .07f);
-		ActiveTelegraph = Move ? ARoguelitePresentation::ChargeLane(GetWorld(), GroundTelegraphLocation, AttackDirection, CommittedChargeTravel, Move->ContactRadius, Limit, Duration)
-			: ARoguelitePresentation::Telegraph(GetWorld(), GroundTelegraphLocation, AttackDirection, Radius, HalfAngle, ThroughImpact);
+		SetPrimaryWarning(Move ? ARoguelitePresentation::ChargeLane(GetWorld(), GroundTelegraphLocation, AttackDirection, CommittedChargeTravel, Move->ContactRadius, Limit, Duration)
+			: ARoguelitePresentation::Telegraph(GetWorld(), GroundTelegraphLocation, AttackDirection, Radius, HalfAngle, ThroughImpact));
 	}
 	if (Pattern == EPattern::None)
 		RogueExpedition::Sound(this, Move ? TEXT("Charge") : IsRay() ? TEXT("Bow") :
@@ -498,7 +496,9 @@ bool ARogueliteEnemy::IsRay() const
 
 void ARogueliteEnemy::AddWarning(AActor* Effect)
 {
-	if (Effect) AdditionalWarnings.Add(Effect);
+	if (!Effect) return;
+	if (auto* Warning = Cast<ARoguelitePresentation>(Effect)) Warning->HoldWarning(this);
+	AdditionalWarnings.Add(Effect);
 }
 
 void ARogueliteEnemy::MakeVolleyWarning(int32 Count, bool bRing)
@@ -511,7 +511,7 @@ void ARogueliteEnemy::MakeVolleyWarning(int32 Count, bool bRing)
 		const FVector Direction = AttackDirection.RotateAngleAxis(Offset, FVector::UpVector);
 		auto* Warning = ARoguelitePresentation::ChargeLane(GetWorld(), GroundTelegraphLocation,
 			Direction, Length, Count == 1 ? 18.f : 11.f, Length, WindupDuration, true);
-		if (!I) ActiveTelegraph = Warning;
+		if (!I) SetPrimaryWarning(Warning);
 		else AddWarning(Warning);
 	}
 }
@@ -525,6 +525,7 @@ void ARogueliteEnemy::BeginVolley()
 	const float Windup = WarningTime(Row.Windup);
 	if (!ReserveAttack(Windup, 0.f)) return;
 	bRingVolley = bRing;
+	bGuardCleave = false;
 	bMeleeTelegraph = true;
 	++GuardAttackSequence;
 	StartAttackPresentation(Windup, 0.f, 0.f);
@@ -562,7 +563,7 @@ void ARogueliteEnemy::ReleaseVolley()
 	if (EnemyType == ERogueliteEnemyType::Stormcaller)
 	{
 		bNextStep = BossPhase < 3 || bRing;
-		if (RogueExpedition::Depth(this) >= 4 && bRing) bExtraStrike = true;
+		if (EncounterDepth() >= 4 && bRing) bExtraStrike = true;
 	}
 	TSharedPtr<bool> GroupContact;
 	if (Count > 1 && RogueV8::UseBehavior()) GroupContact = MakeShared<bool>(false);
@@ -607,7 +608,7 @@ void ARogueliteEnemy::ReleaseRamCharge()
 	if (RogueV8::UseBehavior()) RecoveryUntil = StrikeStarted + Travel / Move.Speed + RogueEnemyV8::Attack(EnemyType, true).MissRecovery;
 	bHitWall |= Travel + 2.f < CommittedChargeTravel;
 	CommittedChargeTravel = Travel;
-	if (EnemyType == ERogueliteEnemyType::IronRam && (BossPhase >= 3 || RogueExpedition::Depth(this) >= 4))
+	if (EnemyType == ERogueliteEnemyType::IronRam && (BossPhase >= 3 || EncounterDepth() >= 4))
 	{
 		bFollowThrough = !bFollowThrough;
 		if (bFollowThrough)
@@ -678,9 +679,15 @@ void ARogueliteEnemy::BeginMeleeStrike()
 
 void ARogueliteEnemy::PerformMeleeAttack()
 {
-	if (bDead || !CombatTargetActive()) return;
-	if (!bReleaseRecorded && DelayRelease(&ARogueliteEnemy::PerformMeleeAttack)) return;
-	RecordRelease();
+	if (bDead || !CombatTargetActive()) { CancelCommittedAttack(); return; }
+	if (!bReleaseRecorded)
+	{
+		if (DelayRelease(&ARogueliteEnemy::PerformMeleeAttack)) return;
+		// The fist should be extended on contact. Timer quantization and
+		// release spacing cannot consume part of the counterattack window.
+		StrikeStarted = GetWorld()->GetTimeSeconds() - .07;
+		RecordRelease();
+	}
 	if (ActiveTelegraph.IsValid()) ClearTelegraph();
 	if (RogueV8::UseBehavior() && !IsGuard() && !NextCharge())
 	{
@@ -694,33 +701,55 @@ void ARogueliteEnemy::PerformMeleeAttack()
 	const float Range = Move ? Move->ContactRadius : bBroadStrike ? WindupRadius : 145.f;
 	if (bBroadStrike)
 		ARoguelitePresentation::SweepTrail(GetWorld(), GroundTelegraphLocation + FVector(0,0,35), AttackDirection, Range, -WindupAngle, WindupAngle, true, true);
-	TryHitEscort(GetActorLocation(), Range, Move ? 180.f : WindupAngle);
-	if (bDead || bAttackHitPlayer || !CanHitPlayer(Range)) return;
+	const bool bRunner = EnemyType == ERogueliteEnemyType::Runner;
+	const bool bMoving = Move || bRunner;
+	const FVector Current = GetActorLocation();
+	const FVector Prior = bMoving ? PreviousContact : Current;
+	PreviousContact = Current;
+	// A slow frame can carry a charging body right past a target. Only
+	// sweep the distance actually travelled since the previous sample,
+	// never the entire forecast path or the far side of a wall.
+	auto ContactAt = [&](const FVector& Position)
+	{
+		const FVector Delta = Current-Prior;
+		const double LengthSq = Delta.SizeSquared2D();
+		const double T = LengthSq > UE_KINDA_SMALL_NUMBER ?
+			FMath::Clamp(((Position.X-Prior.X)*Delta.X+(Position.Y-Prior.Y)*Delta.Y)/LengthSq,0.,1.) : 1.;
+		return Prior + Delta*T;
+	};
+	if (bMoving && !bEscortHit)
+	{
+		FVector Escort;
+		if (GetEscortTarget(Escort)) TryHitEscort(ContactAt(Escort),Range,Move ? 180.f : WindupAngle);
+	}
+	else if (!bMoving) TryHitEscort(Current, Range, WindupAngle);
+	if (bDead || bAttackHitPlayer || (bRunner && GetWorld()->GetTimeSeconds()-StrikeStarted < .05)) return;
+	auto* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
+	if (!Player || Player->IsDead()) return;
+	const FVector Position = Player->GetActorLocation();
+	const FVector Contact = ContactAt(Position);
+	if (FVector::DistSquared2D(Position,Contact) > FMath::Square(Range) ||
+		FMath::Abs(Position.Z-Contact.Z)>140.f || !HasLine(Contact,Position,Player)) return;
 	if (Move)
 	{
-		const ACharacter* Target = UGameplayStatics::GetPlayerCharacter(this, 0);
 		// Compare soles, not capsule centres. The low tide-side decks are
 		// already high enough to let a bank wheel pass underneath the player.
 		if (EnemyType == ERogueliteEnemyType::GateRoller &&
-			Target->GetActorLocation().Z - Target->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() >
+			Position.Z - Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() >
 			SlamOrigin.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 47.f) return;
-		const FVector Offset = Target->GetActorLocation() - SlamOrigin;
+		const FVector Offset = Position - SlamOrigin;
 		const FVector Closest = AttackDirection * FMath::Clamp(FVector::DotProduct(Offset, AttackDirection), 0.0, double(CommittedChargeTravel));
 		if (FVector::DistSquared2D(Offset, Closest) > FMath::Square(Move->ContactRadius)) return;
 	}
-	else if (!IsPlayerInAttackArc(WindupAngle)) return;
-	if (EnemyType == ERogueliteEnemyType::Runner && GetWorld()->GetTimeSeconds() - StrikeStarted < 0.05f) return;
+	else if (!IsPlayerInAttackArc(WindupAngle) || FVector::DistSquared2D(Position,SlamOrigin)>FMath::Square(WindupRadius)) return;
 	bAttackHitPlayer = true;
-	if (ARoguelitePlayerCharacter* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0)))
+	HitHero(*Player, IsGuard() && BossPhase >= 2 ? 5.f : TouchDamage, Contact, !IsHeavy());
+	if (RogueV8::UseBehavior() && !bHitWall && !bFollowThrough)
 	{
-		HitHero(*Player, IsGuard() && BossPhase >= 2 ? 5.f : TouchDamage, GetActorLocation(), !IsHeavy());
-		if (RogueV8::UseBehavior() && !bHitWall && !bFollowThrough)
-		{
-			const auto& Row = RogueEnemyV8::Attack(EnemyType, EnemyType == ERogueliteEnemyType::IronRam);
-			RecoveryUntil += Row.HitRecovery - Row.MissRecovery;
-		}
-		if (VerifyEnemyCombat()) UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] DAMAGE type=%s amount=%.1f"), *GetEnemyLabel(), TouchDamage);
+		const auto& Row = RogueEnemyV8::Attack(EnemyType, EnemyType == ERogueliteEnemyType::IronRam);
+		RecoveryUntil += Row.HitRecovery - Row.MissRecovery;
 	}
+	if (VerifyEnemyCombat()) UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] DAMAGE type=%s amount=%.1f"), *GetEnemyLabel(), TouchDamage);
 }
 
 void ARogueliteEnemy::StartLunge(float Speed, float Duration)
@@ -742,7 +771,19 @@ void ARogueliteEnemy::StartLunge(float Speed, float Duration)
 void ARogueliteEnemy::FinishRunnerLunge()
 {
 	if (!bRunnerLunging) return;
-	if (ChargeMove(EnemyType)) PerformMeleeAttack();
+	const auto* Move = ChargeMove(EnemyType);
+	if (Move || EnemyType == ERogueliteEnemyType::Runner)
+	{
+		PerformMeleeAttack();
+		if (!bRunnerLunging) return;
+		if (RogueV8::UseBehavior())
+		{
+			const auto& Row = RogueEnemyV8::Attack(EnemyType, EnemyType == ERogueliteEnemyType::IronRam);
+			const float Rest = bFollowThrough ? .48f : bAttackHitPlayer ? Row.HitRecovery : Row.MissRecovery;
+			RecoveryUntil = GetWorld()->GetTimeSeconds() + Rest;
+			if (bFollowThrough) NextAttackTime = RecoveryUntil;
+		}
+	}
 	bRunnerLunging = false;
 	GetCharacterMovement()->RemoveRootMotionSource(TEXT("EnemyLunge"));
 	GetWorldTimerManager().ClearTimer(RunnerLungeTimer);
@@ -1044,6 +1085,9 @@ void ARogueliteEnemy::PerformGuardSlam()
 {
 	if (!CombatTargetActive()) { CancelCommittedAttack(); return; }
 	if (DelayRelease(&ARogueliteEnemy::PerformGuardSlam)) return;
+	const auto& Card = RogueEnemyV8::Attack(EnemyType, false, bGuardCleave);
+	StrikeStarted = GetWorld()->GetTimeSeconds() - .10;
+	RecoveryUntil = StrikeStarted + (RogueV8::UseBehavior() ? Card.MissRecovery : bGuardCleave ? .60f : .55f);
 	RecordRelease();
 	bCommittedBlow = false;
 	ClearTelegraph();
@@ -1054,12 +1098,12 @@ void ARogueliteEnemy::PerformGuardSlam()
 	{
 		bAttackHitPlayer = true;
 		HitHero(*Player, !bGuardCleave && (BossPhase >= 2 || EnemyType == ERogueliteEnemyType::ZeroCore) ? 5.f : TouchDamage, SlamOrigin);
-		if (RogueV8::UseBehavior()) RecoveryUntil = StrikeStarted + RogueEnemyV8::Attack(EnemyType, false, bGuardCleave).HitRecovery;
+		if (RogueV8::UseBehavior()) RecoveryUntil = StrikeStarted + Card.HitRecovery;
 	}
 	if (EnemyType == ERogueliteEnemyType::Guard)
 	{
 		bNextStep = BossPhase >= 2 && (BossPhase != 3 || bGuardCleave);
-		if (!bGuardCleave && RogueExpedition::Depth(this) >= 4 && !bExtraStrike)
+		if (!bGuardCleave && EncounterDepth() >= 4 && !bExtraStrike)
 		{
 			// The deep rule inserts a separately reserved second slam before the sweep.
 			bExtraStrike = true;
@@ -1121,9 +1165,10 @@ void ARogueliteEnemy::UpdateVisuals(float DeltaSeconds)
 	}
 	const float Now = GetWorld()->GetTimeSeconds();
 	const float Windup = IsTelegraphing() ? GetAttackProgress() : 0.0f;
-	const float StrikeAge = Now - StrikeStarted;
-	const bool bRecovering = GetRecoveryRemaining() > 0.0f && !IsTelegraphing();
 	const float ContactTime = IsGuard() ? 0.10f : 0.07f;
+	const bool bPendingContact = !IsTelegraphing() && bAttackReserved && !bReleaseRecorded;
+	const float StrikeAge = bPendingContact ? FMath::Min(Now - StrikeStarted,ContactTime) : Now - StrikeStarted;
+	const bool bRecovering = (bPendingContact || GetRecoveryRemaining() > 0.f) && !IsTelegraphing();
 	const float Extension = FMath::InterpEaseInOut(0.0f, 1.0f, FMath::Clamp(StrikeAge / ContactTime, 0.0f, 1.0f), 2.0f);
 	const float Return = FMath::InterpEaseInOut(0.0f, 1.0f, FMath::Clamp((StrikeAge - ContactTime) / 0.30f, 0.0f, 1.0f), 2.0f);
 	const float Strike = bRecovering ? Extension * (1.0f - Return) : 0.0f;
@@ -1156,9 +1201,11 @@ void ARogueliteEnemy::UpdateVisuals(float DeltaSeconds)
 	}
 	if (IsAirborneFoe()) UpdateFlightPose(Now);
 	const auto Style = RogueEnemySignals::Read(GetWorld());
-	const float Visibility = Now < FoggedUntil && !IsTelegraphing() && !IsElite() && !IsGuard() ? .18f : 1.f;
+	const float Visibility = Now < FoggedUntil && !HasVisibleWarning() && !HasActiveHazard() && !IsElite() && !IsGuard() ? .18f : 1.f;
 	const bool bCounter = Visibility >= 1.f && HasCounterOpening();
-	AnimateSpecies(Now, DeltaSeconds, Windup, Strike, Hit, bCounter);
+	// Continue from the last pose during the committed 70/100 ms swing.
+	const float PoseWindup = bPendingContact ? FMath::Sqrt(1.f-Extension) : Windup;
+	AnimateSpecies(Now, DeltaSeconds, PoseWindup, Strike, Hit, bCounter);
 	// Signal changes are independent of recoil. Keep the physical hit pose
 	// intact when reduced flashing suppresses the white material response.
 	const bool bCore = EnemyType == ERogueliteEnemyType::ZeroCore;
@@ -1171,7 +1218,7 @@ void ARogueliteEnemy::UpdateVisuals(float DeltaSeconds)
 		else if (IsArmorExposed()) Signal = Style.Counter();
 	}
 	else if (bCounter) Signal = Style.Counter();
-	else if (IsTelegraphing() || HasActiveHazard())
+	else if (HasVisibleWarning() || HasActiveHazard())
 	{
 		if (Pattern == EPattern::Repair) Signal = Style.Repair();
 		else if (Pattern == EPattern::Ward || Pattern == EPattern::Banner || Pattern == EPattern::Fog) Signal = Style.Ward();

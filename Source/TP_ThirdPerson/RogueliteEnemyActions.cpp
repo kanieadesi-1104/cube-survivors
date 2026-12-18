@@ -51,7 +51,8 @@ bool ARogueliteEnemy::BeginPattern(EPattern NewPattern, float Warning, const FVe
 	PatternUntil = AttackStarted + Duration;
 	WindupDuration = Duration;
 	GroundTelegraphLocation = Goal;
-	bAttackHitPlayer = bEscortHit = false;
+	bAttackHitPlayer = bEscortHit = bRingVolley = bGuardCleave = false;
+	WindupRadius = WindupAngle = CommittedChargeTravel = 0.f;
 	bMeleeTelegraph = true;
 	bSubmerged = false;
 	NextAttackTime = AttackStarted + RogueEnemyV8::Attack(EnemyType).StartPeriod;
@@ -72,7 +73,7 @@ bool ARogueliteEnemy::HasActiveHazard() const
 
 FVector ARogueliteEnemy::GetWarningLocation() const
 {
-	if (IsTelegraphing() || HasActiveHazard())
+	if (HasVisibleWarning() || HasActiveHazard())
 	{
 		switch (Pattern)
 		{
@@ -184,8 +185,8 @@ void ARogueliteEnemy::BuildPatternWarning()
 	{
 		AttackDirection = (PatternEnd - PatternStart).GetSafeNormal2D();
 		PatternTravel = FVector::Dist2D(PatternStart, PatternEnd);
-		ActiveTelegraph = ARoguelitePresentation::ChargeLane(GetWorld(), PatternStart, AttackDirection,
-			PatternTravel, PatternRadius, PatternTravel + PatternRadius, WindupDuration);
+		SetPrimaryWarning(ARoguelitePresentation::ChargeLane(GetWorld(), PatternStart, AttackDirection,
+			PatternTravel, PatternRadius, PatternTravel + PatternRadius, WindupDuration));
 		if (Pattern == EPattern::Roll || Pattern == EPattern::Leg)
 			AddWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(), PatternStart + AttackDirection * 285,
 				AttackDirection, 65.f, WindupDuration, false));
@@ -196,8 +197,8 @@ void ARogueliteEnemy::BuildPatternWarning()
 		const EMarker Marker = Pattern == EPattern::Repair ? EMarker::Repair :
 			(Pattern == EPattern::Ward || Pattern == EPattern::Banner || Pattern == EPattern::Fog) ? EMarker::Ward :
 			(Pattern == EPattern::Step && !bCore) ? EMarker::Advance : EMarker::Strike;
-		ActiveTelegraph = ARoguelitePresentation::Telegraph(GetWorld(), PatternEnd, AttackDirection,
-			PatternRadius, 180, WindupDuration, Marker);
+		SetPrimaryWarning(ARoguelitePresentation::Telegraph(GetWorld(), PatternEnd, AttackDirection,
+			PatternRadius, 180, WindupDuration, Marker));
 		if (Pattern == EPattern::Spikes)
 			for (int32 I = 0; I < 6; ++I)
 			{
@@ -273,6 +274,8 @@ bool ARogueliteEnemy::IsPlayerThreatened(const FVector& Position) const
 
 void ARogueliteEnemy::ClearPattern()
 {
+	if (AreaBoundary.IsValid()) AreaBoundary->Destroy();
+	AreaBoundary.Reset();
 	if (ActionVisual) ActionVisual->SetVisibility(false, true);
 	if (Pattern == EPattern::Spikes) ClearDevice();
 	RootMarks.Reset();
@@ -295,6 +298,15 @@ void ARogueliteEnemy::ReleasePattern()
 	auto* Hero = CastChecked<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
 	const auto& Row = RogueEnemyV8::Attack(EnemyType);
 	RecordRelease();
+	if (Pattern == EPattern::Arc || Pattern == EPattern::Vent)
+	{
+		if (auto* Bounds = Cast<ARoguelitePresentation>(ActiveTelegraph.Get()))
+		{
+			Bounds->ActivateAreaBoundary();
+			AreaBoundary = Bounds;
+			ActiveTelegraph.Reset();
+		}
+	}
 	ClearTelegraph();
 	bMeleeTelegraph = false;
 	StrikeStarted = GetWorld()->GetTimeSeconds();
@@ -334,16 +346,21 @@ void ARogueliteEnemy::ReleasePattern()
 		break;
 	case EPattern::Arc: case EPattern::Vent:
 		RecoveryUntil = NextAttackTime = PatternUntil;
+		NextPulse = 0.f;
+		UpdatePatternVisuals(StrikeStarted);
 		TriggerPattern(*Hero);
 		SideSign *= -1;
 		break;
-	case EPattern::Roll:
-		++CombatCycle;
-		SideSign *= -1;
-		RecoveryUntil = PatternUntil + .7f;
-		break;
-	case EPattern::Leg:
-		RecoveryUntil = PatternUntil + 1.15f;
+	case EPattern::Roll: case EPattern::Leg:
+		LastLinkAt = StrikeStarted;
+		UpdatePatternVisuals(StrikeStarted);
+		if (Pattern == EPattern::Roll)
+		{
+			++CombatCycle;
+			SideSign *= -1;
+		}
+		RecoveryUntil = PatternUntil + (Pattern == EPattern::Roll ? .7f : 1.15f);
+		TriggerPattern(*Hero);
 		break;
 	default:
 		if (Pattern == EPattern::Spikes) ClearDevice();

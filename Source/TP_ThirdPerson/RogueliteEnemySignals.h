@@ -8,7 +8,7 @@ class UWorld;
 // Shape and collision remain independent of all colour and flash preferences.
 namespace RogueEnemySignals
 {
-    enum class EMarker : uint8 { Strike, Ward, Repair, Advance };
+    enum class EMarker : uint8 { Strike, Ward, Repair, Advance, Perch };
 
     struct FStyle
     {

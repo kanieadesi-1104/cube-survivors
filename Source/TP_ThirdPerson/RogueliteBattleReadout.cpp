@@ -21,7 +21,7 @@ void ARogueliteHUD::DrawEnemyIndicators(const ARoguelitePlayerCharacter* Hero) c
         const auto* Enemy=*It;
         if (!Enemy->IsAlive() || (Dungeon && !Mode->IsEnemyActiveForPlayer(Enemy))) continue;
         const bool Dummy=Enemy->IsTrainingDummy();
-        const bool Warning=Enemy->IsTelegraphing() || Enemy->HasActiveHazard();
+        const bool Warning=Enemy->HasVisibleWarning() || Enemy->HasActiveHazard();
         const bool Aim=Enemy==Locked || Enemy==Auto;
         const bool Heavy=Enemy->IsElite() || Enemy->IsGuard();
         const float Distance=FVector::Dist2D(Origin,Enemy->GetActorLocation());
@@ -125,7 +125,7 @@ void ARogueliteHUD::DrawBoss(const ARogueliteEnemy& Boss) const
     FString Action;
     FLinearColor Mark=RewardColor;
     FVector Target;
-    if (Boss.IsTelegraphing() || Boss.HasActiveHazard()) { Action=Boss.GetAttackWarning(); Mark=WarningColor; }
+    if (Boss.HasVisibleWarning() || Boss.HasActiveHazard()) { Action=Boss.GetAttackWarning(); Mark=WarningColor; }
     else if (Boss.GetWedgeTarget(Target))
     {
         const float Seconds=Boss.GetWedgeSafetyRemaining();
@@ -425,6 +425,8 @@ void ARogueliteHUD::DrawMessages(const ARoguelitePlayerCharacter* Hero, const AR
     const float TopY=BossFight?116.f:24.f;
     if (J && J->bSaveFailed)
         Caption(TEXT("存档未写入，请检查磁盘空间"),TopY,TopWidth,14,WarningColor);
+    else if (!Status.IsEmpty() && Hero->IsDamageNotice() && !HasTraining)
+        Caption(Status,TopY,TopWidth,14,WarningColor);
     else if (Discovery && !BossFight && !HasTraining)
         Caption(J->Discovery,TopY,TopWidth,13,ShieldColor);
     else if (!Status.IsEmpty() && !Status.Contains(TEXT("\n")) && !HasTraining)

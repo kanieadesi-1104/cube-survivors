@@ -141,6 +141,7 @@ void ARogueliteFoeVerification::ObserveStormShots()
 void ARogueliteFoeVerification::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+#if !UE_BUILD_SHIPPING
     if (Step == EStep::Done) return;
     if (!Started) Started = FPlatformTime::Seconds();
     if (FPlatformTime::Seconds() - Started > 100)
@@ -383,6 +384,9 @@ void ARogueliteFoeVerification::Tick(float DeltaSeconds)
         break;
     default: break;
     }
+#else
+    Destroy();
+#endif
 }
 
 void ARogueliteFoeVerification::FaceFoeFrom(float Distance)

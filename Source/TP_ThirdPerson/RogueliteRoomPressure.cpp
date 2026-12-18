@@ -14,9 +14,13 @@ namespace
 {
     bool CollectPressure()
     {
+#if !UE_BUILD_SHIPPING
         static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("v8telemetry")) ||
-            (!UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("pressureaudit")));
+            FParse::Param(FCommandLine::Get(), TEXT("pressureaudit"));
         return bEnabled;
+#else
+        return false;
+#endif
     }
 
     bool HasDirectionalEscape(const ARoguelitePlayerCharacter& Player, const TArray<const ARogueliteEnemy*, TInlineAllocator<6>>& Foes)
@@ -132,7 +136,10 @@ bool ARogueliteDungeon::TryStartEnemyAttack(ARogueliteEnemy* Enemy, float Windup
     AttackReservations.RemoveAll([Now](const FAttackReservation& Slot)
     {
         return !Slot.Enemy.IsValid() || !Slot.Enemy->IsAlive()
-            || (Slot.bReleased ? Now >= Slot.ExpiresAt : Now > Slot.ReleaseAt + 2.);
+            // A long frame may cross the nominal deadline before a real
+            // release or the last swept movement sample. Preserve that cost.
+            || (Slot.bReleased ? Now >= Slot.ExpiresAt && !Slot.Enemy->HasActiveHazard()
+                               : Now > Slot.ReleaseAt + 2. && !Slot.Enemy->HasVisibleWarning());
     });
     AttackQueue.RemoveAll([this](FAttackRequest& R)
     {
@@ -357,7 +364,8 @@ void ARogueliteDungeon::TickPressureSample(const FRogueliteRoom& Room, ARoguelit
     for (const FAttackReservation& Slot : AttackReservations)
     {
         if (!Slot.Enemy.IsValid() || !Slot.Enemy->IsAlive()
-            || (Slot.bReleased ? Now >= Slot.ExpiresAt : Now > Slot.ReleaseAt + 2.)) continue;
+            || (Slot.bReleased ? Now >= Slot.ExpiresAt && !Slot.Enemy->HasActiveHazard()
+                               : Now > Slot.ReleaseAt + 2. && !Slot.Enemy->HasVisibleWarning())) continue;
         // Count active area/charge hazards even when their caster is ranged.
         // A harmless sidestep or support channel should not mask a long gap.
         bWarning |= !Slot.bReleased || Slot.Enemy->HasActiveHazard();
@@ -372,7 +380,7 @@ void ARogueliteDungeon::TickPressureSample(const FRogueliteRoom& Room, ARoguelit
         if (!Enemy.IsValid() || !Enemy->IsAlive()) continue;
         const FName Name = Enemy->GetFName();
         Pressure.ObservedSeconds.FindOrAdd(Name) += Dt;
-        bWarning |= Enemy->IsTelegraphing();
+        bWarning |= Enemy->HasVisibleWarning();
         if (Pressure.FirstPursuit >= 0) continue;
         const FVector Here = Enemy->GetActorLocation();
         if (const auto* Spawn = Pressure.SpawnPositions.Find(Name))

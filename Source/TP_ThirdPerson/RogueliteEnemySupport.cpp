@@ -377,6 +377,13 @@ void ARogueliteEnemy::TickSpecials(ARoguelitePlayerCharacter& Hero, float Dt)
 		}
 		return;
 	}
+	// Stationary jets have no final sweep. An expired lane must not
+	// damage someone who entered during the first frame after cooldown.
+	if (!IsTelegraphing() && Now >= PatternUntil && (Pattern == EPattern::Arc || Pattern == EPattern::Vent))
+	{
+		ClearPattern();
+		return;
+	}
 	UpdatePatternVisuals(Now);
 	if (IsTelegraphing() || Pattern == EPattern::None) return;
 	if (Pattern == EPattern::Leg || Pattern == EPattern::Roll || Pattern == EPattern::Arc || Pattern == EPattern::Vent)

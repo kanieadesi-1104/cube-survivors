@@ -262,7 +262,9 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			SetActorRotation(AttackDirection.Rotation());
 			SlamOrigin = Here + ShotDirection * Aim.Size();
 			GroundTelegraphLocation = SurfaceBelow(*this, SlamOrigin, FlightFloor) + FVector(0,0,3.2);
-			if (ActiveTelegraph.IsValid()) ActiveTelegraph->SetActorLocation(GroundTelegraphLocation + FVector(0,0,3));
+			if (ActiveTelegraph.IsValid())
+				ActiveTelegraph->SetActorLocationAndRotation(GroundTelegraphLocation+FVector(0,0,3),
+					FRotator(0,FMath::FindDeltaAngleDegrees(InitialWarningYaw,Yaw),0));
 		}
 		if (bArcher && GetAttackProgress() >= .5f)
 		{
@@ -304,6 +306,7 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 		if (bV8) NextAttackTime = Now + Row.StartPeriod;
 		AirPhaseEnd = Now + WindupDuration;
 		AttackDirection = Forward;
+		InitialWarningYaw = Forward.Rotation().Yaw;
 		AirOrigin = Here;
 		SlamOrigin = Hero - FVector(0,0,24);
 		ShotDirection = (SlamOrigin - Here).GetSafeNormal();
@@ -322,10 +325,10 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			AirEndpoint = Perch + FVector(0,0,RestHeight);
 		}
 		ClearTelegraph();
-		ActiveTelegraph = ARoguelitePresentation::AirStrikeMark(GetWorld(),GroundTelegraphLocation,Forward, bArcher ? 54 : ImpactRadius,
-			WindupDuration + (bArcher ? 0.f : .46f), bArcher);
-		if (bArcher) AddWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(), AirEndpoint - FVector(0, 0, RestHeight - 3),
-			Forward, 43.f, WindupDuration + .46f, true));
+		SetPrimaryWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(),GroundTelegraphLocation,Forward, bArcher ? 54 : ImpactRadius,
+			WindupDuration + (bArcher ? 0.f : .46f), bArcher));
+		if (bArcher) AddWarning(ARoguelitePresentation::Telegraph(GetWorld(), AirEndpoint - FVector(0, 0, RestHeight - 3),
+			Forward, 43.f, 180, WindupDuration + .46f, RogueEnemySignals::EMarker::Perch));
 		RogueExpedition::Sound(this, bArcher ? TEXT("Bow") : TEXT("Dive"), Here);
 		return;
 	}
