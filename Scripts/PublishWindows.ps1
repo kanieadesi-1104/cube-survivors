@@ -16,12 +16,7 @@ foreach ($folder in @($build,$pool,$stage,$live)) {
         throw "Refusing to swap a linked build directory: $folder"
     }
 }
-if ($report.artifacts.Count -lt 3 -or 'UE5_RogueliteDemo.exe' -notin $report.artifacts.name) { throw 'Incomplete package report.' }
-foreach ($item in $report.artifacts) {
-    $file = [IO.Path]::GetFullPath((Join-Path $stage $item.name))
-    if (!$file.StartsWith($stage + '\', [StringComparison]::OrdinalIgnoreCase) -or
-        (Get-FileHash -LiteralPath $file).Hash -ne $item.sha256) { throw "Candidate changed: $file" }
-}
+& (Join-Path $PSScriptRoot 'VerifyWindows.ps1') -BuildReport $BuildReport -Package $stage
 $oldSaves = Join-Path $live 'UE5_RogueliteDemo/Saved'
 $newSaves = Join-Path $stage 'UE5_RogueliteDemo/Saved'
 if (Test-Path -LiteralPath $newSaves) { throw 'Candidate contains a user profile. Validate with -UserDir outside the package.' }
