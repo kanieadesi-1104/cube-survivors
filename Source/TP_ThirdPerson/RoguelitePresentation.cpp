@@ -79,10 +79,10 @@ void ARoguelitePresentation::AddPiece(const FVector& Location, const FVector& Sc
         AddInstanceComponent(Group);
         Group->SetupAttachment(RootComponent);
         Group->SetMobility(EComponentMobility::Movable);
-        Group->SetStaticMesh(Cube);
         Group->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Group->SetGenerateOverlapEvents(false);
         Group->SetCanEverAffectNavigation(false);
+        Group->SetStaticMesh(Cube);
         Group->SetCastShadow(false);
         Group->SetReceivesDecals(false);
         UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(Material, this);
@@ -336,32 +336,34 @@ void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Loca
     static float WarnUntil = -1;
     if (LastWorld.Get() != World) { LastWorld = World; LastPlayback.Reset(); WarnUntil=-1; }
     const float Now = World->GetRealTimeSeconds();
+    const FString Name = Cue.ToString();
+    const bool bWeapon = Name.Len()==7 && Name.StartsWith(TEXT("Weapon")) && Name[6]>='0' && Name[6]<='5';
     const bool bImportant = Cue==TEXT("Dive") || Cue==TEXT("Charge") || Cue==TEXT("Bow") || Cue==TEXT("Vent") ||
+        Cue==TEXT("Bell") || Cue==TEXT("Ripple") ||
         Cue==TEXT("Hammer") || Cue==TEXT("Pulse") || Cue==TEXT("BossPhase") || Cue==TEXT("Warning") || Cue==TEXT("GuardBreak");
     if (const auto* PC=Cast<ARoguelitePlayerController>(World->GetFirstPlayerController()))
         Volume *= PC->Controls.Master*PC->Controls.Effects;
     if (Volume<=.0001f) return;
     if (bImportant) WarnUntil = Now+.7f;
-    if (!bImportant && Now<WarnUntil && (Cue.ToString().StartsWith(TEXT("Weapon")) || Cue==TEXT("Hit") || Cue==TEXT("Coin"))) Volume*=.42f;
-    const float Gap=Cue==TEXT("Coin")?.12f:Cue==TEXT("Select")?.06f:.035f;
+    if (!bImportant && Now<WarnUntil && (bWeapon || Cue==TEXT("Hit") || Cue==TEXT("Coin"))) Volume*=.42f;
+    const float Gap=Cue==TEXT("Coin")?.12f:Cue==TEXT("Select")?.06f:Cue==TEXT("Stamina")?.38f:.035f;
     if (const float* Last = LastPlayback.Find(Cue); Last && Now >= *Last && Now - *Last < Gap) return;
     LastPlayback.Add(Cue, Now);
     static TMap<FName, TWeakObjectPtr<USoundBase>> Cache;
     USoundBase* Asset = Cache.FindRef(Cue).Get();
     if (!Asset)
     {
-        const FString Name = FString::Printf(TEXT("SFX_%s"), *Cue.ToString());
-        const FString Path = FString::Printf(TEXT("/Game/Roguelite/Audio/%s.%s"), *Name, *Name);
+        const FString Path = FString::Printf(TEXT("/Game/Roguelite/Audio/SFX_%s.SFX_%s"), *Name, *Name);
         Asset = LoadObject<USoundBase>(nullptr, *Path);
         if (!Asset)
         {
             static TSet<FName> Reported;
-            if (!Reported.Contains(Cue)) { Reported.Add(Cue); UE_LOG(LogTemp, Warning, TEXT("Missing combat audio %s; run ImportCombatPresentation.py and cook /Game/Roguelite/Audio."), *Path); }
+            if (!Reported.Contains(Cue)) { Reported.Add(Cue); UE_LOG(LogTemp, Warning, TEXT("Missing cue %s. Check the combat and expedition audio manifests."), *Path); }
             return;
         }
         Cache.Add(Cue, Asset);
     }
-    if (Cue == TEXT("Upgrade") || (!bImportant && Location.IsNearlyZero()) || Cue==TEXT("Wedge") || Cue==TEXT("BurstReady"))
+    if (Cue == TEXT("Upgrade") || (!bImportant && Location.IsNearlyZero()) || Cue==TEXT("Wedge") || Cue==TEXT("BurstReady") || Cue==TEXT("Trade") || Cue==TEXT("Chest"))
     {
         LastDispatchedSound = UGameplayStatics::SpawnSound2D(World, Asset, FMath::Clamp(Volume, 0.0f, 1.5f) * 0.65f);
         return;
@@ -379,8 +381,19 @@ void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Loca
         Attenuation->Attenuation.FalloffDistance = 2200;
         CachedAttenuation = Attenuation;
     }
+    float Pitch = FMath::FRandRange(.975f,1.025f);
+    if (bWeapon)
+    {
+        const int32 Family = Name[6]-'0';
+        if (const auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(World,0)))
+        {
+            static constexpr float FormPitch[][3] = {{1,1.10f,.82f},{1,1.17f,.87f},{1,1.14f,.8f},
+                {1,1.12f,.84f},{1,1.13f,.86f},{1,.82f,1.16f}};
+            Pitch *= FormPitch[Family][FMath::Clamp(Hero->GetWeaponVariant(Family),0,2)];
+        }
+    }
     LastDispatchedSound = UGameplayStatics::SpawnSoundAtLocation(World, Asset, Location, FRotator::ZeroRotator,
-        FMath::Clamp(Volume, 0.0f, 1.5f) * 0.65f, FMath::FRandRange(0.97f, 1.03f), 0, Attenuation, nullptr, true);
+        FMath::Clamp(Volume, 0.0f, 1.5f) * 0.65f, Pitch, 0, Attenuation, nullptr, true);
 }
 
 UAudioComponent* ARoguelitePresentation::GetLastDispatchedSound()
