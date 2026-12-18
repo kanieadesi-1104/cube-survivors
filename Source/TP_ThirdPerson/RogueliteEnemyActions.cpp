@@ -258,11 +258,7 @@ bool ARogueliteEnemy::IsPlayerThreatened(const FVector& Position) const
 		Position.Z - Hero->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() >
 		SlamOrigin.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 47.f) return false;
 	if (CommittedChargeTravel > 0.f && !bGuardCleave)
-	{
-		const float Radius = EnemyType == ERogueliteEnemyType::RuinsMite ? 100.f :
-			EnemyType == ERogueliteEnemyType::GateRoller ? 128.f : EnemyType == ERogueliteEnemyType::MoltenRam ? 151.f : 145.f;
-		return RogueDanger::InStrip(Position, SlamOrigin, SlamOrigin + AttackDirection * CommittedChargeTravel, Radius);
-	}
+		return RogueDanger::InStrip(Position, SlamOrigin, SlamOrigin + AttackDirection * CommittedChargeTravel, WindupRadius);
 	return FVector::DistSquared2D(Position, SlamOrigin) <= FMath::Square(WindupRadius) &&
 		(WindupAngle >= 179.f || FVector::DotProduct((Position - SlamOrigin).GetSafeNormal2D(), AttackDirection) >=
 			FMath::Cos(FMath::DegreesToRadians(WindupAngle)));

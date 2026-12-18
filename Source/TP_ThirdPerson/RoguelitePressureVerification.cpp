@@ -8,6 +8,7 @@
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/Level.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -519,6 +520,22 @@ void ARoguelitePressureVerification::Sample(FSample& Frame, double Now)
     // kernel query and synchronize allocators when collecting these stats.
     if (Now - LastMemoryAt >= .5)
     {
+        // UWorld::GetActorCount sums Level->Actors.Num(), including null and
+        // pending destruction entries. Count the same slots on the same tick.
+        // Other frames retain -1 so offline queries never treat carried values
+        // as independent samples. Do not force a collection during a soak.
+        Frame.LiveActors = Frame.StaleSlots = Frame.Effects = Frame.Bolts = 0;
+        for (const ULevel* Loaded : GetWorld()->GetLevels())
+        {
+            if (!Loaded) continue;
+            for (const AActor* Item : Loaded->Actors)
+            {
+                if (!IsValid(Item) || Item->IsActorBeingDestroyed()) { ++Frame.StaleSlots; continue; }
+                ++Frame.LiveActors;
+                if (Item->IsA<ARoguelitePresentation>()) ++Frame.Effects;
+                else if (Item->IsA<ARogueliteHostileProjectile>()) ++Frame.Bolts;
+            }
+        }
         WorkingSet = FPlatformMemory::GetStats().UsedPhysical / RoguePressure::MiB;
         LastMemoryAt = Now;
     }
@@ -554,7 +571,7 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
     const int32 Reactions = Player ? Player->Combat.Reactions - FirstReactions : 0;
     const int32 Count = Samples.Num();
     int32 Over16 = 0, Over33 = 0, Hitches = 0, Full = 0, Warn = 0, Peak = 0, OverBudget = 0;
-    FString Csv = TEXT("elapsed_s,wall_ms,game_ms,render_ms,gpu_ms,rhi_ms,local_mib,budget_mib,textures_mib,demoted_mib,alive,flyers,elites,boss_phase,enemy_rounds,player_rounds,injected_reactions,warnings,points,draw_calls,primitives,actors,working_mib,combat_elapsed_s,starts,releases\n");
+    FString Csv = TEXT("elapsed_s,wall_ms,game_ms,render_ms,gpu_ms,rhi_ms,local_mib,budget_mib,textures_mib,demoted_mib,alive,flyers,elites,boss_phase,enemy_rounds,player_rounds,injected_reactions,warnings,points,draw_calls,primitives,actors,working_mib,combat_elapsed_s,starts,releases,live_actors,stale_slots,active_effects,active_bolts\n");
     for (const auto& F : Samples)
     {
         if (F.Wall > 1000. / 60.) ++Over16;
@@ -565,10 +582,11 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
         Peak = FMath::Max(Peak, F.Points);
         if (F.Alive == 12 && F.Flying == 2 && F.EnemyRounds >= 72 && F.PlayerRounds >= 8 && F.Reactions == 3)
             ++Full;
-        Csv += FString::Printf(TEXT("%.6f,%.5f,%.5f,%.5f,%.5f,%.5f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.6f,%d,%d\n"),
+        Csv += FString::Printf(TEXT("%.6f,%.5f,%.5f,%.5f,%.5f,%.5f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.6f,%d,%d,%d,%d,%d,%d\n"),
             F.Seconds, F.Wall, F.Game, F.Render, F.GPU, F.RHI, F.Local, F.Budget, F.Textures, F.Demoted,
             F.Alive, F.Flying, F.Elite, F.BossPhase, F.EnemyRounds, F.PlayerRounds, F.Reactions, F.Telegraphs,
-            F.Points, F.DrawCalls, F.Primitives, F.Actors, F.WorkingSet, F.Simulation, F.Starts, F.Releases);
+            F.Points, F.DrawCalls, F.Primitives, F.Actors, F.WorkingSet, F.Simulation, F.Starts, F.Releases,
+            F.LiveActors, F.StaleSlots, F.Effects, F.Bolts);
     }
     if (Count && !FFileHelper::SaveStringToFile(Csv, *Output, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
         &IFileManager::Get(), FILEWRITE_NoReplaceExisting) && Reason.IsEmpty()) Reason = TEXT("CsvWriteFailed");
@@ -599,6 +617,8 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
         {
             int32 N = 0, ValidLocal = 0;
             double Actors = 0., Process = 0., Local = 0., Time = 0.;
+            int32 Snapshots = 0;
+            double Live = 0., Stale = 0., Effects = 0., Bolts = 0.;
             TArray<double> Frames;
             for (const auto& F : Samples)
             {
@@ -606,15 +626,25 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
                 Frames.Add(F.Wall);
                 Time += F.Wall;
                 Actors += F.Actors;
+                if (F.LiveActors >= 0)
+                {
+                    ++Snapshots;
+                    Live += F.LiveActors;
+                    Stale += F.StaleSlots;
+                    Effects += F.Effects;
+                    Bolts += F.Bolts;
+                }
                 Process += F.WorkingSet;
                 if (F.Local > 0) { Local += F.Local; ++ValidLocal; }
                 ++N;
             }
             if (!N) continue;
             Frames.Sort();
-            UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT WINDOW scene=%s side=%s seconds=%.3f frames=%d frame_ms=%.3f p95_ms=%.3f actors=%.1f working_mib=%.1f local_mib=%.1f memory_valid=%d"),
+            UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT WINDOW scene=%s side=%s seconds=%.3f frames=%d frame_ms=%.3f p95_ms=%.3f actors=%.1f working_mib=%.1f local_mib=%.1f memory_valid=%d actor_samples=%d live=%.1f stale=%.1f effects=%.1f bolts=%.1f"),
                 *Scene, Half ? TEXT("end") : TEXT("begin"), Window, N, Time / N, Frames[FMath::CeilToInt(N * .95) - 1],
-                Actors / N, Process / N, ValidLocal ? Local / ValidLocal : -1., ValidLocal);
+                Actors / N, Process / N, ValidLocal ? Local / ValidLocal : -1., ValidLocal, Snapshots,
+                Snapshots ? Live / Snapshots : -1., Snapshots ? Stale / Snapshots : -1.,
+                Snapshots ? Effects / Snapshots : -1., Snapshots ? Bolts / Snapshots : -1.);
         }
     }
     if (Reason.IsEmpty())

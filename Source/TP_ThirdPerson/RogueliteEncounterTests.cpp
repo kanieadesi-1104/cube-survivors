@@ -8,6 +8,8 @@
 #include "RoguelitePresentation.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -128,12 +130,24 @@ bool FRogueEncounterTest::RunTest(const FString&)
 			&& !Dummy->bAttackReserved && !Dummy->GetAttackWarning().IsEmpty() && !ARogueliteEnemy::SpeciesCounter(Type).IsEmpty());
 		TestTrue(Name + TEXT(" does not spawn real devices or consume attack points"), !Dummy->Mechanism.IsValid() && Dungeon->AttackReservations.IsEmpty());
 		Dummy->UpdateVisuals(.02f);
+		const FVector Hover = Dummy->GetActorLocation();
+		if (Dummy->IsAirborneFoe())
+		{
+			TestTrue(Name + TEXT(" starts the rehearsal high above a distinct ground target"),
+				Hover.Z > 230 && Dummy->GroundTelegraphLocation.Z < 12 &&
+				FVector::DistSquared2D(Hover,Dummy->GroundTelegraphLocation) > FMath::Square(180.f));
+			Dummy->TickPreview(Dummy->AttackStarted + .5f * Dummy->WindupDuration);
+			TestTrue(Name + TEXT(" holds the high pose through the target lock"),
+				Dummy->IsTelegraphing() && Dummy->GetActorLocation().Equals(Hover,.1));
+		}
 		Dummy->TickPreview(Dummy->NextPreview);
 		TestFalse(Name + TEXT(" rehearsal exits windup"), Dummy->IsTelegraphing());
 		if (Dummy->IsAirborneFoe())
 		{
-			TestTrue(Name + TEXT(" rehearses from a real high pose above a distinct landing mark"),
-				Dummy->GetActorLocation().Z>230 && Dummy->GroundTelegraphLocation.Z<12);
+			// Archers fold and lose 73 cm before firing. Divers stay high until release.
+			const FVector Release = Hover - FVector(0,0,Type == E::HoverArcher ? 73 : 0);
+			TestTrue(Name + TEXT(" releases at the same height as its combat action"),
+				Dummy->GetActorLocation().Equals(Release,.1) && Dummy->GroundTelegraphLocation.Z < 12);
 			Dummy->TickPreview(Dummy->StrikeStarted+.48f);
 			TestTrue(Name + TEXT(" descends into a reachable, harmless counter window"),
 				Dummy->IsInAirRecovery() && Dummy->GetActorLocation().Z<105 && Dummy->CanTakeCombatHit() &&
@@ -271,6 +285,18 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Advance(Ram->WindupDuration + .03f);
 	Ram->FinishRunnerLunge();
 	TestFalse(TEXT("Stopping short at a ledge gives no false impact"),Ram->IsArmorExposed() || Ram->bHitWall);
+	Advance(1.2f);
+	// Stand less than the one-centimetre skin off the wall. The body cannot
+	// travel but the rear semicircle at its feet still participates in dodges.
+	Ram->SetActorLocation(ImpactPoint + Ram->AttackDirection * .8);
+	Ram->BeginRamCharge();
+	const FVector Back = -Ram->AttackDirection;
+	TestTrue(TEXT("A pinned ram warns inside the rear contact arc with no through-wall threat"),
+		Ram->IsTelegraphing() && Ram->bHitWall && Ram->CommittedChargeTravel <= 0.f &&
+		Ram->IsPlayerThreatened(Ram->SlamOrigin + Back * 150.) &&
+		!Ram->IsPlayerThreatened(Ram->SlamOrigin + Back * 152.) &&
+		!Ram->IsPlayerThreatened(Ram->SlamOrigin - Back * 145.));
+	Ram->CancelCommittedAttack();
 	Furnace->Destroy();
 	Reset();
 
@@ -674,6 +700,14 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		auto* Bolt = World->SpawnActor<ARogueliteHostileProjectile>();
 		if (!Bolt) return false;
 		Bolt->Launch(Guardian, FVector::ForwardVector, 700, 3);
+		const auto* Tail = Bolt->FindComponentByClass<UInstancedStaticMeshComponent>();
+		FTransform FirstFin;
+		TestTrue(TEXT("The bolt tail uses a cooked instance-capable material and trails the swept head"),
+			Tail && Tail->GetMaterial(0) && Tail->GetMaterial(0)->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes) &&
+			Tail->GetInstanceCount() == 3 && Tail->PerInstanceSMCustomData.Num() == 18 &&
+			!Tail->CanEverAffectNavigation() && Tail->GetCollisionEnabled() == ECollisionEnabled::NoCollision &&
+			Tail->GetInstanceTransform(0, FirstFin, true) &&
+			FVector::DotProduct(FirstFin.GetLocation() - Bolt->GetActorLocation(), Bolt->GetFlightVelocity()) < 0);
 		Guardian->BeginGuardSlam();
 		const float First = Type==E::Guard ? .7f : .65f;
 		const float Second = Type==E::Guard ? .35f : .3f;

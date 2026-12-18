@@ -416,6 +416,10 @@ void ARogueliteEnemy::StartAttackPresentation(float Duration, float Radius, floa
 	float Limit = 0;
 	if (Move)
 	{
+		// Even a wall-flush charge has a contact circle. Use this same radius
+		// for the warning, a dodge at the launch point and the actual hit.
+		WindupRadius = Move->ContactRadius;
+		WindupAngle = 180.f;
 		CommittedChargeTravel = ClearChargeDistance(this, AttackDirection, Move->Speed * Move->Duration, Move->ContactRadius, Limit);
 		bHitWall = CommittedChargeTravel + 2.f < Move->Speed * Move->Duration;
 	}

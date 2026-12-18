@@ -8,9 +8,86 @@ param(
     [int]$Seed = 441,
     [ValidateRange(-1,15)][int]$Adapter = -1,
     [switch]$Capture,
+    [switch]$LowQuality,
+    [ValidateSet('Project','Epic','High','Medium','Low','AA','Cascade','NoGI','NoIndirect',
+        'NoReflections','NoShadows','NoPostFX','Full','Balanced')]
+    [string]$RenderProfile = 'Project',
     [string]$Report
 )
 $ErrorActionPreference = 'Stop'
+
+# Fixed diagnostic presets only. Nothing supplied by the caller is interpolated
+# into the engine console. Resolution, time and window checks remain independent.
+function Get-PressureRenderPlan([string]$Name) {
+    $levels = @{Low=0; Medium=1; High=2; Epic=3}
+    $settings = [ordered]@{}
+    if ($levels.ContainsKey($Name)) {
+        foreach ($group in @('ViewDistance','AntiAliasing','Shadow','GlobalIllumination','Reflection',
+                'PostProcess','Texture','Effects','Foliage','Shading','Landscape')) {
+            $settings["sg.$($group)Quality"] = $levels[$Name]
+        }
+    } else {
+        $settings = switch ($Name) {
+            'Project'       { [ordered]@{} }
+            'AA'            { [ordered]@{'r.AntiAliasingMethod'=2} }
+            'Cascade'       { [ordered]@{'r.Shadow.Virtual.Enable'=0} }
+            'NoGI'          { [ordered]@{'r.DynamicGlobalIlluminationMethod'=0; 'r.ReflectionMethod'=0} }
+            'NoIndirect'    { [ordered]@{'r.DynamicGlobalIlluminationMethod'=0} }
+            'NoReflections' { [ordered]@{'r.ReflectionMethod'=0} }
+            'NoShadows'     { [ordered]@{'sg.ShadowQuality'=0} }
+            'NoPostFX'      { [ordered]@{'sg.PostProcessQuality'=0} }
+            'Balanced' {
+                [ordered]@{'r.AntiAliasingMethod'=2; 'sg.GlobalIlluminationQuality'=1; 'sg.ReflectionQuality'=1
+                    'sg.ShadowQuality'=2; 'sg.PostProcessQuality'=2; 'sg.EffectsQuality'=2}
+            }
+            'Full' {
+                [ordered]@{'r.AntiAliasingMethod'=2; 'r.DynamicGlobalIlluminationMethod'=0; 'r.ReflectionMethod'=2
+                    'r.Shadow.Virtual.Enable'=0; 'sg.ShadowQuality'=2; 'sg.PostProcessQuality'=2; 'sg.EffectsQuality'=2}
+            }
+            default { throw 'Unknown render preset.' }
+        }
+    }
+    # Keep -pressurelow as the in-process scalability path for existing builds.
+    $commands = if ($Name -ne 'Low' -and $settings.Count) {
+        ($settings.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ','
+    } else { '' }
+    return [ordered]@{Name=$Name; Requested=$settings; ExecCmds=$commands}
+}
+
+function Test-PressureRenderPlan($Plan,$Markers) {
+    $applied = $Markers.SETTINGS
+    $differences = @()
+    if ($null -ne $applied -and $applied.scene -ne $Markers.CAPTURE.scene) {
+        $differences += 'Scene mismatch in renderer settings.'
+    }
+    if ($null -eq $applied -and $Plan.Name -eq 'Low') {
+        # Older executables logged three group values in CAPTURE only.
+        foreach ($group in @('quality','shadow','effects')) {
+            if ($null -eq $Markers.CAPTURE -or $Markers.CAPTURE[$group] -ne 0) { $differences += "$group expected 0" }
+        }
+    } else {
+        foreach ($option in $Plan.Requested.GetEnumerator()) {
+            $key = $option.Key.Replace('.','_')
+            if ($null -eq $applied -or !$applied.Contains($key)) {
+                $differences += "$($option.Key) not measured"
+            } elseif ($applied[$key] -ne $option.Value) {
+                $differences += "$($option.Key) expected $($option.Value), measured $($applied[$key])"
+            }
+        }
+    }
+    return [ordered]@{
+        Valid=($differences.Count -eq 0)
+        Coverage=if ($null -eq $applied) { 'LegacyCapture' } else { 'EffectiveCVars' }
+        Differences=$differences
+    }
+}
+
+if ($LowQuality) {
+    if ($RenderProfile -notin 'Low','Project') { throw '-LowQuality conflicts with the selected render preset.' }
+    $RenderProfile = 'Low'
+}
+$renderPlan = Get-PressureRenderPlan $RenderProfile
+
 $root = Split-Path -Parent $PSScriptRoot
 if (!$Executable) {
     $Executable = Join-Path $root 'Build/WindowsDemo/UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe'
@@ -40,6 +117,123 @@ function Read-PressureFields([string]$Line) {
     return $result
 }
 
+function Read-PressureTelemetry([string[]]$Lines) {
+    $metrics = [ordered]@{}
+    $markers = [ordered]@{}
+    $windows = [ordered]@{}
+    $images = @()
+    $period = $false
+    $wave = $null
+    $gates = [ordered]@{}
+    $starts = 0
+    $releases = 0
+    $minSpacing = $null
+    $badSpacing = 0
+    $badBudget = 0
+    $smuRequests = 0
+    $missingUsage = @()
+    foreach ($line in $Lines) {
+        if ($line -match 'LogMaterial: Had to pass SMU back to game thread') {
+            ++$smuRequests
+        } elseif ($line -match 'LogMaterial: Warning: Material .* missing usage flag ') {
+            $missingUsage += ($line -split 'LogMaterial: Warning: ',2)[-1]
+        }
+        if ($line -match 'PRESSURE_AUDIT (START|READY|CAPTURE|SETTINGS|IMAGE|WINDOW|STAT|COMPLETE) ') {
+            $marker = $Matches[1]
+            $values = Read-PressureFields $line
+            switch ($marker) {
+                'IMAGE'  { $images += $values }
+                'STAT'   { $metrics[$values.metric] = $values }
+                'WINDOW' { $windows[$values.side] = $values }
+                default  { $markers[$marker] = $values }
+            }
+            if ($marker -eq 'CAPTURE') { $period = $true }
+            if ($marker -eq 'COMPLETE') { $period = $false }
+            continue
+        }
+        if (!$period) { continue }
+        if ($line -match 'V8_PRESSURE event=end .*reason=Audit ') {
+            $wave = Read-PressureFields $line
+        } elseif ($line -match 'V8_ATTACK event=(start|release) ') {
+            $event = Read-PressureFields $line
+            if ($event.event -eq 'start') {
+                ++$starts
+                if ($event.budget -gt $event.limit) { ++$badBudget }
+            } else {
+                ++$releases
+                if ($event.spacing -ge 0) {
+                    if ($null -eq $minSpacing -or $event.spacing -lt $minSpacing) { $minSpacing = $event.spacing }
+                    if ($event.spacing -lt .18) { ++$badSpacing }
+                }
+            }
+        } elseif ($line -match 'V8_GATE floor=') {
+            $gate = Read-PressureFields $line
+            $gates[$gate.reason] = [Math]::Round([double]$gates[$gate.reason] + $gate.seconds,3)
+        }
+    }
+    $valid = $null -ne $wave -and $wave.profile -eq 'B' -and $wave.role -eq 1 -and
+        $wave.seed -eq $markers.READY.seed -and $wave.combat -gt 0 -and $wave.room -eq $markers.READY.room -and
+        $wave.floor -eq $markers.READY.floor -and $wave.wave -eq $markers.READY.wave -and
+        $wave.starts -eq $starts -and $wave.releases -eq $releases -and $releases -gt 0 -and
+        !$badSpacing -and !$badBudget -and !$markers.COMPLETE.over_budget
+    $trend = $null
+    if ($windows.begin -and $windows.end) {
+        $trend = [ordered]@{
+            P95DeltaMs = [Math]::Round($windows.end.p95_ms - $windows.begin.p95_ms,3)
+            ActorDelta = [Math]::Round($windows.end.actors - $windows.begin.actors,1)
+            LiveActorDelta = if ($windows.begin.actor_samples -gt 0 -and $windows.end.actor_samples -gt 0) {
+                [Math]::Round($windows.end.live - $windows.begin.live,1)
+            } else { $null }
+            StaleSlotDelta = if ($windows.begin.actor_samples -gt 0 -and $windows.end.actor_samples -gt 0) {
+                [Math]::Round($windows.end.stale - $windows.begin.stale,1)
+            } else { $null }
+            EffectDelta = if ($windows.begin.actor_samples -gt 0 -and $windows.end.actor_samples -gt 0) {
+                [Math]::Round($windows.end.effects - $windows.begin.effects,1)
+            } else { $null }
+            BoltDelta = if ($windows.begin.actor_samples -gt 0 -and $windows.end.actor_samples -gt 0) {
+                [Math]::Round($windows.end.bolts - $windows.begin.bolts,1)
+            } else { $null }
+            WorkingSetDeltaMiB = [Math]::Round($windows.end.working_mib - $windows.begin.working_mib,1)
+            LocalDeltaMiB = if ($windows.begin.local_mib -gt 0 -and $windows.end.local_mib -gt 0) {
+                [Math]::Round($windows.end.local_mib - $windows.begin.local_mib,1)
+            } else { $null }
+        }
+    }
+    return [ordered]@{
+        Markers=$markers
+        Metrics=$metrics
+        Windows=$windows
+        Trend=$trend
+        Images=$images
+        MaterialUsage=[ordered]@{
+            Clean=(!$smuRequests -and !$missingUsage.Count)
+            GameThreadRequests=$smuRequests
+            MissingUsage=@($missingUsage | Select-Object -Unique)
+        }
+        Scheduling=[ordered]@{
+            Valid=[bool]$valid
+            Room=$wave
+            GatesInEnemySeconds=$gates
+            MeasuredStarts=$starts
+            MeasuredReleases=$releases
+            MinimumSpacingSeconds=$minSpacing
+            SpacingViolations=$badSpacing
+            BudgetViolations=$badBudget
+        }
+    }
+}
+
+function Test-PressureImage([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $header = New-Object byte[] 24
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        if ($stream.Read($header,0,24) -ne 24 -or $stream.Length -lt 256) { return $false }
+    } finally { $stream.Dispose() }
+    # PNG signature, IHDR and big-endian width/height. Visibility is a separate review.
+    return [BitConverter]::ToString($header) -eq '89-50-4E-47-0D-0A-1A-0A-00-00-00-0D-49-48-44-52-00-00-07-80-00-00-04-38'
+}
+
 $hardware = [ordered]@{}
 try {
     $hardware.CPU = @(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors)
@@ -48,18 +242,33 @@ try {
     $hardware.OS = Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber
 } catch { $hardware.Diagnostic = $_.Exception.Message }
 
+$projectModule = if ($EditorProject) {
+    Join-Path (Split-Path -Parent $EditorProject) 'Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll'
+} else { $Executable }
 $reportData = [ordered]@{
     Executable=$Executable
     SHA256=(Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
     EditorProject=$EditorProject
+    Module=$projectModule
+    ModuleSHA256=if (Test-Path -LiteralPath $projectModule -PathType Leaf) {
+        (Get-FileHash -LiteralPath $projectModule -Algorithm SHA256).Hash
+    } else { $null }
+    ScriptSHA256=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     Hardware=$hardware
     Seed=$Seed
+    Quality=$RenderProfile
+    RenderPlan=$renderPlan
+    ImagesRequested=[bool]$Capture
     WarmupSeconds=$Warmup
     SampleSeconds=$Seconds
     Scope='Development, D3D12, offscreen 1920x1080, 100% scale, no frame cap. Captured indicates valid execution. FPS and percentiles describe this device only.'
     Scripted='Rooms use generated geometry, actual deployments, combat, camera, HUD and AI. An injected gunner enters the room and recovers health continuously. Final samples the opening core phase.'
     Stress='Synthetic wave, inflated enemy HP, sustained 72 enemy and 8 gunner control rounds plus organic attacks. Three primed circuit reactions every 110 ms. CSV enemy_rounds excludes organic attacks for this scene.'
     Timing='Real tick intervals, nearest-rank percentiles. Thread, GPU and memory counters are latest available RHI snapshots and may lag wall time. Zero or missing counters are excluded per metric. Local memory is process VRAM in MiB.'
+    Scheduling='Only grants and releases after CAPTURE, including attacks queued during warmup. Wait times use game seconds. Gate totals sum across enemies. The synthetic pool is excluded from authored attack points, but participates in damage and reachable projectile checks.'
+    Trend='Time-matched first and last quarters capped at 20s each. UE GetActorCount includes level actor array slots awaiting collection. Growth alone does not prove a leak. Working set is polled twice a second. Screenshots only precede timing.'
+    Actors='ActorDelta counts all level array slots. When present, live and stale entries, effects and hostile projectiles are sampled every 0.5s. The latter four CSV fields use -1 for unsampled frames. Null trends indicate no paired counts.'
+    Images='Three pre-timing viewport captures, at least 540 ms apart. Projected centres and static cover rays are logged with each image. Image completeness covers PNG count and size only. Judge readability from the frames.'
     Scenes=@()
 }
 $summary = Join-Path $folder 'Summary.json'
@@ -71,14 +280,16 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     $arguments = @()
     if ($EditorProject) { $arguments += @(('"' + $EditorProject + '"'),'-game') }
     $arguments += @(
-        '-pressureaudit', "-pressurescene=$name", "-pressureseconds=$Seconds", "-pressurewarmup=$Warmup",
+        '-pressureaudit', '-v8telemetry', "-pressurescene=$name", "-pressureseconds=$Seconds", "-pressurewarmup=$Warmup",
         ('-pressureout="' + $csv + '"'), ('-abslog="' + $log + '"'), ('-UserDir="' + $profile + '"'),
         "-seed=$Seed", '-nosplash', '-unattended', '-NoVSync', '-d3d12', '-gpupreference=2',
         '-RenderOffScreen', '-windowed', '-ForceRes', '-ResX=1920', '-ResY=1080'
     )
     if ($Adapter -ge 0) { $arguments += "-graphicsadapter=$Adapter" }
     if ($Capture) { $arguments += '-pressurecapture' }
-    Write-Host "Capturing $name"
+    if ($RenderProfile -eq 'Low') { $arguments += '-pressurelow' }
+    if ($renderPlan.ExecCmds) { $arguments += ('-ExecCmds="' + $renderPlan.ExecCmds + '"') }
+    Write-Host "Capturing $name with $RenderProfile"
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
     $timedOut = !$process.WaitForExit(($Seconds + $Warmup + 210) * 1000)
@@ -87,42 +298,82 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     $lines = @()
     if (Test-Path -LiteralPath $log) { $lines = @(Get-Content -LiteralPath $log -Encoding utf8) }
     $problems = @($lines | Where-Object { $_ -match 'Fatal error:|Assertion failed:|Handled ensure|Unhandled Exception:|GPU crashed|Out of video memory' })
-    $metrics = [ordered]@{}
-    $markers = [ordered]@{}
-    foreach ($line in $lines) {
-        if ($line -notmatch 'PRESSURE_AUDIT (START|READY|CAPTURE|STAT|COMPLETE) ') { continue }
-        $marker = $Matches[1]
-        $values = Read-PressureFields $line
-        if ($marker -eq 'STAT') { $metrics[$values.metric] = $values }
-        else { $markers[$marker] = $values }
-    }
+    $telemetry = Read-PressureTelemetry $lines
+    $metrics = $telemetry.Metrics
+    $markers = $telemetry.Markers
     $frames = 0
     if (Test-Path -LiteralPath $csv) { $frames = [Math]::Max(0, [IO.File]::ReadAllLines($csv).Length - 1) }
     $result = $markers.COMPLETE
+    $ready = $markers.READY
+    $roomMatches = $ready.scene -eq $name -and $ready.alive -gt 0 -and $markers.START.scene -eq $name -and
+        $markers.CAPTURE.scene -eq $name
+    $roster = switch ($name) {
+        'normal' { $ready.floor -eq 3 -and $ready.room -eq 3 -and $ready.wave -eq 1 -and $ready.elites -eq 0 -and $ready.phase -eq 0 }
+        'elite'  { $ready.floor -eq 3 -and $ready.room -eq 6 -and $ready.wave -eq 3 -and $ready.elites -gt 0 }
+        'final'  { $ready.floor -eq 4 -and $ready.room -eq 0 -and $ready.phase -eq 1 }
+        'stress' { $ready.floor -eq 3 -and $ready.room -eq 3 -and $ready.alive -eq 12 -and $ready.flying -eq 2 }
+    }
+    $kind = if ($name -eq 'stress') { 'injected' } else { 'scripted-room' }
+    $representative = $roomMatches -and $roster -and $markers.START.kind -eq $kind
     $captured = !$timedOut -and $process.ExitCode -eq 0 -and !$problems.Count -and $result.status -eq 'captured' -and
-        $result.scene -eq $name -and $frames -ge 30 -and $frames -eq $result.frames -and $metrics.wall_ms.valid -eq $frames -and
-        $markers.CAPTURE.width -eq 1920 -and $markers.CAPTURE.height -eq 1080
+        $representative -and $result.scene -eq $name -and $frames -ge 30 -and $frames -eq $result.frames -and $metrics.wall_ms.valid -eq $frames -and
+        $markers.CAPTURE.width -eq 1920 -and $markers.CAPTURE.height -eq 1080 -and
+        $markers.CAPTURE.screen -eq 100 -and $markers.CAPTURE.dynamic -eq 0 -and $markers.CAPTURE.maxfps -eq 0 -and
+        $markers.CAPTURE.vsync -eq 0 -and $markers.START.offscreen -eq 1 -and $markers.START.rhi -eq 'D3D12' -and
+        $result.elapsed -ge $Seconds -and $markers.READY.seed -eq $Seed -and $telemetry.Scheduling.Valid
+    $renderCheck = Test-PressureRenderPlan $renderPlan $markers
+    if (!$renderCheck.Valid) { Write-Warning ($renderCheck.Differences -join ', ') }
+    $captured = $captured -and $renderCheck.Valid
     if ($name -eq 'stress') { $captured = $captured -and $result.full_pressure -eq $frames }
     $images = @(Get-ChildItem -LiteralPath $folder -Filter "$name.*.png" -File | Select-Object -ExpandProperty FullName)
-    if ($Capture -and $images.Count -ne 3) { Write-Warning "Incomplete image sequence for $name" }
+    $imageComplete = $null
+    if ($Capture) {
+        $imageComplete = $images.Count -eq 3 -and $telemetry.Images.Count -eq 3 -and
+            !@($images | Where-Object { !(Test-PressureImage $_) }).Count
+        if (!$imageComplete) { Write-Warning "Incomplete 1080p PNG sequence for $name" }
+        $captured = $captured -and $imageComplete
+    }
     $entry = [ordered]@{
         Scene=$name
         Captured=[bool]$captured
+        VerifiedRoster=[bool]$representative
+        RenderCheck=$renderCheck
+        MaterialUsage=$telemetry.MaterialUsage
         HardwareCountersComplete=($captured -and $result.gpu_valid -ge .9*$frames -and $result.memory_valid -ge .9*$frames)
         FrameCount=$frames
         TimedOut=$timedOut
         ExitCode=$process.ExitCode
         ProcessSeconds=[Math]::Round($watch.Elapsed.TotalSeconds,2)
         Diagnostics=$problems
+        Scheduling=$telemetry.Scheduling
+        Windows=$telemetry.Windows
+        ChangeDuringSample=$telemetry.Trend
+        ImagesComplete=$imageComplete
+        ImageContents=$telemetry.Images
+        UncoveredWarningFrames=@($telemetry.Images | Where-Object { $_.warnings_screen -gt $_.warnings_covered }).Count
+        FlyerInViewFrames=@($telemetry.Images | Where-Object { $_.flying_screen -gt 0 }).Count
+        Mean60FPS=($captured -and $result.fps -ge 60)
+        P95UnderFrameBudget=($captured -and $metrics.wall_ms.p95 -le (1000.0/60.0))
         Markers=$markers
         Metrics=$metrics
         Log=$log
         CSV=$csv
         WarmupImages=$images
     }
+    if (!$entry.MaterialUsage.Clean) {
+        Write-Warning "Material usage diagnostics during $name. Review the fallback and game thread requests in Summary.json."
+    }
+    if ($Capture -and $imageComplete -and !$entry.UncoveredWarningFrames) {
+        Write-Warning "No unobstructed warning centre projected in $name. Review the HUD and camera before using the sequence."
+    }
+    if ($Capture -and $name -eq 'stress' -and $imageComplete -and !$entry.FlyerInViewFrames) {
+        Write-Warning 'The pressure sequence does not include a projected flying actor centre. Review a second seed for silhouette coverage.'
+    }
     $reportData.Scenes += $entry
     $reportData | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $summary -Encoding utf8
     Write-Host ("{0} captured={1} frames={2} fps={3} p95_ms={4} telemetry={5}" -f $name, $captured, $frames, $result.fps, $metrics.wall_ms.p95, $entry.HardwareCountersComplete)
+    $record = $entry.Scheduling.Room
+    Write-Host ("    starts={0} releases={1} waitP95={2} waitMax={3} gapRatio={4} peakPoints={5} spacing={6}" -f $record.starts, $record.releases, $record.waitP95, $record.waitMax, $record.gapRatio, $record.peakBudget, $entry.Scheduling.MinimumSpacingSeconds)
 }
 Write-Output $summary
 if (@($reportData.Scenes | Where-Object { !$_.Captured }).Count) { throw "Some captures failed. See $summary" }

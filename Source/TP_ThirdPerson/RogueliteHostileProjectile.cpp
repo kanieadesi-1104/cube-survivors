@@ -31,6 +31,11 @@ ARogueliteHostileProjectile::ARogueliteHostileProjectile()
     Fletching->SetGenerateOverlapEvents(false);
     Fletching->SetCastShadow(false);
     Fletching->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+    // Use the same opaque instanced pigment as the room blocks. The character
+    // tint is compiled for individual meshes only in packaged builds.
+    Fletching->SetNumCustomDataFloats(6);
+    Fletching->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/Roguelite/Materials/M_OutpostVoxel.M_OutpostVoxel")));
 }
 
 void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Direction, float Speed, float Damage, TSharedPtr<bool> SharedVolleyDamage)
@@ -62,13 +67,17 @@ void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Directi
             Fletching->AddInstance(FTransform((Tip-End).Rotation(), (Tip+End)*.5, FVector(.32,.064,.073)));
         }
         Fletching->AddInstance(FTransform(FRotator::ZeroRotator, FVector(-16,0,0), FVector(.27,.062,.145)));
+        constexpr float Pigments[] = {
+            .18f,.005f,.009f, .055f,.002f,.001f,
+            .18f,.005f,.009f, .055f,.002f,.001f,
+            .32f,.015f,.008f, .12f,.007f,.001f
+        };
+        Fletching->SetCustomData(0,2,MakeArrayView(Pigments),true);
     }
     if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_RogueliteTint.M_RogueliteTint")))
     {
         if (auto* MID = Visual->CreateDynamicMaterialInstance(0, Material))
             MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(4.8f, .36f, .025f));
-        if (auto* MID = Fletching->CreateDynamicMaterialInstance(0, Material))
-            MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(.23f, .008f, .012f));
     }
     SetLifeSpan(4.5f);
 }

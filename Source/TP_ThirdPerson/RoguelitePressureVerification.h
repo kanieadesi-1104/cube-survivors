@@ -29,6 +29,7 @@ private:
         int32 EnemyRounds = 0, PlayerRounds = 0, Reactions = 0, Telegraphs = 0, Points = 0;
         int32 DrawCalls = 0, Primitives = 0;
         int32 Actors = 0, Starts = 0, Releases = 0;
+        int32 LiveActors = -1, StaleSlots = -1, Effects = -1, Bolts = -1;
         double WorkingSet = -1, Simulation = 0;
     };
     struct FControlRound
