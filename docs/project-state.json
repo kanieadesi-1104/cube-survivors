@@ -57,7 +57,12 @@
         "Source/TP_ThirdPerson/RogueliteSpringArm.h",
         "Source/TP_ThirdPerson/RogueliteSurveyStamps.h",
         "Source/TP_ThirdPerson/RogueliteRouteBook.cpp",
-        "Source/TP_ThirdPerson/RogueliteRouteBook.h"
+        "Source/TP_ThirdPerson/RogueliteRouteBook.h",
+        "Source/TP_ThirdPerson/RogueliteSettingSamples.h",
+        "Source/TP_ThirdPerson/RogueliteFirstMove.h",
+        "Source/TP_ThirdPerson/RogueliteEnemyPractice.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeFeedback.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeEffects.cpp"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteJourneyTests.cpp",
@@ -83,155 +88,25 @@
         "Source/TP_ThirdPerson/RogueliteJourneyInput.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyInput.h",
         "Source/TP_ThirdPerson/RogueliteJourneyInputDevice.cpp",
-        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp"
+        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp",
+        "Source/TP_ThirdPerson/RogueliteInterfaceAudit.cpp",
+        "Source/TP_ThirdPerson/RogueliteInterfaceAudit.h",
+        "Scripts/VerifyInterface.ps1",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeTests.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourneyInputBranch.cpp"
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "e5cb2fd8109ddb7d914a24f73b18febd59919f79",
-        "fingerprint": "000c3556de47aee71396a188f9e3482daa74cb022645720a41786f300f96b580"
+        "commit": "33b8971ad35b51953c7527b706532e8e4c74b4e4",
+        "fingerprint": "46b5b666f6fd8e1aa37169535a27b00b15941dac9598f9f7d5eb071eb09522e4"
       },
       "checks": [
         {
           "kind": "flow",
-          "scope": "新档、首区、失败和回营",
-          "state": "failed",
-          "checkedAt": "2026-12-18",
-          "summary": "剑士 1080p 69 项通过，含完整救援。枪手先撤再战，实际有两个不同的冒险编号，旧断言要求仅一条记录，70 项中两项失败。两职业均含注入清场。",
-          "sourceFingerprint": "b4e5d8fda32307908c3ae77008d76b2258d7410bf20a37226331aac5f9fa92e1",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "4a2c0c79a46062f4180afe8a42be9bb90562cb47be285311c1d3501b960c83cb"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Build.json",
-              "sha256": "8ca063576791b19674d6dbbfc38eed97b963fde3d4c3b4beb707749d16a842f4"
-            },
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Execution-Inputs.json",
-              "sha256": "88c25aea57f8493631a4430dce15cc1667c64cd7cb2367a594421a20117c407c"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Journey/Sword-Continue-Rendered-1920x1080.json",
-              "sha256": "48a6028efdfa1657f8d5a2e6e5466889362bdd598c09d604a0c456ceaef96495"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Journey/Gunner-Return-Rendered-1366x768-Low.json",
-              "sha256": "a5039db42f4115857a2826b22738bddeb6c1614bf6c60a690ff087ddedfcbc37"
-            }
-          ],
-          "toolsFingerprint": "3cf68f269496471b1a57d3c0ab6b15594f27d135b564a63a583a5214ae9264e6"
-        },
-        {
-          "kind": "flow",
-          "scope": "两职业跨进程恢复",
+          "scope": "深层、挑战与旧偏好迁移",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "每个职业用 6 个独立 Windows 进程，共 69 项检查。含注入和实际保存、重启、重试、跨档对照。",
-          "sourceFingerprint": "b4e5d8fda32307908c3ae77008d76b2258d7410bf20a37226331aac5f9fa92e1",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "4a2c0c79a46062f4180afe8a42be9bb90562cb47be285311c1d3501b960c83cb"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Build.json",
-              "sha256": "8ca063576791b19674d6dbbfc38eed97b963fde3d4c3b4beb707749d16a842f4"
-            },
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Execution-Inputs.json",
-              "sha256": "88c25aea57f8493631a4430dce15cc1667c64cd7cb2367a594421a20117c407c"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Recovery/Sword/Recovery.json",
-              "sha256": "845a44a1eded23f786fd4a9da7c801403ba43d2b4cd197f02f17515e960a7943"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Recovery/Gunner/Recovery.json",
-              "sha256": "c814b683b9c686095af19b0ca3cddfb29e6280c8f65d82bd6237e9beb570b828"
-            }
-          ],
-          "toolsFingerprint": "3cf68f269496471b1a57d3c0ab6b15594f27d135b564a63a583a5214ae9264e6"
-        },
-        {
-          "kind": "build",
-          "scope": "UE 编辑器模块",
-          "state": "verified",
-          "checkedAt": "2026-12-18",
-          "summary": "Development Editor 对应本机提交 e5cb2fd，本条只覆盖编辑器模块编译及链接。",
-          "sourceFingerprint": "000c3556de47aee71396a188f9e3482daa74cb022645720a41786f300f96b580",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development Editor",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
-            },
-            {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
-            }
-          ]
-        },
-        {
-          "kind": "native",
-          "scope": "引导与存档",
-          "state": "verified",
-          "checkedAt": "2026-12-18",
-          "summary": "候选 5。新手引导、蓝图、代际交易、航图、旧格式导入、损坏保护用例通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
-          "sourceFingerprint": "000c3556de47aee71396a188f9e3482daa74cb022645720a41786f300f96b580",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development Editor",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
-            },
-            {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
-            },
-            {
-              "path": "Saved/Validation/Native-Candidate5/MCP-Editor.json",
-              "sha256": "402afe351027b224fe00189da2d61e2347447fc06198d2da87784842b7c1c277"
-            }
-          ],
-          "toolsFingerprint": "0b6110b12b33d06340bf64323b76be62d682eeda32d0adadcce8fd72f91fe7af"
-        },
-        {
-          "kind": "flow",
-          "scope": "三楔、结局与档案",
-          "state": "failed",
-          "checkedAt": "2026-12-18",
-          "summary": "剑士通关、三楔、结局、片尾与收藏通过，航图左右切换和恢复焦点失败。110 项中 2 项失败，含注入清场。",
+          "summary": "同一隔离档连续 12 次启动，709 项。旧偏好、首胜、五级深层、三地区、限时、双职业固定构筑、重试与 6 项考验入账。清场、位置与考验信号含注入。",
           "sourceFingerprint": "000c3556de47aee71396a188f9e3482daa74cb022645720a41786f300f96b580",
           "environment": {
             "platform": "Win64",
@@ -253,11 +128,183 @@
               "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
             },
             {
-              "path": "Saved/Validation/Candidate5/Journey/Sword-Ending-Rendered.json",
-              "sha256": "30ebd5a015d8a0147102ecd4beb5bafee580eff719568b3a0e782bcb3dc10b23"
+              "path": "Saved/Validation/Candidate5/Challenges/Challenges.json",
+              "sha256": "b4d76d33226f65cb8de98f158b59748046966539954946bd8d9b66a0239957dd"
             }
           ],
           "toolsFingerprint": "0b6110b12b33d06340bf64323b76be62d682eeda32d0adadcce8fd72f91fe7af"
+        },
+        {
+          "kind": "build",
+          "scope": "UE 编辑器模块",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "Development Editor 对应本机提交 fdf61fd，本条只覆盖编辑器模块编译及链接。",
+          "sourceFingerprint": "34e0942f93a8a9b71804f249640186c9f43fc8988547c784b6201b60082a0d63",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development Editor",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
+            },
+            {
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            }
+          ]
+        },
+        {
+          "kind": "native",
+          "scope": "引导与存档",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "候选 6。新手引导、蓝图、代际交易、航图、旧格式导入、损坏保护用例通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
+          "sourceFingerprint": "34e0942f93a8a9b71804f249640186c9f43fc8988547c784b6201b60082a0d63",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development Editor",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
+            },
+            {
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Native-Candidate6/MCP-Editor.json",
+              "sha256": "d0a4685be2b1b2e3d88112921f7b91383bab6dd1259a6373d5ff6edc0bc3687b"
+            }
+          ],
+          "toolsFingerprint": "41d2f6625d1bef8ef97642a727468d3cee3831ce0524eb4a40df2ff31ee47bbb"
+        },
+        {
+          "kind": "flow",
+          "scope": "新档、首区、失败和回营",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "剑士 1080p 69 项，包括救援。枪手 1366×768 低画质先撤回再战，70 项，包括不同冒险编号和钱包。含注入清场。",
+          "sourceFingerprint": "34e0942f93a8a9b71804f249640186c9f43fc8988547c784b6201b60082a0d63",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Continue-Rendered-1920x1080.json",
+              "sha256": "626ea6c404f6ae621a35acf251bc90282d54873e75d4560591fa6a6535425f1c"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Gunner-Return-Rendered-1366x768-Low.json",
+              "sha256": "85bb54f9afe714750a18b36155bc9ea123532135235370ac10d026c961c6716e"
+            }
+          ],
+          "toolsFingerprint": "41d2f6625d1bef8ef97642a727468d3cee3831ce0524eb4a40df2ff31ee47bbb"
+        },
+        {
+          "kind": "flow",
+          "scope": "三楔、结局与档案",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "剑士 112 项、枪手 114 项。注入清场，实测长按、三楔、片尾、首胜、收藏及航图步进和焦点恢复。",
+          "sourceFingerprint": "34e0942f93a8a9b71804f249640186c9f43fc8988547c784b6201b60082a0d63",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Ending-Rendered.json",
+              "sha256": "7d9dce16059108f451247ea2eac245b35c4279e08a00853994893c0ff41a9c16"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Gunner-Ending-Rendered-1600x900.json",
+              "sha256": "ee8c1112dd4fd1ec0ea2bf548848450782fb8380d27aaa120f159093504f89d1"
+            }
+          ],
+          "toolsFingerprint": "41d2f6625d1bef8ef97642a727468d3cee3831ce0524eb4a40df2ff31ee47bbb"
+        },
+        {
+          "kind": "flow",
+          "scope": "两职业跨进程恢复",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "每个职业 6 个独立进程，69 项检查。含注入和实际保存、重启、重试、跨档对照。",
+          "sourceFingerprint": "34e0942f93a8a9b71804f249640186c9f43fc8988547c784b6201b60082a0d63",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Recovery/Sword/Recovery.json",
+              "sha256": "97490cb958033a92a8b40099afa5dc028f75366261abf25e7f913f1f59cc5d2b"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Recovery/Gunner/Recovery.json",
+              "sha256": "dbf2106a79f38d04c5c6957c96668c41184d892d8fd87adbb69f035275d301db"
+            }
+          ],
+          "toolsFingerprint": "41d2f6625d1bef8ef97642a727468d3cee3831ce0524eb4a40df2ff31ee47bbb"
         }
       ]
     },
@@ -301,7 +348,16 @@
         "Source/TP_ThirdPerson/RogueliteSpringArm.h",
         "Source/TP_ThirdPerson/RogueliteEnemySignals.h",
         "Source/TP_ThirdPerson/RogueliteEffectPool.cpp",
-        "Source/TP_ThirdPerson/RogueliteEffectPool.h"
+        "Source/TP_ThirdPerson/RogueliteEffectPool.h",
+        "Source/TP_ThirdPerson/RogueliteSettingSamples.h",
+        "Source/TP_ThirdPerson/RogueliteOptions.cpp",
+        "Source/TP_ThirdPerson/RogueliteMenus.cpp",
+        "Source/TP_ThirdPerson/RogueliteSlate.cpp",
+        "Source/TP_ThirdPerson/RogueliteFirstMove.h",
+        "Source/TP_ThirdPerson/RogueliteEnemyPractice.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeFeedback.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeEffects.cpp",
+        "Source/TP_ThirdPerson/RogueliteBuildMenu.cpp"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteCombatVerification.cpp",
@@ -334,12 +390,20 @@
         "Source/TP_ThirdPerson/RogueliteJourneyInput.h",
         "Source/TP_ThirdPerson/RogueliteJourneyInputDevice.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp",
-        "Scripts/VerifyManual.ps1"
+        "Scripts/VerifyManual.ps1",
+        "Source/TP_ThirdPerson/RogueliteInterfaceAudit.cpp",
+        "Source/TP_ThirdPerson/RogueliteInterfaceAudit.h",
+        "Scripts/VerifyInterface.ps1",
+        "Source/TP_ThirdPerson/RogueliteJourneyVerification.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourneyVerification.h",
+        "Scripts/VerifyJourney.ps1",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeTests.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourneyInputBranch.cpp"
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "e5cb2fd8109ddb7d914a24f73b18febd59919f79",
-        "fingerprint": "00dcab900decfa7601015850052772e748123ce3d2c845f96899d2eb63190625"
+        "commit": "33b8971ad35b51953c7527b706532e8e4c74b4e4",
+        "fingerprint": "e42b943af5f502abb9bc02c7d302100ec366566c79086c72ff48a211f82bbcf3"
       },
       "checks": [
         {
@@ -421,8 +485,8 @@
           "scope": "UE 编辑器模块",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "Development Editor 对应本机提交 e5cb2fd，本条只覆盖编辑器模块编译及链接。",
-          "sourceFingerprint": "00dcab900decfa7601015850052772e748123ce3d2c845f96899d2eb63190625",
+          "summary": "Development Editor 对应本机提交 fdf61fd，本条只覆盖编辑器模块编译及链接。",
+          "sourceFingerprint": "049b60078bbcf2c608406708d6064abc5e9ddb2c74900e3f0220f67bde49feaa",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -431,16 +495,16 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             }
           ]
         },
@@ -449,8 +513,8 @@
           "scope": "战斗能力与武器",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "候选 5。技能、职业考验、武器、回路、开箱与换弹、破盾动作对照等原生测试通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
-          "sourceFingerprint": "00dcab900decfa7601015850052772e748123ce3d2c845f96899d2eb63190625",
+          "summary": "候选 6。技能、职业考验、武器、回路、开箱与换弹、破盾动作对照等原生测试通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
+          "sourceFingerprint": "049b60078bbcf2c608406708d6064abc5e9ddb2c74900e3f0220f67bde49feaa",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -459,23 +523,23 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Native-Candidate5/MCP-Editor.json",
-              "sha256": "402afe351027b224fe00189da2d61e2347447fc06198d2da87784842b7c1c277"
+              "path": "Saved/Validation/Native-Candidate6/MCP-Editor.json",
+              "sha256": "d0a4685be2b1b2e3d88112921f7b91383bab6dd1259a6373d5ff6edc0bc3687b"
             }
           ],
-          "toolsFingerprint": "22e51e8b79a448f3dac3b2921d131d1bc4cd28b1ce6ca9a60a1c466307a65fd3"
+          "toolsFingerprint": "e1b34cec7da1fbf3f1af1747a63c420b7fea7ccc0c7c45c8cc9556e5bafe7541"
         },
         {
           "kind": "flow",
@@ -483,7 +547,7 @@
           "state": "verified",
           "checkedAt": "2026-12-18",
           "summary": "60 帧上限，模拟战斗场景，36 项通过。",
-          "sourceFingerprint": "00dcab900decfa7601015850052772e748123ce3d2c845f96899d2eb63190625",
+          "sourceFingerprint": "049b60078bbcf2c608406708d6064abc5e9ddb2c74900e3f0220f67bde49feaa",
           "environment": {
             "platform": "Win64",
             "configuration": "Development",
@@ -492,23 +556,23 @@
           },
           "artifact": {
             "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "5600d0bf55543f146f51de992a91c8c40fb7c6d64c5366e07fac564a065c6134"
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Build.json",
-              "sha256": "a738653074b6670ac6661643274e0ffb655ba8e4d12321e37bc4dcf8467ccc86"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
             },
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Candidate5/Manual/Manual-60-Headless.json",
-              "sha256": "ba9d63934c14358deafa41a4ff68162ac4e3a68d21dfae2e0efb7a5ff4f8234c"
+              "path": "Saved/Validation/Candidate6/Manual/Manual-60-Headless.json",
+              "sha256": "54cd5ece5506ef0e8b7115d101ab915b4b5a54f9a2ce834a51e08ebb1f358cdd"
             }
           ],
-          "toolsFingerprint": "22e51e8b79a448f3dac3b2921d131d1bc4cd28b1ce6ca9a60a1c466307a65fd3"
+          "toolsFingerprint": "e1b34cec7da1fbf3f1af1747a63c420b7fea7ccc0c7c45c8cc9556e5bafe7541"
         },
         {
           "kind": "flow",
@@ -516,7 +580,7 @@
           "state": "verified",
           "checkedAt": "2026-12-18",
           "summary": "30、60、120 帧上限，每组 9 个距离场景。无阻挡场景水平距离极差 0 厘米。",
-          "sourceFingerprint": "00dcab900decfa7601015850052772e748123ce3d2c845f96899d2eb63190625",
+          "sourceFingerprint": "049b60078bbcf2c608406708d6064abc5e9ddb2c74900e3f0220f67bde49feaa",
           "environment": {
             "platform": "Win64",
             "configuration": "Development",
@@ -525,39 +589,39 @@
           },
           "artifact": {
             "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "5600d0bf55543f146f51de992a91c8c40fb7c6d64c5366e07fac564a065c6134"
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Build.json",
-              "sha256": "a738653074b6670ac6661643274e0ffb655ba8e4d12321e37bc4dcf8467ccc86"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
             },
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Candidate5/Dash/Summary.json",
-              "sha256": "133920e537c9b81120efd6bded2bc72c269603dfcdc201d4b911aa1efa1d503f"
+              "path": "Saved/Validation/Candidate6/Dash/Summary.json",
+              "sha256": "500787ef83fe720e70e2f457b23157c95f09b1684f3b183f66b91f0a101e4461"
             },
             {
-              "path": "Saved/Validation/Candidate5/Dash/Results.csv",
-              "sha256": "0378ba6f810b385056456e025046c958537d58d2eeecd5cb2157c2c426038b9d"
+              "path": "Saved/Validation/Candidate6/Dash/Results.csv",
+              "sha256": "8733d09a51f0d66ee0e1e0e6a1061a2c818995c96696f4644fd0f96d6a3aad7b"
             },
             {
-              "path": "Saved/Validation/Candidate5/Dash/Distances.csv",
-              "sha256": "afef6b87a5a2df4fba6e2f091a56330fc2a37506ebf3bf79dc2524d1c02eb9e2"
+              "path": "Saved/Validation/Candidate6/Dash/Distances.csv",
+              "sha256": "8ec6a9b272eec7936a2daccedd75c2b295631775b606c75a7e2708ad0451b49b"
             }
           ],
-          "toolsFingerprint": "22e51e8b79a448f3dac3b2921d131d1bc4cd28b1ce6ca9a60a1c466307a65fd3"
+          "toolsFingerprint": "e1b34cec7da1fbf3f1af1747a63c420b7fea7ccc0c7c45c8cc9556e5bafe7541"
         },
         {
           "kind": "input",
           "scope": "枪手手柄从首次设置到片尾",
-          "state": "failed",
+          "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "模拟手柄，60 帧上限。首次设置、选择职业和行走通过，右摇杆转镜没有生效，营地靶场超时，尚未出发。",
-          "sourceFingerprint": "00dcab900decfa7601015850052772e748123ce3d2c845f96899d2eb63190625",
+          "summary": "60 帧上限，模拟手柄从新档设置、营地训练到回营重新读档，776.56 秒，212 击败、13 箱、三楔，36 次技能、6 次爆发，首胜 1 条，鼠标轴输入 0。测试驱动读取世界状态。",
+          "sourceFingerprint": "049b60078bbcf2c608406708d6064abc5e9ddb2c74900e3f0220f67bde49feaa",
           "environment": {
             "platform": "Win64",
             "configuration": "Development",
@@ -566,23 +630,56 @@
           },
           "artifact": {
             "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "5600d0bf55543f146f51de992a91c8c40fb7c6d64c5366e07fac564a065c6134"
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Build.json",
-              "sha256": "a738653074b6670ac6661643274e0ffb655ba8e4d12321e37bc4dcf8467ccc86"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
             },
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Candidate5/Campaign/Input-441-Gunner-Headless-Full-PadInput-Abilities-Detour-60fps-Defensive.json",
-              "sha256": "e9db59b54aba6f8bd7d59245dc3f8eb83d3efd9a20106d916f414ba40261137c"
+              "path": "Saved/Validation/Candidate6/Campaign/Input-441-Gunner-Headless-Full-PadInput-Abilities-Detour-60fps-Defensive.json",
+              "sha256": "41fddd5ac0755deeae9a85411c86780e12fa96387d78f991c4ff16c8df6040f9"
             }
           ],
-          "toolsFingerprint": "22e51e8b79a448f3dac3b2921d131d1bc4cd28b1ce6ca9a60a1c466307a65fd3"
+          "toolsFingerprint": "e1b34cec7da1fbf3f1af1747a63c420b7fea7ccc0c7c45c8cc9556e5bafe7541"
+        },
+        {
+          "kind": "input",
+          "scope": "剑士键鼠从首次设置到片尾",
+          "state": "failed",
+          "checkedAt": "2026-12-18",
+          "summary": "模拟键鼠，60 帧上限，1220.33 秒，211 击败、13 箱，已锁三楔，终局被身后远端圆震击败，结算 +90 已保存。未通关。",
+          "sourceFingerprint": "049b60078bbcf2c608406708d6064abc5e9ddb2c74900e3f0220f67bde49feaa",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Input-441-Sword-Headless-Full-JourneyInput-Abilities-Detour-60fps-Defensive.json",
+              "sha256": "c0ccd44c5baa4b32adb8b1736773356be329cd8646882f5a3d344b46281fcabc"
+            }
+          ],
+          "toolsFingerprint": "e1b34cec7da1fbf3f1af1747a63c420b7fea7ccc0c7c45c8cc9556e5bafe7541"
         }
       ]
     },
@@ -622,7 +719,8 @@
         "Content/Roguelite/V7/M_RegionSky.uasset",
         "Source/TP_ThirdPerson/RogueliteRegionProps.cpp",
         "Source/TP_ThirdPerson/RogueliteOutpost.cpp",
-        "Source/TP_ThirdPerson/RogueliteOutpostYard.cpp"
+        "Source/TP_ThirdPerson/RogueliteOutpostYard.cpp",
+        "Source/TP_ThirdPerson/RogueliteOutpostRoads.cpp"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteRegionVerification.cpp",
@@ -653,66 +751,22 @@
         "Source/TP_ThirdPerson/RogueliteJourneyInput.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyInput.h",
         "Source/TP_ThirdPerson/RogueliteJourneyInputDevice.cpp",
-        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp"
+        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourneyInputBranch.cpp"
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "e5cb2fd8109ddb7d914a24f73b18febd59919f79",
-        "fingerprint": "d32aea3451aad6775909a07fe9e4946da4a32b4d5e3a387805a35f3b22d71b4f"
+        "commit": "33b8971ad35b51953c7527b706532e8e4c74b4e4",
+        "fingerprint": "87db2fa2eb975fd2a21cede382ba5bfb256492650543e7533a5cf6ae827cdb6a"
       },
       "checks": [
-        {
-          "kind": "flow",
-          "scope": "布局、战役、事件与驿站",
-          "state": "verified",
-          "checkedAt": "2026-12-18",
-          "summary": "普通和强制回退各 300 图。剑士与枪手注入战役 642、643 项，各含 18 箱与 4 首领。九事件、三驿站分别 291、292 项。枪手渲染图 48 张中有一张事件相机被挡。",
-          "sourceFingerprint": "fd172addfe596f4650ebd4b508f0dd1319a705f81b6037646a4f7659aac7bc0c",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "4a2c0c79a46062f4180afe8a42be9bb90562cb47be285311c1d3501b960c83cb"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Build.json",
-              "sha256": "8ca063576791b19674d6dbbfc38eed97b963fde3d4c3b4beb707749d16a842f4"
-            },
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Execution-Inputs.json",
-              "sha256": "88c25aea57f8493631a4430dce15cc1667c64cd7cb2367a594421a20117c407c"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Campaign-441-Sword-Headless-Region.json",
-              "sha256": "26344e57b92faf29776f519b2f6532c36e65d1352c7ad4f7bc163d8930d612d6"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Campaign-441-Gunner-Headless-Region.json",
-              "sha256": "944ee99ed6839f478fc28c37da2237541c6b33545bcc556ce51e7df04f492bf4"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Campaign-441-Sword-Headless-Events.json",
-              "sha256": "172f5f167e1965ab9b7c4e94fdc379e8df29bd416ad9aa3555fa7feee8ef2edc"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Campaign-441-Gunner-Rendered-Events.json",
-              "sha256": "e618ad3ede5efa8e17d93b506296f4045d8086c4bc2dae239354efb6024603d0"
-            }
-          ],
-          "toolsFingerprint": "f5871acaf2da4c15ee6a7917f2156bb8bc0e45b19f7722f0b3d7f3cad379f3f5"
-        },
         {
           "kind": "build",
           "scope": "UE 编辑器模块",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "Development Editor 对应本机提交 e5cb2fd，本条只覆盖编辑器模块编译及链接。",
-          "sourceFingerprint": "d32aea3451aad6775909a07fe9e4946da4a32b4d5e3a387805a35f3b22d71b4f",
+          "summary": "Development Editor 对应本机提交 fdf61fd，本条只覆盖编辑器模块编译及链接。",
+          "sourceFingerprint": "7f1958064f61a7b5efa63eb54c520d3efcc42e3d8eb413c50fece9fa9cea5c34",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -721,16 +775,16 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             }
           ]
         },
@@ -739,8 +793,8 @@
           "scope": "地牢规则与净空",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "候选 5。图生成、场景净空、波次与门禁、恢复规则通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
-          "sourceFingerprint": "d32aea3451aad6775909a07fe9e4946da4a32b4d5e3a387805a35f3b22d71b4f",
+          "summary": "候选 6。图生成、场景净空、波次与门禁、恢复规则通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
+          "sourceFingerprint": "7f1958064f61a7b5efa63eb54c520d3efcc42e3d8eb413c50fece9fa9cea5c34",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -749,23 +803,72 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Native-Candidate5/MCP-Editor.json",
-              "sha256": "402afe351027b224fe00189da2d61e2347447fc06198d2da87784842b7c1c277"
+              "path": "Saved/Validation/Native-Candidate6/MCP-Editor.json",
+              "sha256": "d0a4685be2b1b2e3d88112921f7b91383bab6dd1259a6373d5ff6edc0bc3687b"
             }
           ],
-          "toolsFingerprint": "b0a47fd718f883f17285a6e7b0899851e5bc7a942ff073e66333c1177034a664"
+          "toolsFingerprint": "82d0c50b95c496377f854c8d730f0fb82e89ee2a78a3b8db18835b7b04e11874"
+        },
+        {
+          "kind": "flow",
+          "scope": "布局、战役、事件与驿站",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "普通和强制回退各 300 图。剑士与枪手注入战役 669、670 项，各含 18 箱与 4 首领。九事件、三驿站 325、327 项。枪手渲染图 48 张，第 15 张记录员与事件指示已分开。",
+          "sourceFingerprint": "7f1958064f61a7b5efa63eb54c520d3efcc42e3d8eb413c50fece9fa9cea5c34",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Campaign-441-Sword-Headless-Region.json",
+              "sha256": "dbfd9d83f02294f733f4d64230b9f75a1512759f5bcea8116d0cf06e8169142b"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Campaign-441-Gunner-Headless-Region.json",
+              "sha256": "defc9f1acc41497ffd68086e73c4219695fb88fb48ee52592a27f52bebf57329"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Campaign-441-Sword-Headless-Events.json",
+              "sha256": "97b3360ceeab10712433b3bd3841fd05edf204627aff45cabf4e88660bf07156"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Campaign-441-Gunner-Rendered-Events.json",
+              "sha256": "a8331f98036ea714e553b160ae04c02371c506fec12c7e12d4b82afe2b887e75"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Campaign-441-Gunner-Rendered-Events-Images/floor-1-room-9-scene-15-event.png",
+              "sha256": "0e9b2bdf705bcea084fc1e5d43c18b98706c6f9726fdab324b7df4001de99d0f"
+            }
+          ],
+          "toolsFingerprint": "82d0c50b95c496377f854c8d730f0fb82e89ee2a78a3b8db18835b7b04e11874"
         }
       ]
     },
@@ -805,7 +908,12 @@
         "Content/Roguelite/Materials/M_OutpostVoxel.uasset",
         "Source/TP_ThirdPerson/RogueliteEnemySignals.h",
         "Source/TP_ThirdPerson/RogueliteEffectPool.cpp",
-        "Source/TP_ThirdPerson/RogueliteEffectPool.h"
+        "Source/TP_ThirdPerson/RogueliteEffectPool.h",
+        "Source/TP_ThirdPerson/RogueliteEnemyPractice.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeFeedback.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeEffects.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourney.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourney.h"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteEnemyTuningTests.cpp",
@@ -833,58 +941,23 @@
         "Source/TP_ThirdPerson/RogueliteJourneyInput.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyInput.h",
         "Source/TP_ThirdPerson/RogueliteJourneyInputDevice.cpp",
-        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp"
+        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeTests.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourneyInputBranch.cpp"
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "e5cb2fd8109ddb7d914a24f73b18febd59919f79",
-        "fingerprint": "3c8e9443a7168ff5ca412df61b8c3ad7fee714e448505086cfe9222b2af6e674"
+        "commit": "33b8971ad35b51953c7527b706532e8e4c74b4e4",
+        "fingerprint": "63b40e0a05495dd090d988bd0617b735ddb72053de0d75fbf85e970f4d384d7a"
       },
       "checks": [
-        {
-          "kind": "flow",
-          "scope": "敌人和熔炉飞行专项",
-          "state": "verified",
-          "checkedAt": "2026-12-18",
-          "summary": "敌人注入 52 项，熔炉飞行专项 6 项。",
-          "sourceFingerprint": "53ea0a8244c5232c190ca514f3965d92cd8d83278863cb49c9a4f217794003b5",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "4a2c0c79a46062f4180afe8a42be9bb90562cb47be285311c1d3501b960c83cb"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Build.json",
-              "sha256": "8ca063576791b19674d6dbbfc38eed97b963fde3d4c3b4beb707749d16a842f4"
-            },
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Execution-Inputs.json",
-              "sha256": "88c25aea57f8493631a4430dce15cc1667c64cd7cb2367a594421a20117c407c"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Enemies-441-Sword-Headless.json",
-              "sha256": "d8bea9b9593d6e41f5a2928c512d807ae93b5711081b3a0d69ea59a41d81c631"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Enemies-441-Sword-Headless-FlightFurnace.json",
-              "sha256": "4214398011c6e68faf5392c7b37fa36fbaba3fcb4151b6c5c38cb3e7c9389408"
-            }
-          ],
-          "toolsFingerprint": "5c26a18b3b593130f5cd7a882e673c4dfe6640bbb26d0f718de0252132116ad8"
-        },
         {
           "kind": "build",
           "scope": "UE 编辑器模块",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "Development Editor 对应本机提交 e5cb2fd，本条只覆盖编辑器模块编译及链接。",
-          "sourceFingerprint": "3c8e9443a7168ff5ca412df61b8c3ad7fee714e448505086cfe9222b2af6e674",
+          "summary": "Development Editor 对应本机提交 fdf61fd，本条只覆盖编辑器模块编译及链接。",
+          "sourceFingerprint": "a90f50317c9bad4524260201e3d8166e1c8a4fee346646146437406b6755834c",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -893,16 +966,16 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             }
           ]
         },
@@ -911,8 +984,8 @@
           "scope": "战斗规则与信号辨识",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "候选 5。敌人配置、战斗规则、特效复用、飞行时序、房间压力、预警配色通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
-          "sourceFingerprint": "3c8e9443a7168ff5ca412df61b8c3ad7fee714e448505086cfe9222b2af6e674",
+          "summary": "候选 6。敌人配置、战斗规则、特效复用、飞行时序、房间压力、预警配色通过。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
+          "sourceFingerprint": "a90f50317c9bad4524260201e3d8166e1c8a4fee346646146437406b6755834c",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -921,23 +994,97 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Native-Candidate5/MCP-Editor.json",
-              "sha256": "402afe351027b224fe00189da2d61e2347447fc06198d2da87784842b7c1c277"
+              "path": "Saved/Validation/Native-Candidate6/MCP-Editor.json",
+              "sha256": "d0a4685be2b1b2e3d88112921f7b91383bab6dd1259a6373d5ff6edc0bc3687b"
             }
           ],
-          "toolsFingerprint": "449e6d3a3c53b15c4224eb9923b20b7530cb3ed0306ca8759997425577f3f0ea"
+          "toolsFingerprint": "d0cee6c769f4b6a2f754e39be168ab65b2af403a8520643d68ae6067e50972a6"
+        },
+        {
+          "kind": "flow",
+          "scope": "敌人和熔炉飞行专项",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "普通与精英敌人注入 52 项，熔炉飞行 6 项。",
+          "sourceFingerprint": "a90f50317c9bad4524260201e3d8166e1c8a4fee346646146437406b6755834c",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Enemies-441-Sword-Headless.json",
+              "sha256": "79d97f79143d1d73667f2a60ac882528478597fccbad8bba6a1c70a8d9656eb5"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Enemies-441-Sword-Headless-FlightFurnace.json",
+              "sha256": "3ebcba1ed8c6a00bbaa946281913948f4ba2abbb9e7b686004d2e1812d88c81b"
+            }
+          ],
+          "toolsFingerprint": "d0cee6c769f4b6a2f754e39be168ab65b2af403a8520643d68ae6067e50972a6"
+        },
+        {
+          "kind": "flow",
+          "scope": "极限场景威胁调度",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "同一 210 秒注入。301 次起手、233 次释放，等待 P95 为 0.986 秒，最长 2.276 秒。危险峰值 5 点，无超预算。该项不判定帧时间是否达标。",
+          "sourceFingerprint": "a90f50317c9bad4524260201e3d8166e1c8a4fee346646146437406b6755834c",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6-SoloStress/Summary.json",
+              "sha256": "db02c4fee48dbff9fa544fa4d5258944d8c94a2b1ccfe0a84911d7932d93f420"
+            },
+            {
+              "path": "Saved/Validation/Candidate6-SoloStress/stress.csv",
+              "sha256": "3d849496f8e92e8d79df9370eaccba0447d435f153bdaef6f5319b92bc5c8394"
+            }
+          ],
+          "toolsFingerprint": "d0cee6c769f4b6a2f754e39be168ab65b2af403a8520643d68ae6067e50972a6"
         }
       ]
     },
@@ -971,7 +1118,8 @@
         "Source/TP_ThirdPerson/RogueliteBuildMenu.cpp",
         "Source/TP_ThirdPerson/RogueliteSurveyStamps.h",
         "Source/TP_ThirdPerson/RogueliteSlate.cpp",
-        "Source/TP_ThirdPerson/RogueliteFrontEnd.h"
+        "Source/TP_ThirdPerson/RogueliteFrontEnd.h",
+        "Source/TP_ThirdPerson/RogueliteFirstMove.h"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteRouteVerification.cpp",
@@ -1004,58 +1152,22 @@
         "Source/TP_ThirdPerson/RogueliteJourneyInput.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyInput.h",
         "Source/TP_ThirdPerson/RogueliteJourneyInputDevice.cpp",
-        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp"
+        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourneyInputBranch.cpp"
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "e5cb2fd8109ddb7d914a24f73b18febd59919f79",
-        "fingerprint": "4bf78929374943526ac26659e811fa7ec7f88ba74aa171a49d80f05de76394b7"
+        "commit": "33b8971ad35b51953c7527b706532e8e4c74b4e4",
+        "fingerprint": "db8970515b7f8fe3541a3a4512080f824a9524d386c73fc92cb5aa147fb2837d"
       },
       "checks": [
-        {
-          "kind": "flow",
-          "scope": "武器与路线奖励",
-          "state": "verified",
-          "checkedAt": "2026-12-18",
-          "summary": "Windows 渲染武器专项与无渲染路线专项正常退出，零断言失败。",
-          "sourceFingerprint": "fddfee9e1a116d700d27c95688696fb68c7545bf981ec289a7c06be937a9f60d",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "4a2c0c79a46062f4180afe8a42be9bb90562cb47be285311c1d3501b960c83cb"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Build.json",
-              "sha256": "8ca063576791b19674d6dbbfc38eed97b963fde3d4c3b4beb707749d16a842f4"
-            },
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Execution-Inputs.json",
-              "sha256": "88c25aea57f8493631a4430dce15cc1667c64cd7cb2367a594421a20117c407c"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Weapons-441-Sword-Rendered.json",
-              "sha256": "e1afd13d742e272bdb97e90af1d4e21859e9cf49f13d6d7cc6551e84a7029f14"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Campaign/Routes-441-Sword-Headless.json",
-              "sha256": "9c803dcdfd3da6884563afc2e1097946afbd37af087440f9f389c4e49ef0082c"
-            }
-          ],
-          "toolsFingerprint": "6afdc8fbd81e34a4ceb2d644d40bb94f89f3430206692fc78ea00768c46f0f61"
-        },
         {
           "kind": "build",
           "scope": "UE 编辑器模块",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "Development Editor 对应本机提交 e5cb2fd，本条只覆盖编辑器模块编译及链接。",
-          "sourceFingerprint": "4bf78929374943526ac26659e811fa7ec7f88ba74aa171a49d80f05de76394b7",
+          "summary": "Development Editor 对应本机提交 fdf61fd，本条只覆盖编辑器模块编译及链接。",
+          "sourceFingerprint": "a76633f9ebc1593d65ab6a42ad2d72fe0964b61e5eb38b10ae8a35ff66661b01",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -1064,16 +1176,16 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             }
           ]
         },
@@ -1082,8 +1194,8 @@
           "scope": "路线与奖励配置",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "候选 5。路线数据、回路、武器、奖励和蓝图检查通过，核对 12 行路线和 6 个网格。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
-          "sourceFingerprint": "4bf78929374943526ac26659e811fa7ec7f88ba74aa171a49d80f05de76394b7",
+          "summary": "候选 6。路线数据、回路、武器、奖励和蓝图检查通过，核对 12 行路线和 6 个网格。同一轮 21 项游戏测试通过。编辑器启动另有结构化日志与两项 UnifiedError 文本测试报错，同引擎空项目也复现。",
+          "sourceFingerprint": "a76633f9ebc1593d65ab6a42ad2d72fe0964b61e5eb38b10ae8a35ff66661b01",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -1092,23 +1204,60 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Native-Candidate5/MCP-Editor.json",
-              "sha256": "402afe351027b224fe00189da2d61e2347447fc06198d2da87784842b7c1c277"
+              "path": "Saved/Validation/Native-Candidate6/MCP-Editor.json",
+              "sha256": "d0a4685be2b1b2e3d88112921f7b91383bab6dd1259a6373d5ff6edc0bc3687b"
             }
           ],
-          "toolsFingerprint": "8a5bb57447494b06c3075e9b93910efb16950b9d2d87886f41ca72e53688d26b"
+          "toolsFingerprint": "f828fc7606e6bdc24b189840c6d16970b0fa653fba1191309a52aa1b2912fd6e"
+        },
+        {
+          "kind": "flow",
+          "scope": "武器与路线奖励",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "Windows 渲染武器与无渲染路线正常退出，零断言失败。",
+          "sourceFingerprint": "a76633f9ebc1593d65ab6a42ad2d72fe0964b61e5eb38b10ae8a35ff66661b01",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Weapons-441-Sword-Rendered.json",
+              "sha256": "0a516b8f2d46581484c7e1b8d46dc296b104b22c66fdcb824cc0a04868352b7d"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Campaign/Routes-441-Sword-Headless.json",
+              "sha256": "c46a2a5d5432e2de92656ad1b1507b187054cd63f4dbc5f86d258c32a22b5af0"
+            }
+          ],
+          "toolsFingerprint": "f828fc7606e6bdc24b189840c6d16970b0fa653fba1191309a52aa1b2912fd6e"
         }
       ]
     },
@@ -1187,7 +1336,12 @@
         "Source/TP_ThirdPerson/RogueliteRouteBook.h",
         "Source/TP_ThirdPerson/RogueliteEffectPool.cpp",
         "Source/TP_ThirdPerson/RogueliteEffectPool.h",
-        "Source/TP_ThirdPerson/RogueliteRegionProps.cpp"
+        "Source/TP_ThirdPerson/RogueliteRegionProps.cpp",
+        "Source/TP_ThirdPerson/RogueliteSettingSamples.h",
+        "Source/TP_ThirdPerson/RogueliteFirstMove.h",
+        "Source/TP_ThirdPerson/RogueliteEnemyPractice.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeFeedback.cpp",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeEffects.cpp"
       ],
       "tools": [
         "Source/TP_ThirdPerson/RogueliteFeelVerification.cpp",
@@ -1211,51 +1365,19 @@
         "Source/TP_ThirdPerson/RogueliteJourneyInput.cpp",
         "Source/TP_ThirdPerson/RogueliteJourneyInput.h",
         "Source/TP_ThirdPerson/RogueliteJourneyInputDevice.cpp",
-        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp"
+        "Source/TP_ThirdPerson/RogueliteJourneyInputStages.cpp",
+        "Source/TP_ThirdPerson/RogueliteInterfaceAudit.cpp",
+        "Source/TP_ThirdPerson/RogueliteInterfaceAudit.h",
+        "Scripts/VerifyInterface.ps1",
+        "Source/TP_ThirdPerson/RogueliteEnemyPracticeTests.cpp",
+        "Source/TP_ThirdPerson/RogueliteJourneyInputBranch.cpp"
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "e5cb2fd8109ddb7d914a24f73b18febd59919f79",
-        "fingerprint": "fd8b74b429e88a2b78f437999b06247b8dcd5d1d822c6b1ce0ee41d8de71fd52"
+        "commit": "33b8971ad35b51953c7527b706532e8e4c74b4e4",
+        "fingerprint": "18fe137c07d172b7597707edb3d2e324342d6cc47acf8990ab524cf1bfc36585"
       },
       "checks": [
-        {
-          "kind": "flow",
-          "scope": "游戏混音总线",
-          "state": "verified",
-          "checkedAt": "2026-12-18",
-          "summary": "七个主题、九段过渡与声道、静音和削波检测通过，峰值 −15.33 dB。未验证外放设备。",
-          "sourceFingerprint": "981ed804caf22116451f08a177c74f25bef715e65a4ed9154fc22da0479feedb",
-          "environment": {
-            "platform": "Win64",
-            "configuration": "Development",
-            "machine": "BLACKHOLE",
-            "engine": "5.8.3-58210709"
-          },
-          "artifact": {
-            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "4a2c0c79a46062f4180afe8a42be9bb90562cb47be285311c1d3501b960c83cb"
-          },
-          "evidence": [
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Build.json",
-              "sha256": "8ca063576791b19674d6dbbfc38eed97b963fde3d4c3b4beb707749d16a842f4"
-            },
-            {
-              "path": "Saved/Validation/Windows-Development-20261218-125010-960-6140/Execution-Inputs.json",
-              "sha256": "88c25aea57f8493631a4430dce15cc1667c64cd7cb2367a594421a20117c407c"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Audio/Process.json",
-              "sha256": "a083d1b51363f947e0fa0eb5a75f06879dd2e0f2180616dc17349ec0145e1c65"
-            },
-            {
-              "path": "Saved/Validation/Candidate4/Audio/Measurements.json",
-              "sha256": "7c06ea1b8ecf0aef2b9f716acef845b707f6e181a0e1cb12917ecf305cd3115e"
-            }
-          ],
-          "toolsFingerprint": "c66a0cb8c1a53f22f73e72fad539abcdba6a748880a040bbf1b89b2a810ea770"
-        },
         {
           "kind": "flow",
           "scope": "四场景遥测与预警采集",
@@ -1302,8 +1424,8 @@
           "scope": "UE 编辑器模块",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "Development Editor 对应本机提交 e5cb2fd，本条只覆盖编辑器模块编译及链接。",
-          "sourceFingerprint": "fd8b74b429e88a2b78f437999b06247b8dcd5d1d822c6b1ce0ee41d8de71fd52",
+          "summary": "Development Editor 对应本机提交 fdf61fd，本条只覆盖编辑器模块编译及链接。",
+          "sourceFingerprint": "162a1b78ddd3dc35021f8d5de636477090ea1591b8bc8b713311fef0dd46ffd4",
           "environment": {
             "platform": "Win64",
             "configuration": "Development Editor",
@@ -1312,18 +1434,194 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             }
           ]
+        },
+        {
+          "kind": "flow",
+          "scope": "设置、重绑和画面回退",
+          "state": "failed",
+          "checkedAt": "2026-12-18",
+          "summary": "无渲染及三种画幅均停在音乐 60% 的浮点断言，保存值 0.599999964。重绑与首个摇杆步进通过，后续显示回退尚未运行。",
+          "sourceFingerprint": "162a1b78ddd3dc35021f8d5de636477090ea1591b8bc8b713311fef0dd46ffd4",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Interface-Logic/Interface.json",
+              "sha256": "5cbd0df8fe3d81678910911d4588d570e23c8843961fbcd34b841d5ae1abaf5e"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Interface-Base/Interface.json",
+              "sha256": "12e09080f9a490b788d5aee13fe9313767836435fc7e74853cd4c7af9a0c4234"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Interface-Wide/Interface.json",
+              "sha256": "466cbbf9303f2b940a24dd9a9d5d05d8c3337da847ccced5c8205f08181e3130"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Interface-Small/Interface.json",
+              "sha256": "30b34ec0fe30e01232adafe61a0de28b3218f55ab6f8d3d9a49587e4c5a81620"
+            }
+          ],
+          "toolsFingerprint": "c289bda903f2727bf1629dc647503d88c2ced40d39ab233f287784779f744f67"
+        },
+        {
+          "kind": "flow",
+          "scope": "片尾与撤离画面",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "复核两段救援吊索、机枢静止、水车、摘盔和归档。第三行航图仍有头盔和印章遮挡，继续调整。",
+          "sourceFingerprint": "162a1b78ddd3dc35021f8d5de636477090ea1591b8bc8b713311fef0dd46ffd4",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Ending-Rendered-Images/ending-axis.png",
+              "sha256": "3bef45fe846a61950825eaf4b041ccf19868b8f6fb1ffef1d714a394cb968192"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Ending-Rendered-Images/ending-mill.png",
+              "sha256": "7580e47aac8f5bb17f84cf9190ecb75aebd5eac9df7a20579d848f84154a0629"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Ending-Rendered-Images/ending-helm.png",
+              "sha256": "1725ceb9c0c0b228708166b8a06f6c89209a06f6b46e53939923fdf2873d934c"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Ending-Rendered-Images/ending-chart.png",
+              "sha256": "f4cf7a99ee9d23ce9af047e2975ab4fbac70b46f3a98483d5661d92b40971d04"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Ending-Rendered-Images/route-book.png",
+              "sha256": "9f7247d76f9f9a138879fe12a2ff8d879ac3179a039ccadfd4f781c2d627a82c"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Continue-Rendered-1920x1080-Images/rescue-hook.png",
+              "sha256": "c806cdb47a5c4c472f0b680847ba4ac77ef88e1eac9b16a8acedcbc43261bc63"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Journey/Sword-Continue-Rendered-1920x1080-Images/rescue-lift.png",
+              "sha256": "97cc704099d16211567fc596095033dc7e630f6382395bf2c960a706491457f4"
+            }
+          ],
+          "toolsFingerprint": "c289bda903f2727bf1629dc647503d88c2ced40d39ab233f287784779f744f67"
+        },
+        {
+          "kind": "flow",
+          "scope": "游戏混音总线",
+          "state": "verified",
+          "checkedAt": "2026-12-18",
+          "summary": "七个主题、九段过渡与声道、静音和削波检测通过，峰值 −15.30 dB。未验证外放设备。",
+          "sourceFingerprint": "162a1b78ddd3dc35021f8d5de636477090ea1591b8bc8b713311fef0dd46ffd4",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Audio/Process.json",
+              "sha256": "4b58bebab9b6a01ffd0509d980779b6047c58c09332f23a624b7ec1a8dbdfae0"
+            },
+            {
+              "path": "Saved/Validation/Candidate6/Audio/Measurements.json",
+              "sha256": "d7be91bcb75de3d0c943b6d77423fe15db36f642ff5eebc94de9e65550c2aaa3"
+            }
+          ],
+          "toolsFingerprint": "c289bda903f2727bf1629dc647503d88c2ced40d39ab233f287784779f744f67"
+        },
+        {
+          "kind": "flow",
+          "scope": "极限场景帧时间",
+          "state": "failed",
+          "checkedAt": "2026-12-18",
+          "summary": "1080p 独立运行 210 秒，16,430 帧，平均 78.234 FPS。帧时间 P95 为 17.6757 毫秒，4 帧超过 50 毫秒，未达 P95 不高于 16.67 毫秒的内部目标。独显本地显存峰值 1,341 MiB。",
+          "sourceFingerprint": "162a1b78ddd3dc35021f8d5de636477090ea1591b8bc8b713311fef0dd46ffd4",
+          "environment": {
+            "platform": "Win64",
+            "configuration": "Development",
+            "machine": "BLACKHOLE",
+            "engine": "5.8.3-58210709"
+          },
+          "artifact": {
+            "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
+          },
+          "evidence": [
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
+            },
+            {
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
+            },
+            {
+              "path": "Saved/Validation/Candidate6-SoloStress/Summary.json",
+              "sha256": "db02c4fee48dbff9fa544fa4d5258944d8c94a2b1ccfe0a84911d7932d93f420"
+            },
+            {
+              "path": "Saved/Validation/Candidate6-SoloStress/stress.csv",
+              "sha256": "3d849496f8e92e8d79df9370eaccba0447d435f153bdaef6f5319b92bc5c8394"
+            }
+          ],
+          "toolsFingerprint": "c289bda903f2727bf1629dc647503d88c2ced40d39ab233f287784779f744f67"
         }
       ]
     },
@@ -1351,7 +1649,7 @@
       ],
       "sourceReview": {
         "checkedAt": "2026-12-18",
-        "commit": "e5cb2fd8109ddb7d914a24f73b18febd59919f79",
+        "commit": "33b8971ad35b51953c7527b706532e8e4c74b4e4",
         "fingerprint": "ebb42dad70774bb8dc428eee14e2096476f70c23876f53cf6369ada0b87a863b"
       },
       "checks": [
@@ -1360,7 +1658,7 @@
           "scope": "UE 编辑器模块",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "Development Editor 对应本机提交 e5cb2fd，本条只覆盖编辑器模块编译及链接。",
+          "summary": "Development Editor 对应本机提交 fdf61fd，本条只覆盖编辑器模块编译及链接。",
           "sourceFingerprint": "ebb42dad70774bb8dc428eee14e2096476f70c23876f53cf6369ada0b87a863b",
           "environment": {
             "platform": "Win64",
@@ -1370,16 +1668,16 @@
           },
           "artifact": {
             "name": "Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll",
-            "sha256": "ada5822ff75fe2d62c488d829a011ad0698b7d5dbf4cab0226c32fdca85a3ff3"
+            "sha256": "9027d199d67df392b0e5789c31e46d75eabb92edff6685ad54eb0d81e9ea141a"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Build.json",
-              "sha256": "00c67d96f5a48ec1f9201899182d2d83ace6916c3f32b49fbd03b5a3d81c0f11"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Build.json",
+              "sha256": "bf380f440fe275e68592a01a8cf3a2d7670bf203efe5ea86750960908a430fd4"
             },
             {
-              "path": "Saved/Validation/Editor-20261218-133726-312-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Editor-20261218-135928-639-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             }
           ]
         },
@@ -1388,7 +1686,7 @@
           "scope": "Windows 运行包与清单",
           "state": "verified",
           "checkedAt": "2026-12-18",
-          "summary": "候选 5。Windows 开发包烹饪零错误、零警告，清单 51 项文件逐个核对，未覆盖上次发布的入口。",
+          "summary": "候选 6。Windows 开发包烹饪零错误、零警告，清单 51 项文件逐个核对，未覆盖上次发布的入口。",
           "sourceFingerprint": "ebb42dad70774bb8dc428eee14e2096476f70c23876f53cf6369ada0b87a863b",
           "environment": {
             "platform": "Win64",
@@ -1398,20 +1696,20 @@
           },
           "artifact": {
             "name": "UE5_RogueliteDemo/Binaries/Win64/UE5_RogueliteDemo.exe",
-            "sha256": "5600d0bf55543f146f51de992a91c8c40fb7c6d64c5366e07fac564a065c6134"
+            "sha256": "a8b2a019e78078693a449fc61eef6e3ed89909f30834343727f0a1090f453e21"
           },
           "evidence": [
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Build.json",
-              "sha256": "a738653074b6670ac6661643274e0ffb655ba8e4d12321e37bc4dcf8467ccc86"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Build.json",
+              "sha256": "d28df5c4b7111d56072b619966e1dee4d301eba16d5734e9a4d922c9d5f2be28"
             },
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Execution-Inputs.json",
-              "sha256": "dff7b420065c52c7843939ba93661401e71ed3eb10212317a42bef5eceeb0e79"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Execution-Inputs.json",
+              "sha256": "dcb311def909af51271656465c374096bcecf315ed59524141de447d2778a1c9"
             },
             {
-              "path": "Saved/Validation/Windows-Development-20261218-133734-976-27680/Integrity.json",
-              "sha256": "ad22715bca2472864d8cee1d0f483254ead5cd3bc499cb0c808e0ab80333432e"
+              "path": "Saved/Validation/Windows-Development-20261218-140413-802-6432/Integrity.json",
+              "sha256": "d389adb2c64b051105ae5a559b6a98e85502c9017583a405b2e98d759c85e904"
             }
           ]
         }
