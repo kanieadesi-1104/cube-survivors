@@ -23,13 +23,13 @@
 | [VerifyPractice.ps1](../Scripts/VerifyPractice.ps1) | 独立报告目录，用 `-Rendered -Detail` 分别检查 28 类训练对手的演练与细节。`-Gunner -Palette 2 -LowFlash` 可复查低闪烁的配色。演练无正式战斗收益 |
 | [VerifyPlayerData.ps1](../Scripts/VerifyPlayerData.ps1) | 以 `-Report` 指定新的测试目录，使用合成存档和偏好核对复制、跳过已有档位与旧代隔离，不操作真实玩家档案 |
 | [VerifyJourney.ps1](../Scripts/VerifyJourney.ps1) | 从新档开始。默认测试阵亡救援，`-ReturnAfterGuardian` 先回营再出发，`-Ending` 经三章、三楔到片尾和收藏。可用 `-Gunner`、`-LaunchEntry`、`-Rendered`、`-LowQuality`。位置和清敌含注入，奖励、交互与片尾走实际菜单 |
-| [VerifyCampaign.ps1](../Scripts/VerifyCampaign.ps1) | `Campaign/Input/Weapons/Enemies/Routes`。地图用 `-RegionAudit`，九事件和驿站用 `-EventAudit`，整局操作用 `-Suite Input -FullInput -AbilityInput -MenuKeys -DefensiveInput -Detour -Fps 60`。加入 `-Gunner` 复验枪手 |
+| [VerifyCampaign.ps1](../Scripts/VerifyCampaign.ps1) | `Campaign/Input/Weapons/Enemies/Routes`。地图用 `-RegionAudit`，房间实测用 `-TerrainAudit`，九事件和驿站用 `-EventAudit`，整局操作用 `-Suite Input -FullInput -AbilityInput -MenuKeys -DefensiveInput -Detour -Fps 60`。加入 `-Gunner` 复验枪手 |
 | [VerifyChallenges.ps1](../Scripts/VerifyChallenges.ps1) | 用旧版偏好和独立档位依次运行首胜、五级深层、三个地区、限时与两种固定构筑。十二次启动共用该测试档，清场、站位和职业考验信号含注入。可加 `-Rendered` 采图 |
 | [VerifyManual.ps1](../Scripts/VerifyManual.ps1) | 指定 `-Executable`，从布置的场景检查瞄准、切换、遮挡、暂停与失焦恢复。用 `-Fps` 与 `-Rendered` 切换条件 |
 | [VerifyInterface.ps1](../Scripts/VerifyInterface.ps1) | 指定 `-Executable`。连续两次启动检查键位交换、手柄、缩放、音量、设置保存与重置、窗口超时回退和右摇杆转向。渲染时还在实际菜单控件上分派指针事件，检查画幅偏移、职业按钮与音量微调。添加 `-Rendered -Width 1280 -Height 720` 采图，实物显示器切换需单独观察 |
 | [VerifySwordDash.ps1](../Scripts/VerifySwordDash.ps1) | `-ReportName Validation/Run001/Dash`。对照地面和空中冲刺距离、碰撞与体力。不同帧率各用独立用户目录 |
 | [VerifyRecovery.ps1](../Scripts/VerifyRecovery.ps1) | 同一职业顺序启动六次，比较每次退出前与继续后的快照哈希，覆盖战斗回退、交易、换区、重试、结算与档位隔离。清敌和移动包含注入 |
-| [VerifyExpeditionAudio.ps1](../Scripts/VerifyExpeditionAudio.ps1) | 在游戏内录制分组混音，使用 [检查脚本](../Scripts/CheckExpeditionAudio.py) 复核电平、切换、左右定位、静音与削波。未观察耳机或音箱上的听辨 |
+| [VerifyExpeditionAudio.ps1](../Scripts/VerifyExpeditionAudio.ps1) | 在游戏内录制分组混音，使用 [检查脚本](../Scripts/CheckExpeditionAudio.py) 复核电平、切换、左右定位、四种地面接触声、十八种武器形态、预警避让、静音与削波。未观察耳机或音箱上的听辨 |
 | [VerifyPressure.ps1](../Scripts/VerifyPressure.ps1) | 单独运行普通、精英、终局和极限场景。`-Capture` 保存图像，`-Report` 接受简单目录名。用 `-LowQuality`、`-Palette 1`、`-Palette 2 -LowFlash` 对照画质与辅助，核对实际设置、帧时间、有效对象、危险节奏和材质回退 |
 | [VerifyWindows.ps1](../Scripts/VerifyWindows.ps1) | 对照构建报告与随包清单逐文件校验，未列出的文件、缺失、重复或哈希变化均报告失败。保留原包的流程见[开发指南](development.md#本地替换与完整性) |
 | [VerifyBuildMatrix.ps1](../Scripts/VerifyBuildMatrix.ps1) | 路线和构筑组合回归 |
@@ -50,8 +50,13 @@
 种子 441 的 `-JourneyInput` 或 `-PadInput` 可加 `-BranchInput`。它会在首区从第二间主路房实走精英支路，领取记录员的 20 金、在驿站购物，再往返检查奖励、余额和已售罄状态。脚本检查 `BRANCH_INPUT COMPLETE`、战役 13 箱与最终回营。与 `-Detour` 合用时，还会走首条支线，总计 14 箱。
 
 - `-WeaponInput` 让同一职业的三个武器家族分别完成实战命中。检查每个家族的输入、接收、命中、伤害和切回起手武器。
+- 加 `-WeaponTactics` 要求在轮换试射之后，两个副武器家族分别在至少两个房间命中八次以上，并记录短刃抓收招、长刀追移动目标，或冲锋枪近距离四连中、步枪远距离手瞄命中的实战样例。
 - `-Gunner -PrecisionInput` 在枪手完整操作流程中额外要求手动瞄准爆头、主动开始并完成强化换弹。可与前两项合用。比较 `EXPEDITION_COMBAT_FINAL` 和 `JOURNEY_INPUT ROUTE`，核对结局前与冷读记录的机会和使用次数。
 - `VerifyPressure.ps1 -Scene stress` 保留原来的近身发射样本。另开目录加 `-Crossfire` 复测对向弹道，检查全部八枚控制弹同帧产生有效位移。两者分别记录位移次数、终止次数、总距离和特效复用。位移发生在世界空间，镜头可见性仍需看图。对比优化前后要保持场景、时长、引擎设置、硬件与负载条件一致。
+
+做战术对照时，保留同一职业、种子、设备、帧率、分支和画面设置。先跑 `-Suite Input -JourneyInput -WeaponInput -Seed 441 -Detour -Fps 60`，再用同一程序加 `-WeaponTactics` 启动。两次各用新档，第一轮包含三家族试射。用 [CompareWeapons.py](../Scripts/CompareWeapons.py) 的 `compare` 命令依次传入两份 JSON 报告和新输出路径。脚本核对程序哈希、日志、路线、进阶、三楔和终局，并列出每间房战术轮减对照轮的时间、受伤、直接伤害、技能、次级伤害、换弹与打断等差值。单次自动对照无法代表玩家收益或平衡性。
+
+`-Suite Campaign -TerrainAudit` 单独运行。按三个地区检查 24 间普通布局、6 间精英布局、3 个守卫场地。逐个走查 660 个地面出生点、13 条桥面通路、门口第一波、掩体和坡面。加 `-Rendered` 取得 33 张肩后视角图。此专项会注入房间状态，主线领奖和最终胜利另用 `-RegionAudit`。
 
 普通 `-FullInput` 直接进入战役并自动控制转镜。`-JourneyInput` 从新档设置页开始，以输入事件走菜单、练习场、战役和片尾，`-PadInput` 改用模拟手柄按键和摇杆。两者都需复核完整日志中的开场、各区、锁楔、片尾、回营和正常退出。测试驱动可读取世界和目标位置，无法代替真人寻找路线、操作实体设备或主观评价。
 

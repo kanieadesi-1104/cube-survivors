@@ -17,7 +17,7 @@
 | 十八种武器插画与装配 | [武器侧视图](../Source/TP_ThirdPerson/RogueliteWorkshopArt.h)、[武器细节](../Source/TP_ThirdPerson/RogueliteWeaponDetail.cpp) | 工坊随面板绘制，人物装备在世界中装配 |
 | 沿途手记与九处实景 | [原文和批注](../Source/TP_ThirdPerson/RogueliteFieldNotes.cpp)、[地区造景](../Source/TP_ThirdPerson/RogueliteRegionArt.cpp) | 地区入口、驿站和清场出口，使用实例方块和地图标记 |
 | 七种基础战斗音效 | [GenerateCombatAudio.py](../Scripts/GenerateCombatAudio.py)、[音频清单](../SourceAssets/CombatAudio/manifest.json) | `Content/Roguelite/Audio` |
-| 七首主题的 17 条分轨、5 条环境声和 48 种音效 | [作者说明与曲目](../SourceAssets/ExpeditionAudio/README.md)、[分轨清单](../SourceAssets/ExpeditionAudio/manifest.json)、[合成器与乐谱](../Scripts/ExpeditionAudio.py)、[导入器](../Scripts/ImportExpeditionAudio.py) | `Content/Roguelite/Audio`，由 [Score](../Source/TP_ThirdPerson/RogueliteScore.cpp) 分层播放 |
+| 七首主题的 17 条分轨、5 条环境声和 72 种音效 | [作者说明与曲目](../SourceAssets/ExpeditionAudio/README.md)、[分轨清单](../SourceAssets/ExpeditionAudio/manifest.json)、[合成器与乐谱](../Scripts/ExpeditionAudio.py)、[导入器](../Scripts/ImportExpeditionAudio.py) | `Content/Roguelite/Audio`，由 [Score](../Source/TP_ThirdPerson/RogueliteScore.cpp) 分层播放 |
 
 音频生成器使用程序合成，清单记录格式、测量和哈希。`CombatAudioPreview.wav` 是试听拼接，不作为单独游戏音效导入。生成器仅更新音频与清单，说明统一在本页维护。导入流程见 [ImportCombatPresentation.py](../Scripts/ImportCombatPresentation.py)。
 
