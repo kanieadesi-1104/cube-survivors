@@ -62,6 +62,19 @@ namespace RogueRegionArt
                 else
                     B.Put(N.X*(Radius-51),N.Y*(Radius-51),2.28,51,51,.7,FColor(115,114,87),0,Angle+45);
             }
+            // A worn four-leaf relief joins the paths at the hub. Keep the
+            // stone in the same tonal range as the rest of the pavement.
+            for (int32 I=0;I<4;++I)
+            {
+                const FRotator Turn(0,90.*I,0);
+                const FVector Foot=Turn.RotateVector(FVector(24,9,0));
+                const FVector Tip=Turn.RotateVector(FVector(83,55,0));
+                const FVector Chip=Turn.RotateVector(FVector(88,23,0));
+                B.Put(Tip.X,Tip.Y,2.16,65,44,.66,FColor(97,106,80),0,Turn.Yaw+32);
+                B.Put(Chip.X,Chip.Y,2.24,25,17,.65,FColor(111,116,84),0,Turn.Yaw+35);
+                B.Bar(Foot+FVector(0,0,2.58),Tip+FVector(0,0,2.58),10,.57,FColor(82,94,68));
+            }
+            B.Put(0,0,2.37,39,39,.76,FColor(104,110,79),0,45);
 
             // Follow real pillar foundations, including the low stumps and
             // roots in the chase room. Taper each root into a split, avoiding
@@ -132,6 +145,14 @@ namespace RogueRegionArt
                         if (Outer && Pick < 2)
                             for (int32 K=-2;K<=2;++K)
                                 B.Put(X+K*22,Y+Rise*.24,1.7,9,74,.9,Coal);
+                        if (Pick==3 && Length>274)
+                        {
+                            // Wheel scuffs and the occasional double rivet
+                            // interrupt a run of identical metal plates.
+                            B.Put(Corner+22,Y+Rise*.5-21,1.68,13,13,.92,FColor(105,86,65),0,45);
+                            B.Put(X-23,Y-54,1.51,131,12,.55,FColor(79,73,69),0,-14);
+                            B.Put(X-51,Y-67,1.59,79,6,.53,FColor(89,77,70),0,-14);
+                        }
                     }
                 }
             }
@@ -230,16 +251,24 @@ namespace RogueRegionArt
                     // pier. Only the brass-bound head reaches into the sky
                     // over the trail. Leave the right half of the breach open.
                     const double Grip=-A*.56, Crown=Grip+142;
+                    B.Put(-44,-A,483,212,288,259,Slate);
+                    B.Put(-75,-A,593,225,301,54,Ashlar);
+                    B.Put(-74,-A,628,207,284,34,Leaf);
                     B.Bar({-21,-A,502},{-21,Grip-101,632},206,161,Slate);
                     B.Bar({-84,-A+16,546},{-84,Grip-107,669},118,87,Ashlar);
+                    B.Bar({-116,-A+27,458},{-116,Grip-97,559},99,88,Slate);
                     B.Put(-36,Grip-114,638,221,72,221,Brass,19);
                     B.Bar({-64,Grip-52,466},{-64,Crown,1110},87,79,Cedar);
                     B.Put(-49,Grip,677,201,189,198,Ashlar);
                     for (int32 Finger=-1;Finger<=1;++Finger)
                         B.Put(-144,Grip,676+Finger*59,48,191-15*Finger,50,Finger ? Ashlar : Lime);
                     B.Put(-137,Grip+82,719,71,58,125,Lime,-21);
+                    B.Put(-64,Crown-53,888,126,123,56,Brass,17);
+                    B.Put(-64,Crown-41,927,135,133,35,Slate,17);
                     B.Put(-64,Crown,1056,198,426,153,Slate,17);
                     B.Put(-64,Crown+19,1114,212,435,52,Ashlar,17);
+                    B.Put(-168,Crown,1055,18,75,75,Ocher,62);
+                    B.Put(-179,Crown,1055,12,37,37,Lime,62);
                     for (int32 S : {-1,1})
                         B.Put(-64,Crown+S*146,1063-S*45,227,37,188,Brass,17);
                 }
@@ -502,6 +531,30 @@ namespace RogueRegionArt
             B.Put(39,Hook+21,Height-351,43,117,39,Coal);
         }
 
+        void LiftFrame(const FBrush& B,const RogueRegion::FFeature& Deck,double HalfDepth)
+        {
+            // Carry the hoist cables back to the near parapet, keeping the
+            // lower rail clear of flight and the ordinary jump camera.
+            const double Wall=FMath::Sign(Deck.Base.Y)*HalfDepth-Deck.Base.Y;
+            const double Underside=Deck.Size.Z+746.;
+            const double Run=FMath::Abs(Wall)+78.;
+            B.Put(0,0,Underside,Deck.Size.X+87,68,39,Coal);
+            B.Put(0,-18,Underside+24,Deck.Size.X+111,92,14,Alloy);
+            for (int32 Side : {-1,1})
+            {
+                const double X=Side*Deck.Size.X*.38;
+                B.Put(X,Wall,930,87,122,332,Steel);
+                B.Put(X,Wall,950,99,138,36,Alloy);
+                B.Put(X,Wall*.5,1091,78,Run,61,Coal);
+                B.Put(X,Wall*.5,1121,88,Run+12,18,Rust);
+                B.Bar({X,Wall,806.},{X,Wall*.30,1078.},37,41,Steel);
+                B.Put(X,0,1079,91,88,81,Steel,45);
+                B.Put(X,0,1046,96,91,22,Alloy);
+                B.Put(X,0,(1050+Underside)*.5,22,25,1050-Underside,Coal);
+                B.Put(X,0,Underside+38,46,51,53,Rust);
+            }
+        }
+
         void Smelter(const FBrush& B,double A,double Height)
         {
             B.Put(92,0,816,135,1.41*A,467,Steel);
@@ -724,7 +777,12 @@ namespace RogueRegionArt
             }
             else
             {
-                if (Sign>0) Hoist(Back,0,Top+113,Sign,677);
+                if (Sign>0)
+                {
+                    Back.Put(39,0,Top*.36,207,296,Top*.72,Coal);
+                    Back.Put(39,0,Top*.68,235,319,73,Rust);
+                    Hoist(Back,0,Top+113,Sign,677);
+                }
                 else
                 {
                     Stack(Back,0,Top+275,1.34);
@@ -746,14 +804,12 @@ namespace RogueRegionArt
         return FBrush{Parts,Position,Turn};
     }
 
-    static TArray<FVector> BuildTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward,
+    static TArray<FVector> BuildTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Goal,
         const FVector* Approach,double Margin)
     {
         // The room is built before Recast has tiles. Use the exact local
         // footprints (including both ramp runs) to route the painted trail.
         // The map marker uses the same footprints from a moving position.
-        const double Radius=FMath::Abs(Outward.X)>.5 ? Site.HalfExtent.X : Site.HalfExtent.Y;
-        const FVector Gate=Outward*(Radius-(Approach ? 152. : 38.));
         const FVector Start=Approach ? FVector(Approach->X,Approach->Y,0) : FVector::ZeroVector;
         TArray<FBox,TInlineAllocator<8>> Obstacles;
         auto Cover = [&](FVector At,double Width,double Span)
@@ -776,6 +832,7 @@ namespace RogueRegionArt
             Cover(Part.Base,Part.Size.X+2*Part.Ramp,Part.Size.Y);
         if (Site.Type==R::Start)
         {
+            const FVector Outward=Goal.GetSafeNormal2D();
             const FVector Side(-Outward.Y,Outward.X,0);
             for (int32 Sign : {-1,1}) Cover(Outward*1110+Side*(Sign*530),213,213);
         }
@@ -806,12 +863,12 @@ namespace RogueRegionArt
                 if (FMath::LineBoxIntersection(Box,A,B,B-A)) return false;
             return true;
         };
-        if (Clear(Start,Gate)) return {Start,Gate};
+        if (Clear(Start,Goal)) return {Start,Goal};
 
         // A short visibility graph connects the gate to the hub around one
         // or more pieces of cover. Include the near corners on both sides
         // so a long furnace cannot steer players into a second obstacle.
-        TArray<FVector,TInlineAllocator<32>> Vertices{Start,Gate};
+        TArray<FVector,TInlineAllocator<32>> Vertices{Start,Goal};
         for (const FBox& Box : Obstacles)
         {
             for (int32 X : {-1,1}) for (int32 Y : {-1,1})
@@ -863,8 +920,18 @@ namespace RogueRegionArt
     {
         // The broad painted road needs room for two tracks. A single moving
         // player also fits through the smaller service aisles at either end.
-        auto Path=BuildTrail(Site,Floor,Outward,Approach,Approach ? 63. : 109.);
-        if (Approach && Path.IsEmpty()) return BuildTrail(Site,Floor,Outward,Approach,50.);
+        const double Radius=FMath::Abs(Outward.X)>.5 ? Site.HalfExtent.X : Site.HalfExtent.Y;
+        const FVector Gate=Outward*(Radius-(Approach ? 152. : 38.));
+        auto Path=BuildTrail(Site,Floor,Gate,Approach,Approach ? 63. : 109.);
+        if (Approach && Path.IsEmpty()) return BuildTrail(Site,Floor,Gate,Approach,50.);
+        return Path;
+    }
+
+    TArray<FVector> CenterTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Approach)
+    {
+        if (Site.Type!=R::Combat && Site.Type!=R::Boss) return {};
+        auto Path=BuildTrail(Site,Floor,FVector::ZeroVector,&Approach,76.);
+        if (Path.IsEmpty()) return BuildTrail(Site,Floor,FVector::ZeroVector,&Approach,57.);
         return Path;
     }
 
@@ -981,6 +1048,10 @@ namespace RogueRegionArt
                 B.Put(33,0,5,51,106,3,FColor(95,162,166));
             }
         }
+        if (Floor==3)
+            for (const auto& Deck : RogueRegion::Features(Floor,Site))
+                if (Deck.Type==RogueRegion::EFeature::Gantry)
+                    LiftFrame(FBrush{Outline,Site.Center+Deck.Base},Deck,Site.HalfExtent.Y);
         const int32 Scene = Feature(Site);
         for (int32 Face=0;Face<4;++Face)
         {
@@ -1081,10 +1152,10 @@ namespace RogueRegionArt
             {
                 const double Wave=Index+J*1.8+Time*1.75;
                 const double Width=112-17*FMath::Abs(J)+11*FMath::Sin(Wave);
-                const double V=Y+J*19+2.8*FMath::Sin(Wave*1.7);
-                const double U=X+14*FMath::Sin(Wave);
-                B.Put(U,V,4.03,Width,10,1.02,FMath::Abs(J)>1 ? FColor(68,130,137) :
-                    J==0 ? FColor(192,160,91) : FColor(107,136,115),0);
+                const double V=Y+J*19+3.4*FMath::Sin(Wave*1.7);
+                const double U=X+16*FMath::Sin(Wave);
+                B.Put(U,V,4.03,Width,9+2*FMath::Sin(Wave),1.02,FMath::Abs(J)>1 ? FColor(68,130,137) :
+                    J==0 ? FColor(196,166,97) : FColor(107,136,115),0,3*FMath::Sin(Wave*.89));
             }
         }
 
@@ -1168,7 +1239,8 @@ namespace RogueRegionArt
                 for (const auto& Piece : Stream) Next.Emplace(Piece.Facing,Piece.Where,Piece.Size/100.);
             }
             else for (int32 I=0;I<Mesh->GetInstanceCount();++I) Next.Add(EmberAt(Site,I,Cycle));
-            Mesh->BatchUpdateInstancesTransforms(0,TArrayView<const FTransform>(Next.GetData(),Next.Num()),false,true,true);
+            if (Mesh->BatchUpdateInstancesTransforms(0,TArrayView<const FTransform>(Next.GetData(),Next.Num()),false,false,true))
+                Mesh->MarkRenderInstancesDirty();
             return;
         }
         const double Breeze=FMath::Sin(Cycle*1.7)+.41*FMath::Sin(Cycle*3.2+1.7);

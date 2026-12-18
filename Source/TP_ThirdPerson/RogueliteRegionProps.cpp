@@ -253,9 +253,9 @@ namespace RogueRegionArt::Services
             // Their visual tops stay below all route and practice inlays.
             for (int32 S : {-1,1})
             {
-                const int32 X=S<0 ? -200 : 228;
+                const int32 X=RogueRegion::PierOffset(S);
                 for (int32 I=0; I<12; ++I)
-                    B.Put(X,S*(234+I*58),5.75,386,56,2.25,I%3 ? Wood : Plank);
+                    B.Put(X,S*(234+I*58),5.75,2*RogueRegion::PierHalfWidth,56,2.25,I%3 ? Wood : Plank);
                 for (int32 Side : {-1,1})
                 {
                     B.Put(X+Side*187,S*557,6.4,15,717,2.6,Brass);
@@ -289,7 +289,7 @@ void RogueRegionArt::ServiceProps(const FRogueliteRoom& Site,int32 Floor,bool bG
     const FVector Origin=RogueRegion::ServicePoint(Site);
     if (Site.Type==ERogueliteRoomType::Shop)
     {
-        Outpost({Parts,Origin+FVector(204,0,0)},Floor);
+        Outpost({Parts,Origin+FVector(RogueRegion::ServiceArtOffset,0,0)},Floor);
         return;
     }
     if (Site.Type!=ERogueliteRoomType::Event) return;
@@ -480,12 +480,15 @@ namespace RogueRegionArt::FieldNotes
                 B.Put(X,Y,43,20,20,86,Wood);
             B.Put(0,0,73,143,153,16,Wood);
             B.Put(0,0,87,154,178,13,Plank);
-            B.Put(51,-24,132,19,119,84,Slate);
+            // The rear of the tablet has its own sketch. Leave a window
+            // between the two supports so it can be read from the far side.
+            for (int32 S : {-1,1}) B.Put(47,-32+S*28,126,17,9,65,Slate);
+            B.Put(51,-32,105,19,84,18,Slate);
             const FVector Loose=B.Origin+B.Turn.RotateVector(FVector(29,-32,140));
             Plaque({B.Parts,Loose,B.Turn},1);
             CharcoalSketch({B.Parts,Loose+FVector(9.8,0,0),FRotator(0,180,0)},.72);
             for (int32 I=0; I<4; ++I)
-                B.Put(11,-60+I*17,100+I%2*7,28,19,18+I%2*12,I%2 ? Leaf : Moss,-14+I*13);
+                B.Put(11,-60+I*17,107+I%2*9,28,19,24+I%2*15,I%2 ? Leaf : Moss,-14+I*13);
             B.Put(4,39,96,76,47,5,Chalk,0,-7,.06f);
             for (int32 I=0;I<4;++I) B.Put(21-I*12,36+I*2,99,5,26-(I%2)*11,2,Slate,0,-7);
             B.Put(-43,26,99,9,84,9,Coal,0,16);
@@ -522,39 +525,46 @@ namespace RogueRegionArt::FieldNotes
     {
         // Exposed sand under the keel, empty thwarts and the oar left
         // against the near gunwale. Keep a clear strip along the boardwalk.
-        B.Put(10,4,4,142,253,7,FColor(150,135,101),0,8);
-        B.Put(2,-15,13,85,196,15,Wood);
+        B.Put(10,-7,4,142,271,7,FColor(150,135,101),0,8);
+        B.Put(2,-15,13,85,218,15,Wood);
         for (int32 I=-2;I<=2;++I) B.Put(1,I*39,26,101,37,16,I%2 ? Plank : Wood);
         for (int32 S : {-1,1})
         {
-            B.Put(S*56,0,47,18,174,58,Patina);
-            B.Put(S*61,0,77,19,180,12,Chalk);
-            B.Put(S*61,0,52,15,172,8,Brass);
+            const int32 Lip=S<0 ? 66 : 84;
+            B.Put(S*56,0,(Lip+18)*.5,18,174,Lip-17,Patina);
+            B.Put(S*61,0,Lip,19,180,12,Chalk);
+            B.Put(S*61,0,43,15,172,8,Brass);
+            B.Put(S*49,0,21,16,191,17,Enamel);
             B.Put(0,S*52,64,111,22,11,Plank);
-            for (int32 J : {-1,1})
-            {
-                B.Put(S*39,J*102,53,21,55,64,Enamel,0,S*J*42);
-                B.Put(S*39,J*102,87,23,56,11,Chalk,0,S*J*42);
-            }
-            B.Put(0,S*122,65,54,19,72,Patina);
-            B.Put(0,S*123,105,61,20,13,Brass);
+            // Taper the bow into the higher, uncovered corner. The lower
+            // gunwale faces an approaching player and leaves both cuffs in view.
+            B.Put(S*39,102,53,21,55,64,Enamel,0,S*42);
+            B.Put(S*39,102,87,23,56,11,Chalk,0,S*42);
+            B.Put(S*37,-111,53,20,74,63,Enamel,0,-S*34);
+            B.Put(S*16,-141,63,21,42,69,Patina,0,-S*33);
+            B.Bar({S*61.,-84.,double(Lip)},{S*5.,-155.,107.},17,14,Chalk);
+            B.Bar({S*57.,-85.,24.},{S*6.,-144.,39.},17,18,Wood);
         }
-        B.Bar({-80.,-111.,19.},{14.,39.,115.},8,9,Wood);
-        B.Put(-75,-104,24,24,44,15,Plank,0,-28);
-        B.Put(-75,-107,33,23,9,8,Chalk,0,-28);
-        B.Put(16,121,137,16,16,84,Wood);
-        B.Put(16,121,158,18,19,16,Brass);
-        B.Bar({16.,121.,142.},{-74.,103.,86.},6,6,Stone);
-        B.Bar({-74.,103.,86.},{-37.,110.,88.},6,6,Stone);
-        B.Put(-44,108,87,28,18,14,Stone,34);
+        B.Put(0,122,65,54,19,72,Patina);
+        B.Put(0,123,103,61,20,12,Brass);
+        B.Put(0,-153,84,20,19,111,Wood);
+        B.Put(0,-153,139,24,26,14,Brass);
+        B.Bar({-80.,-132.,26.},{46.,-46.,111.},10,11,Plank);
+        B.Put(-85,-139,24,27,47,15,Plank,0,-34);
+        B.Put(-80,-130,33,28,9,8,Chalk,0,-34);
+        B.Bar({0.,-153.,127.},{-54.,-118.,87.},8,8,Stone);
+        B.Bar({-54.,-118.,87.},{-76.,-93.,64.},8,8,Stone);
+        B.Put(-56,-117,88,29,18,16,Stone,34);
+        B.Put(-58,-115,93,18,27,11,Chalk,-22);
         // A child's pair of oilskin boots remains between the empty seats.
         for (int32 S : {-1,1})
         {
-            B.Put(21,S*15,56,20,20,42,Gold);
-            B.Put(15,S*15,43,34,22,15,Burnish);
-            B.Put(15,S*15,36,34,22,6,Dark);
-            B.Put(21,S*15,77,24,24,8,Brass);
-            B.Put(21,S*15,81,14,14,3,Coal);
+            const int32 Y=S*18-9;
+            B.Put(-8,Y,71,22,23,59,Gold,0,0,.08f);
+            B.Put(-16,Y,47,36,24,16,Burnish);
+            B.Put(-16,Y,38,36,24,7,Dark);
+            B.Put(-8,Y,100,27,28,10,Burnish,0,0,.17f);
+            B.Put(-8,Y,105,17,17,4,Coal);
         }
         // The wet prints continue onto the landing, even when a rotated
         // entrance runs parallel to the water instead of across it.
@@ -616,32 +626,35 @@ namespace RogueRegionArt::FieldNotes
     {
         B.Put(28,0,19,97,202,39,Dark);
         B.Put(28,0,41,104,213,13,Brass);
-        B.Put(42,-57,138,32,32,188,Wood);
-        B.Put(42,5,226,38,163,26,Plank);
-        B.Bar({42.,-54.,155.},{42.,8.,222.},16,16,Wood);
-        B.Put(42,41,195,10,10,43,Brass);
-        B.Put(42,41,182,68,68,14,Dark);
-        B.Put(42,41,172,78,78,10,Brass);
-        B.Put(42,41,90,71,71,16,Dark);
-        B.Put(42,41,96,76,76,8,Brass);
+        B.Put(42,-74,138,32,32,188,Wood);
+        B.Put(42,-19,226,38,158,26,Plank);
+        B.Bar({42.,-74.,155.},{42.,-27.,222.},16,16,Wood);
+        // The screen-space silhouette of the flashing glass must clear
+        // the wax seal, including at an oblique approach to the gate.
+        const FBrush Lamp{B.Parts,B.Origin+B.Turn.RotateVector(FVector(34,-8,133)),B.Turn};
+        Lamp.Put(0,0,62,10,10,43,Brass);
+        Lamp.Put(0,0,49,72,72,14,Dark);
+        Lamp.Put(0,0,39,84,84,10,Brass);
+        Lamp.Put(0,0,-43,78,78,16,Dark);
+        Lamp.Put(0,0,-37,81,81,8,Brass);
         for (int32 X : {-1,1}) for (int32 Y : {-1,1})
-            B.Put(42+30*X,41+30*Y,133,9,9,75,Enamel);
-        const FBrush Glass{Lens,B.Origin,B.Turn};
-        Glass.Put(42,41,133,56,56,70,Burnish,0,0,.36f);
+            Lamp.Put(33*X,33*Y,0,9,9,75,Enamel);
+        const FBrush Glass{Lens,Lamp.Origin,B.Turn};
+        Glass.Put(0,0,0,62,62,70,Burnish,0,0,.36f);
         // Three studs and a bar stay readable even with reduced flashing.
         B.Put(-15,0,54,28,213,42,Enamel);
         for (int32 K=0; K<3; ++K) B.Put(-31,-78+K*37,54,10,21,19,Ice,0,0,.27f);
         B.Put(-31,57,54,10,69,19,Ice,0,0,.27f);
-        B.Put(42,-57,147,43,43,19,Brass);
-        B.Put(42,-57,85,46,45,14,Brass);
-        B.Put(-60,-39,6,105,144,8,FColor(122,102,79));
+        B.Put(42,-74,147,43,43,19,Brass);
+        B.Put(42,-74,85,46,45,14,Brass);
+        B.Put(-71,-39,6,116,158,8,FColor(136,108,76));
         for (int32 I=0;I<2;++I)
         {
-            const int32 Y=I*64-73;
-            B.Put(-65+I*20,Y,11,22,14,3,Coal);
-            B.Put(-83+I*20,Y,11,9,13,3,Coal);
-            B.Put(-66+I*19,Y+28,11,13,14,3,Dark);
-            for (int32 K=-1;K<=1;++K) B.Put(-55+I*19-K*K*3,Y+28+K*7,11,5,5,3,Dark);
+            const int32 Y=I*68-88;
+            B.Put(-87+I*28,Y,11,26,16,3,Coal);
+            B.Put(-107+I*28,Y,11,9,15,3,Coal);
+            B.Put(-88+I*25,Y+32,11,15,18,3,Dark);
+            for (int32 K=-1;K<=1;++K) B.Put(-73+I*25-K*K*4,Y+32+K*10,11,7,7,3,Dark);
         }
     }
 
@@ -649,21 +662,22 @@ namespace RogueRegionArt::FieldNotes
     // failed joint, the casting tray, and the completed fitting for the camp.
     void Clasp(const FBrush& B,int32 Stage)
     {
-        const int32 Gap=Stage==0 ? 14 : Stage==1 ? 9 : 0;
-        const FColor Metal=Stage==0 ? FColor(158,96,63) : Stage==1 ? Heat : Burnish;
+        const int32 Gap=Stage==2 ? 0 : 14;
+        const FColor Metal=Stage==0 ? FColor(194,117,64) : Stage==1 ? Heat : Burnish;
         for (int32 S : {-1,1})
         {
             if (Stage==0 && S>0) continue;
             const int32 Z=(Stage==0 ? S*12 : 0);
             const int32 Wing=S*(48+Gap);
-            B.Put(0,Wing,Z,17,19,78,Metal);
+            B.Put(0,Wing,Z,17,19,78,Metal,0,0,Stage==1 ? .13f : 0.f);
             B.Put(0,Wing+S*11,Z,21,11,43,Stage==0 ? Iron : Brass);
             B.Put(-11,Wing,Z,7,13,13,Coal,45);
             for (int32 Edge : {-1,1})
             {
-                B.Put(0,S*(24+Gap),Z+Edge*37,18,57,17,Metal);
+                B.Put(0,S*(24+Gap),Z+Edge*37,18,57,17,Metal,0,0,Stage==1 ? .13f : 0.f);
                 B.Put(0,S*(47+Gap),Z+Edge*33,20,18,18,Metal,45);
                 B.Put(-10,S*(39+Gap),Z+Edge*37,7,10,10,Iron,45);
+                if (Stage!=2) B.Put(-9,S*(Gap+2),Z+Edge*37,5,12,15,Burnish,0,0,.18f);
             }
         }
         if (Stage==2)
@@ -676,11 +690,47 @@ namespace RogueRegionArt::FieldNotes
 
     void Bell(const FBrush& B)
     {
-        B.Put(0,0,14,13,13,11,Brass,45);
-        B.Put(0,0,2,20,23,19,Burnish);
-        B.Put(0,0,-8,26,29,8,Brass);
-        B.Put(0,0,-14,9,9,9,Gold,45);
-        B.Put(-11,-6,5,4,6,8,Chalk);
+        B.Put(0,0,16,15,15,13,Brass,45);
+        B.Put(0,0,2,24,27,23,Burnish,0,0,.15f);
+        B.Put(0,0,-10,31,35,9,Brass);
+        B.Put(0,0,-17,11,11,11,Gold,45);
+        B.Put(-13,-6,5,4,6,10,Chalk);
+    }
+
+    void Destination(const FBrush& B)
+    {
+        // Stencil the same four characters as the waybill, 回响营地.
+        // Use broad joined strokes so the ink survives at shoulder distance.
+        B.Put(-37,12,46,9,129,35,Chalk);
+        auto Ink=[&](int32 Index,double X,double Z,double W,double H,double Angle=0.)
+        {
+            B.Put(-43,12+(Index-1.5)*30+X,46+Z,4,W,H,Enamel,Angle);
+        };
+        auto Box=[&](int32 Index,double X,double Z,double W,double H)
+        {
+            for (int32 S : {-1,1})
+            {
+                Ink(Index,X+S*W*.5,Z,2.25,H);
+                Ink(Index,X,Z+S*H*.5,W+2.25,2.25);
+            }
+        };
+        Box(0,0,0,21,22); Box(0,0,0,10,10);
+        Box(1,-8,0,5,13);
+        Ink(1,2,10,7,2.5,-47); Ink(1,4,7,15,2.5);
+        Ink(1,-2.5,-2,2.4,19); Ink(1,11,-2,2.4,19);
+        Ink(1,9,-10,5,2.5); Box(1,4,-1,6,8);
+        Ink(2,0,10,24,2.2); Ink(2,0,5,23,2.2);
+        for (int32 S : {-1,1})
+        {
+            Ink(2,5*S,10,2.5,6);
+            Ink(2,10*S,3.4,2.5,4.6);
+        }
+        Box(2,0,0,11,4.6); Box(2,0,-8.3,16,5);
+        Ink(3,-8,1,2.6,21); Ink(3,-8,3,8,2.6);
+        Ink(3,-8,-8,9,2.6,-21); Ink(3,4,3,16,2.6,-20);
+        Ink(3,-1,-1,2.5,19); Ink(3,4,4,2.5,17);
+        Ink(3,10,2,2.5,10); Ink(3,9,-2,4,2.4);
+        Ink(3,5,-10,13,2.5); Ink(3,11,-8,2.5,6);
     }
 
     void BridgeFitting(const FBrush& B,int32 RoomId)
@@ -702,13 +752,13 @@ namespace RogueRegionArt::FieldNotes
                 for (int32 K=0;K<3;++K)
                     B.Put(29,S*(21+K*12),116+S*19+K*7,23,15,33,Wood,S*17);
             }
-            Clasp(Face({1,0,93}),0);
+            Clasp(Face({-2,-16,111}),0);
             B.Put(-32,-16,9,39,28,17,Iron,0,19);
             B.Put(-56,-39,14,26,23,23,Brass,0,-24);
             for (int32 I=0;I<3;++I) B.Put(37,0,9+I*28,92,19,14,Iron);
-            B.Bar({-9.,-16.,119.},{-26.,11.,93.},6,6,Wax);
-            B.Bar({-26.,11.,93.},{-29.,18.,67.},6,6,Wax);
-            Bell(Face({-29,18,50}));
+            B.Bar({-13.,-29.,136.},{-33.,-13.,117.},8,8,Wax);
+            B.Bar({-33.,-13.,117.},{-45.,4.,88.},8,8,Wax);
+            Bell(Face({-45,4,69}));
         }
         else if (RoomId==7)
         {
@@ -723,6 +773,7 @@ namespace RogueRegionArt::FieldNotes
                 B.Put(-42,S*60,118,14,14,6,Gold,45);
             }
             Clasp(Face({-9,0,159}),1);
+            B.Put(-1,0,159,6,8,93,Iron);
             B.Put(-46,-4,113,47,75,5,Enamel);
             for (int32 S : {-1,1})
             {
@@ -759,15 +810,10 @@ namespace RogueRegionArt::FieldNotes
             Clasp(Face({-27,0,119}),2);
             B.Put(27,0,177,28,195,9,Patina);
             B.Put(27,71,182,46,37,6,Paper,0,9);
-            B.Bar({-39.,-48.,119.},{-48.,-69.,105.},6,6,Wax);
-            B.Bar({-48.,-69.,105.},{-55.,-45.,88.},6,6,Wax);
-            Bell(Face({-55,-45,71}));
-            B.Put(-37,0,53,9,107,28,Chalk);
-            for (int32 I=0;I<4;++I)
-            {
-                B.Put(-43,-32+I*21,54,4,14,15,Enamel);
-                B.Put(-46,-32+I*21,54,4,I%2 ? 5 : 8,6,Chalk);
-            }
+            B.Bar({-39.,-48.,119.},{-48.,-69.,113.},7,7,Wax);
+            B.Bar({-48.,-69.,113.},{-55.,-51.,103.},7,7,Wax);
+            Bell(Face({-55,-51,84}));
+            Destination(B);
         }
     }
 }

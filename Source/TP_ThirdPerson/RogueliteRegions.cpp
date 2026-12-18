@@ -88,7 +88,7 @@ namespace
         }
 
         UInstancedStaticMeshComponent* Add(const TCHAR* Shape, FVector Position, FVector Dimensions, FRotator Rotation,
-                 FColor Paint, FName GroupTag = NAME_None, float Light = 0.f)
+                 FColor Paint, FName GroupTag = NAME_None, float Light = 0.f, bool bGuardLens = false)
         {
             const bool bService = GroupTag==ServiceBatch || GroupTag==BladeRack || GroupTag==RifleRack ||
                 GroupTag==RecordBatch || GroupTag==SignalBatch;
@@ -99,7 +99,7 @@ namespace
             // the floor arrows stay out of both camera and gameplay queries.
             const bool bSign = Dimensions.Y>=150 && Dimensions.Z>=100 &&
                 (GroupTag==ElitePlaque || GroupTag==EventPlaque || GroupTag==MainPlaque || GroupTag==SidePlaque);
-            const bool bCamera = !bDressing && (bSign || (Dimensions.GetMax() >= 270 && Dimensions.Z >= 85)) &&
+            const bool bCamera = !bDressing && (bGuardLens || bSign || (Dimensions.GetMax() >= 270 && Dimensions.Z >= 85)) &&
                 Owner->GetRootComponent()->GetMobility()==EComponentMobility::Static;
             const FString Key = FString::Printf(TEXT("%s.%s.%d"), Shape, *GroupTag.ToString(),int32(bCamera));
             FBatch& Batch = Groups.FindOrAdd(Key);
@@ -129,6 +129,9 @@ namespace
                 Group->SetStaticMesh(Mesh);
                 if (bCamera)
                 {
+                    // Floor queries for fliers and warnings filter by object
+                    // type. Camera relief must never substitute for terrain.
+                    Group->SetCollisionObjectType(ECC_WorldDynamic);
                     Group->SetCollisionResponseToAllChannels(ECR_Ignore);
                     Group->SetCollisionResponseToChannel(ECC_Camera,ECR_Block);
                     Group->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -212,6 +215,53 @@ namespace
         Stack(158,64,13,FColor(68,139,149));
         Stack(171,41,14,Roof);
         Stack(186,19,19,Bronze);
+    }
+
+    // Flush deck inlays stop at the crest and just inside the side rails.
+    // The climb and its hand-painted stripes use the same physical slope.
+    void DeckSurface(FRegionDecor& Decor,FVector Top,FVector Size,int32 Floor)
+    {
+        const double Width=Size.X-12, Depth=Size.Y-78;
+        const int32 Count=FMath::Max(2,FMath::RoundToInt(Width/(Floor==1 ? 184. : Floor==2 ? 143. : 215.)));
+        const double Pitch=Width/Count;
+        auto Inlay=[&](double X,double Y,double Z,double W,double H,double Height,FColor Color,double Turn=0.)
+        {
+            Decor.Add(TEXT("Cube"),Top+FVector(X,Y,Z),FVector(W,H,Height),FRotator(0,Turn,0),Color,PavingBatch);
+        };
+        for (int32 I=0; I<Count; ++I)
+        {
+            const double X=(I+.5)*Pitch-Width*.5;
+            if (Floor==1)
+            {
+                // Moss breaks into small courses of worn grey stone.
+                const double Split=Depth*(I%2 ? .15 : -.13);
+                for (int32 Side : {-1,1})
+                {
+                    const double Spread=Depth*.5+Split*Side;
+                    Inlay(X,Side*(Depth-Spread)*.5,1.,Pitch-7,Spread-6,1.68,
+                        (I+Side+1)%3 ? FColor(119,147,93) : FColor(131,151,99));
+                }
+                if (I%2==0)
+                {
+                    Inlay(X-.21*Pitch,.34*Depth,2.1,Pitch*.41,29,1.,FColor(106,139,82),7.);
+                    Inlay(X-.085*Pitch,.29*Depth,2.55,Pitch*.19,13,.75,FColor(116,154,89),7.);
+                }
+            }
+            else
+            {
+                const bool Quay=Floor==2;
+                const FColor Plate=Quay ? (I%3 ? FColor(97,133,136) : FColor(107,142,142)) :
+                    (I%2 ? FColor(126,93,76) : FColor(113,86,72));
+                Inlay(X,0,1.,Pitch-5,Depth,1.74,Plate);
+                for (int32 Side : {-1,1})
+                {
+                    Inlay(X-Pitch*.35,Side*(Depth*.5-18),2.22,12,12,1.28,
+                        Quay ? FColor(66,93,96) : FColor(194,138,81),45.);
+                    if (!Quay)
+                        Inlay(X+Pitch*.23,Side*Depth*.28,2.07,Pitch*.31,12,.97,FColor(77,62,63),-12.);
+                }
+            }
+        }
     }
 
     // Each row is a seven-pixel silhouette. Merge adjacent lit cells into a
@@ -489,7 +539,25 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
             Water(At(0,Bank*H*.625,2.23),FVector(1.63*W,.129*H,1),FColor(42,108,122));
             Water(At(0,Bank*H*.677,2.76),FVector(1.63*W,.024*H,1),FColor(64,128,138));
             for (int32 End : {-1,1})
+            {
                 ShoreLamp(Decor,At(End*.874*W,Bank*.598*H,1.2),.48);
+                // Stone returns run down both ends of each channel. The
+                // darker wet course is broken where the lamp reflects.
+                const double Pitch=H*.11;
+                for (int32 K=0; K<5; ++K)
+                {
+                    const double V=Bank*H*(.204+.11*K);
+                    const int32 Tide=(Room.Id+K+2*End+Bank+6)%4;
+                    Water(At(End*W*.839,V,1.9),FVector(W*.047,Pitch-5,1.94),
+                        K%2 ? FColor(81,106,111) : FColor(69,93,104));
+                    Water(At(End*(W*.815-14),V,3.13),FVector(27,Pitch-7,.92),FColor(45,93,105));
+                    Water(At(End*(W*.815-36),V+Bank*17,3.48),FVector(19+Tide*6,Pitch*.44,.88),
+                        Tide==3 ? FColor(83,137,145) : FColor(51,114,128));
+                }
+                for (int32 Reflection=0; Reflection<3; ++Reflection)
+                    Water(At(End*(W*.808-28*Reflection),Bank*(H*.598+9*(Reflection%2)),4.21),
+                        FVector(21,44-Reflection*8,.91),Reflection==1 ? FColor(104,147,137) : FColor(170,150,93));
+            }
             for (int32 I=-6; I<=6; ++I)
             {
                 const int32 Bend=(I*I+I+Room.Id+Bank+2)%7;
@@ -498,6 +566,15 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 Water(Swell+FVector(37,19,1.),FVector(93+7*I,9,.66),FColor(73,134,145),3*Bank);
                 Water(At(I*W*.128,Bank*H*.789,2.2),FVector(W*.125,H*.175,2.2),FColor(77,102,111));
                 Water(At(I*W*.128,Bank*H*.699,4.5),FVector(11,29,5),FColor(54,78,84));
+                // Irregular shallow facets connect the moving lamp glints
+                // to the bank. Keep the deeper crossing open for warnings.
+                const double X=I*W*.119;
+                Water(At(X,Bank*(H*.657-6*Bend),3.51),FVector(W*.10,32+8*Bend,.63),
+                    Bend%2 ? FColor(57,124,134) : FColor(51,118,130));
+                Water(At(X-17,Bank*(H*.658-9*Bend),3.85),FVector(W*.052,8,.83),
+                    Bend%3 ? FColor(81,148,151) : FColor(98,154,153),Bank*3);
+                if (FMath::Abs(I)>1 && Bend%2)
+                    Water(At(X,Bank*H*.552,2.48),FVector(W*.078,H*.12,.69),FColor(39,101,116));
             }
             Cube(At(0,Bank*H*.69,3),FVector(1.68*W,13,2),Brass);
         }
@@ -607,17 +684,13 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                         FloorNumber == 1 ? Stone : Brass);
                 Cube(Top+FVector(0,End*(F.Size.Y*.5-20),1),FVector(F.Size.X,14,2),Pale);
             }
-            if (F.Type == E::Gantry)
-            {
-                for (int32 Sign : {-1,1}) Cube(Top+FVector(Sign*F.Size.X*.38,0,894),FVector(35,37,535),Soot);
-                Cube(Top+Up*627,FVector(F.Size.X+118,73,55),Copper);
-            }
-            else if (F.Type == E::Quay)
+            DeckSurface(Decor,Top,F.Size,FloorNumber);
+            if (F.Type == E::Quay)
             {
                 for (int32 Sign : {-1,1})
                     ShoreLamp(Decor,Top+FVector(Sign*(F.Size.X*.5-33),Sign*(F.Size.Y*.5-34),0),.43);
             }
-            else
+            else if (F.Type == E::Terrace)
                 for (int32 Side : {-1,1}) for (int32 I=-1;I<=1;++I)
                     Cube(Base+FVector(I*F.Size.X/3.,Side*(F.Size.Y*.5+5),F.Size.Z*.4),
                         FVector(F.Size.X/3.-6,17,F.Size.Z*.8),Stone);
@@ -685,7 +758,9 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
             Cube(Top-Up*43,FVector(F.Size.X+14,F.Size.Y+14,17),Soot);
             Cube(Top+Up*9,FVector(F.Size.X+27,F.Size.Y+27,21),Copper);
             Cube(Top+Up*41,FVector(185,185,46),Iron);
-            Cube(Top+Up*130,FVector(127,127,144),Soot);
+            // A high shoulder orbit can clear the solid furnace and enter
+            // the narrower flue. Guard that silhouette on the camera channel.
+            Decor.Add(TEXT("Cube"),Top+Up*130,FVector(127,127,144),FRotator::ZeroRotator,Soot,Landmark,0.f,true);
             Cube(Top+Up*91,FVector(137,137,17),Copper);
             Cube(Top+Up*199,FVector(152,152,28),Copper);
             Cube(Top+Up*214,FVector(111,111,8),FColor(36,35,44));
@@ -1666,7 +1741,8 @@ void ARogueliteDungeon::SetEventMarker(FRogueliteRoom& Room)
     const float Strength = bClosed ? .08f : .42f;
     const float Paint[] = {Color.R,Color.G,Color.B,Color.R*Strength,Color.G*Strength,Color.B*Strength};
     for (auto* Group : Groups)
-        if (Group->GetInstanceCount()>0) Group->SetCustomData(0,MakeArrayView(Paint),true);
+        if (Group->GetInstanceCount()>0 && Group->SetCustomData(0,MakeArrayView(Paint),false))
+            Group->MarkRenderInstancesDirty();
     if (!Room.EventActor.IsValid()) return;
     if (Room.EventId==2)
     {
@@ -1758,8 +1834,11 @@ void ARogueliteDungeon::TickScenery(float DeltaSeconds)
                 const FLinearColor Color=FMath::Lerp(FLinearColor(FColor(162,104,52)),FLinearColor(FColor(255,218,128)),Intensity);
                 const float Glow=.15f+Intensity*.72f;
                 const float Light[]={Color.R,Color.G,Color.B,Color.R*Glow,Color.G*Glow,Color.B*Glow};
-                HarborSignal->SetCustomData(0,MakeArrayView(Light),true);
-                SignalLevel=Level;
+                if (HarborSignal->SetCustomData(0,MakeArrayView(Light),false))
+                {
+                    HarborSignal->MarkRenderInstancesDirty();
+                    SignalLevel=Level;
+                }
             }
         }
     }

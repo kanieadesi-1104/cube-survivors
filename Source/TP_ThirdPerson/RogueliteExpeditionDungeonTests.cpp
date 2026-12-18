@@ -89,6 +89,29 @@ namespace RogueDungeonTests
         // Test every potential orientation, including directions not selected
         // as doors by the first seed containing this particular room shape.
         const auto Cover=RogueRegion::Features(Level,Room);
+        if (Room.Type==ERogueliteRoomType::Combat || Room.Type==ERogueliteRoomType::Boss)
+        {
+            // Every candidate slot needs a capsule route back into the arena,
+            // including slots used only by a replacement or reinforcement.
+            for (const FVector& Point : Room.SpawnPoints)
+            {
+                const FVector Local=Point-Room.Center-FVector(0,0,70);
+                const auto Path=RogueRegionArt::CenterTrail(Room,Level,Local);
+                if (Path.Num()<2 || !Path[0].Equals(Local,.1) || !Path.Last().IsNearlyZero()) return false;
+                for (int32 I=1; I<Path.Num(); ++I)
+                {
+                    const FVector Start=Path[I-1], End=Path[I];
+                    if (End.ContainsNaN() || FMath::Abs(End.X)>Room.HalfExtent.X-80 ||
+                        FMath::Abs(End.Y)>Room.HalfExtent.Y-80) return false;
+                    for (const auto& Shape : Cover)
+                    {
+                        const FVector Half=Shape.Size*.5+FVector(Shape.Ramp+52,52,0);
+                        if (FMath::LineBoxIntersection(FBox(Shape.Base-Half,Shape.Base+Half),
+                            Start,End,End-Start)) return false;
+                    }
+                }
+            }
+        }
         for (const FVector& Out : {FVector::ForwardVector,FVector::BackwardVector,FVector::RightVector,FVector::LeftVector})
         {
             const double Edge=(FMath::Abs(Out.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y)-38;

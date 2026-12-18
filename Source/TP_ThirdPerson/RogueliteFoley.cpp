@@ -16,7 +16,7 @@ namespace RogueFoley
 {
     EGround Surface(int32 Floor, const FRogueliteRoom* Room, const FVector& Center, bool OnDeck)
     {
-        if (Floor==0 || OnDeck) return EGround::Board;
+        if (Floor==0 || OnDeck || (Floor==2 && Room && RogueRegion::OnTidePier(*Room,Center))) return EGround::Board;
         if (Floor>=3) return EGround::Iron;
         if (Floor==2 && Room && RogueRegion::InShallows(*Room,Center)) return EGround::Water;
         return EGround::Stone;
@@ -113,6 +113,16 @@ bool FRogueTraversalSoundTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Raised stone stays dry"),Surface(2,&Room,Wet+FVector(0,0,55),false)==EGround::Stone);
     TestTrue(TEXT("The dam overrides water"),Surface(2,&Room,Room.Center+FVector(620,650,90),false)==EGround::Stone);
     TestTrue(TEXT("The core uses metal"),Surface(4,nullptr,Wet,false)==EGround::Iron);
+    Room.Type=ERogueliteRoomType::Shop;
+    const FVector Service=RogueRegion::ServicePoint(Room);
+    for (const int32 Side : {-1,1})
+    {
+        const FVector Pier=Service+FVector(Side<0 ? 4 : 432,Side*542,90);
+        TestTrue(TEXT("A wooden pier covers each side of the tide station"),
+            Surface(2,&Room,Pier,false)==EGround::Board && !RogueRegion::InShallows(Room,Pier));
+        TestTrue(TEXT("Stepping off its edge leaves the planks"),
+            Surface(2,&Room,Pier-FVector(205,0,0),false)!=EGround::Board);
+    }
     return true;
 }
 #endif

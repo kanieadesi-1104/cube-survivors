@@ -20,6 +20,10 @@ namespace RogueRegion
         float Ramp = 0.f;
     };
     TArray<FFeature> Features(int32 Floor, const FRogueliteRoom& Room);
+    constexpr int32 ServiceArtOffset = 204;
+    constexpr int32 PierHalfWidth = 193;
+    constexpr int32 PierOffset(int32 Side) { return Side<0 ? -200 : 228; }
+    bool OnTidePier(const FRogueliteRoom& Room, const FVector& Center);
     bool InShallows(const FRogueliteRoom& Room, const FVector& Center);
     bool ValidateGraph(const TArray<FRogueliteRoom>& Rooms);
     bool MakeSpawnSites(int32 Floor, FRogueliteRoom& Room);

@@ -3,6 +3,15 @@
 
 namespace RogueRegion
 {
+    bool OnTidePier(const FRogueliteRoom& Room, const FVector& Center)
+    {
+        if (Room.Type!=ERogueliteRoomType::Shop) return false;
+        const FVector Local = Center - ServicePoint(Room);
+        const double Y = FMath::Abs(Local.Y);
+        const int32 X = ServiceArtOffset+PierOffset(Local.Y<0 ? -1 : 1);
+        return Y>=206. && Y<=900. && FMath::Abs(Local.X-X)<=PierHalfWidth;
+    }
+
     // Shared by ambusher concealment and dry/wet foot contacts.
     bool InShallows(const FRogueliteRoom& Room, const FVector& Center)
     {
@@ -12,6 +21,7 @@ namespace RogueRegion
         if (Here.Z >= 108. || X > W * .815 || Y < H * .149 || Y > H * .699) return false;
         if (X <= W * .8 && (Y <= 250. || (Room.Type == ERogueliteRoomType::Combat && !Room.bElite &&
             Room.TemplateIndex == 3 && FMath::Abs(Y - H * .46) <= 173.))) return false;
+        if (OnTidePier(Room,Center)) return false;
         // Even the low toes of a ramp are dry. Height alone cannot distinguish
         // these from the adjacent shallows.
         for (const auto& Deck : RogueRegion::Features(2, Room))

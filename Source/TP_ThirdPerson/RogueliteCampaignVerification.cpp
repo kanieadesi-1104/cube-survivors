@@ -57,7 +57,8 @@ void ARogueliteCampaignVerification::Finish()
     if (bStoryFrames)
         Check(StoryPhotos==9 && NoteMaps==3,
             FString::Printf(TEXT("STORY_COVERAGE exhibits=%d/9 notes=%d/3"),StoryPhotos,NoteMaps));
-    if (Failures == 0 && !bEventAudit && (!Mode || !Mode->DidWin() || Floor != 4)) Check(false,TEXT("campaign stopped before victory"));
+    if (Failures == 0 && !bEventAudit && !bTerrainAudit && (!Mode || !Mode->DidWin() || Floor != 4))
+        Check(false,TEXT("campaign stopped before victory"));
     UE_LOG(LogTemp, Display, TEXT("CAMPAIGN_V3 COMPLETE cases=%d failures=%d chests=%d bosses=%d"), Cases, Failures, Collected, Bosses.Num());
     Step = EStep::End;
     FPlatformMisc::RequestExitWithStatus(false, Failures ? 1 : 0);
@@ -384,7 +385,7 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
     StepAge += DeltaSeconds;
     // The story capture run also waits for nine camera settles, three map
     // inputs and a live signal beat. Keep the same per-action stall guard.
-    const double TimeBudget=bStoryFrames ? 390. : 235.;
+    const double TimeBudget=bStoryFrames ? 390. : bTerrainAudit ? 250. : 235.;
     if (Now - Started > TimeBudget || StepAge > 45.0f || Player->IsDead())
     {
         Check(false, FString::Printf(TEXT("unexpected stop at phase %d wave %d age %.1f dead %d"), int32(Step), LastWave, StepAge, Player->IsDead()));
@@ -398,7 +399,8 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
         PC->ShowSettings(); PC->BackFromSettings();
         Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Main, TEXT("settings returns to main menu"));
         bEventAudit = FParse::Param(FCommandLine::Get(),TEXT("eventaudit"));
-        bRegionAudit = bEventAudit || FParse::Param(FCommandLine::Get(), TEXT("v7audit"));
+        bTerrainAudit = FParse::Param(FCommandLine::Get(),TEXT("terrainaudit"));
+        bRegionAudit = bEventAudit || bTerrainAudit || FParse::Param(FCommandLine::Get(), TEXT("v7audit"));
         if (bRegionAudit) AuditSeeds();
         PC->StartGame(FParse::Param(FCommandLine::Get(), TEXT("gunner")) ? ERogueliteRole::Gunner : ERogueliteRole::Swordfighter);
         PC->ShowPauseMenu(); PC->ShowSettings(); PC->BackFromSettings();
@@ -406,9 +408,9 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
         PC->ResumeGame();
         PC->SetViewTarget(Player);
         bRendered = FParse::Value(FCommandLine::Get(), TEXT("capturefolder="), CaptureDirectory);
-        bStoryFrames=bRendered && bRegionAudit && !bEventAudit && FParse::Param(FCommandLine::Get(),TEXT("storyframes"));
+        bStoryFrames=bRendered && bRegionAudit && !bEventAudit && !bTerrainAudit && FParse::Param(FCommandLine::Get(),TEXT("storyframes"));
         if (bRendered) IFileManager::Get().MakeDirectory(*CaptureDirectory, true);
-        if (bEventAudit) { NextSurvey(); break; }
+        if (bEventAudit || bTerrainAudit) { NextSurvey(); break; }
         Check(Player->GetHealth() == (RogueV8::UseReferenceStats() ? 6 : 10) && Player->GetShield() == (RogueV8::UseReferenceStats() ? 5 : 10) && Player->GetStamina() == Player->GetMaxStamina(), TEXT("starts with the selected profile's full health, shield and stamina"));
         PositionBefore = Player->GetActorLocation();
         Key(EKeys::W, true);
@@ -471,9 +473,11 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
             bSurveyReady = true;
         }
         if (bEventAudit && bRendered && !CaptureSurveyViews()) break;
+        if (bTerrainAudit && bRendered && !CaptureTerrainRooms()) break;
         bSurveyReady = false;
         AuditFloor();
         AuditCrossings();
+        if (bTerrainAudit) AuditTerrain();
         if (bEventAudit)
         {
             for (auto& Room : Dungeon->Rooms) if (Room.EventId >= 0) AuditEvent(Room);

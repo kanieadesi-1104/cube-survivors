@@ -72,6 +72,9 @@ namespace RogueRegionArt
     // so a lateral approach can line up with the narrow opening.
     TArray<FVector> GateTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward,
         const FVector* Approach=nullptr);
+    // Ground approach to a combat-room centre, starting at any clear
+    // local point. Shares the same cover and ramp footprints as GateTrail.
+    TArray<FVector> CenterTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Approach);
     void AtriumTrails(const FRogueliteRoom& Site,TArray<FBlock>& Surface);
 
     // Generate every layer with the same random stream at all quality levels.

@@ -225,6 +225,11 @@ void ARogueliteCampaignVerification::NextSurvey()
         Check(TraversedTemplates.Num()==30 && TraversedDoors>0 && TraversedSlopes>0,
             FString::Printf(TEXT("REGION_V7 live maps ordinary_and_elite=%d links=%d slopes=%d"),
                 TraversedTemplates.Num(),TraversedDoors,TraversedSlopes));
+        if (bTerrainAudit)
+        {
+            FinishTerrain();
+            return;
+        }
         if (bEventAudit)
         {
             Check(SurveyedEvents.Num()==9 && Stations==3,TEXT("all nine event spaces and all station tiers exercised"));
@@ -421,6 +426,21 @@ bool ARogueliteCampaignVerification::CaptureStoryFrame()
         const FVector Eye=PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : Player->GetPawnViewLocation();
         const bool Clear=!GetWorld()->LineTraceTestByChannel(Eye,Letter,ECC_Visibility,
             FCollisionQueryParams(SCENE_QUERY_STAT(StorySightline),false,Player));
+        // Check the subjects of the letters as well. A readable envelope
+        // alone can still cover the lamp glass, boots or the little bell.
+        static const FVector Subjects[3][3]={
+            {{0,0,110},{29,-32,140},{0,0,132}},
+            {{-8,-9,100},{-45,-14,166},{34,-8,133}},
+            {{-45,4,69},{-9,0,159},{-27,0,119}}
+        };
+        const FVector Subject=Exhibit.Base+Exhibit.Facing.RotateVector(Subjects[Floor-1][RoomId==0 ? 0 : RoomId==7 ? 1 : 2]);
+        FVector2D Detail=FVector2D::ZeroVector;
+        const bool SubjectClear=PC->ProjectWorldLocationToScreen(Subject,Detail) && Detail.X>.13*Width &&
+            Detail.X<Projected.X-.025*Width && Detail.Y>.12*Height && Detail.Y<.82*Height &&
+            !GetWorld()->LineTraceTestByChannel(Eye,Subject,ECC_Visibility,
+                FCollisionQueryParams(SCENE_QUERY_STAT(StorySubject),false,Player));
+        Check(SubjectClear,FString::Printf(TEXT("STORY_SUBJECT pixel=%.0f,%.0f clear of seal by %.1f px"),
+            Detail.X,Detail.Y,Projected.X-Detail.X));
         const bool Visible=RoomId!=3 || (Dungeon->ExitRecord.IsValid() && Dungeon->ExitRecord->IsVisible());
         const bool Found=Journal->KnowsNote(Floor,RoomId) && Dungeon->GetCurrentRoomId()==RoomId &&
             Dungeon->GetActiveRoomId()==INDEX_NONE && PC->IsGameplayInputAllowed() &&

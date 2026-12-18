@@ -38,6 +38,15 @@ private:
     void AuditSeeds();
     void AuditFloor();
     bool CaptureSurveyViews();
+    bool CaptureTerrainRooms();
+    void AuditTerrain();
+    void FinishTerrain();
+    bool WalkTerrain(const FRogueliteRoom& Room,TConstArrayView<FVector> LocalPath);
+    bool AuditOpening(FRogueliteRoom& Room,int32 Via);
+    bool bTerrainAudit = false;
+    TSet<int32> TerrainRooms;
+    int32 TerrainBridges = 0, TerrainCover = 0, TerrainSpawns = 0, TerrainWaves = 0;
+    int32 TerrainPhotoRoom = INDEX_NONE;
     bool CaptureStoryFrame();
     enum class EStoryFrame : uint8 { Approach, Settle, Captured, OpenMap, ReadMap, CloseMap, Resume };
     EStoryFrame StoryFrame=EStoryFrame::Approach;
