@@ -143,7 +143,7 @@ void ARogueliteHUD::DrawEnemyIndicators(const ARoguelitePlayerCharacter* Hero) c
         const bool DeviceLabel=Enemy->IsDevice() && (Dummy || Distance<850) && Enemy->CanTakeCombatHit();
         const FVector Anchor=Enemy->IsDevice() ? Enemy->GetActorLocation()+FVector(0,0,143) :
             Enemy->GetHeadAimPoint()+FVector(0,0,Enemy->GetHeadHitRadius()+17);
-        FVector2D Head;
+        FVector2D Head=FVector2D::ZeroVector;
         const bool Visible=Distance<=3000 && ProjectHUD(Anchor,Head)
             && InView(Head) && PlayerOwner->LineOfSightTo(Enemy);
         if (!Dummy && Warning && !Support && CueOrigins.Num()<4) DrawCue(*Enemy,Visible);

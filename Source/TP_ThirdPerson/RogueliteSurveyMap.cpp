@@ -160,9 +160,9 @@ void ARogueliteHUD::DrawRoomMap(const ARogueliteGameMode* Mode, bool bExpanded) 
                     }
                     else
                     {
-                        const TCHAR* Location=S.Id==0 ? TEXT("出发时留意小路左侧") :
-                            S.Id==7 ? TEXT("在补给柜台旁找一找") : TEXT("清场后查看出口左侧");
-                        FitText(Location,Card+FVector2D(12,32),202,12,White);
+                        const TCHAR* LetterHint=S.Id==0 ? TEXT("出发时留意入口路旁") :
+                            S.Id==7 ? TEXT("在补给柜台旁找一找") : TEXT("清场后查看出口两旁");
+                        FitText(LetterHint,Card+FVector2D(12,32),202,12,White);
                         FitText(TEXT("走近盖有印记的白纸"),Card+FVector2D(12,54),202,12,White);
                     }
                 }
