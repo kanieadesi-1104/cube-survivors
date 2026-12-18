@@ -281,7 +281,10 @@ void ARogueliteHUD::DrawRoomProgress(const ARogueliteGameMode* Mode)
 		const FVector2D Banner(LayoutSize.X * .5f - 180, 178);
 		PanelHUD(Banner, FVector2D(360, 66), CombatUI::Green);
 		TextHUD(TEXT("房间已清空"), Banner + FVector2D(180, 9), 22, CombatUI::Green, true, true);
-		TextHUD(TEXT("中央出现宝箱 · 靠近按 E 开启"), Banner + FVector2D(180, 41), 13, CombatUI::White, true);
+		const auto* OwnerPC=Cast<ARoguelitePlayerController>(PlayerOwner);
+		const FString UseKey=OwnerPC ? OwnerPC->Binding(ESurveyAction::Interact) : TEXT("E");
+		const FString Anchor=Dungeon->GetFloorNumber()==2 && Room->TemplateIndex==7 && !Room->bElite ? TEXT("桥外高堤") : TEXT("房间中央");
+		TextHUD(Anchor+TEXT("出现宝箱 · 靠近按 ")+UseKey+TEXT(" 开启"), Banner + FVector2D(180, 41), 13, CombatUI::White, true);
 	}
 
 	static const bool bRoomDebug = FParse::Param(FCommandLine::Get(), TEXT("roomdebug"));
@@ -422,16 +425,31 @@ void ARogueliteHUD::DrawHUD()
 	if (!Mode->IsInCamp()) DrawObjectiveGuidance(PawnCharacter, Mode);
 	else
 	{
-		TextHUD(TEXT("回响营地 · 练习与出发"), FVector2D(28,25), 24, CombatUI::Gold, false, true);
-		TextHUD(TEXT("青色台座：剑士    蓝色台座：枪手    金色石门：出发"), FVector2D(28,62), 15, CombatUI::White);
+		const auto* J=RogueJourney::Get(this);
+		const FString Shortcut=PC ? PC->Binding(ESurveyAction::Map) : TEXT("Tab");
+		PanelHUD({26,24},{272,74},CombatUI::Gold);
+		TextHUD(TEXT("回响营地"),{42,31},21,CombatUI::White,false,true);
+		TextHUD(Shortcut+TEXT("  任务台   /   勘测点  ")+FString::FromInt(J?J->Profile.Points:0),{43,65},14,CombatUI::Gold);
+		static const TCHAR* Signs[]={TEXT("剑士"),TEXT("枪手"),TEXT("出发"),TEXT("任务台"),TEXT("工坊"),TEXT("档案馆"),TEXT("观景台")};
+		TArray<FVector2D> Placed;
 		for (TActorIterator<ARogueliteCampStation> It(GetWorld()); It; ++It)
 		{
+			const int32 Id=It->GetKind();
+			const double Range=FVector::Dist2D(PawnCharacter->GetActorLocation(),It->GetActorLocation());
 			FVector2D Point;
-			if (ProjectHUD(It->GetActorLocation()+FVector(0,0,120), Point))
-			{
-				Point.X = FMath::Clamp(Point.X, 85.0, LayoutSize.X - 85.0);
-				TextHUD(It->GetKind() == 2 ? TEXT("石门遗迹 →") : It->GetKind() == 0 ? TEXT("剑士武器架") : TEXT("枪手武器架"), Point, 16, CombatUI::Gold, true, true);
-			}
+			if (Id<0 || Id>=7 || Range>1980 || !ProjectHUD(It->GetActorLocation()+FVector(0,0,Id==2?172:Id>=3?220:154),Point)) continue;
+			if (Point.X<56 || Point.X>LayoutSize.X-56 || Point.Y<70 || Point.Y>LayoutSize.Y*.72 ||
+				(Point.X<338 && Point.Y<138) || (Point.Y>LayoutSize.Y-205 && Point.X<385)) continue;
+			if (Placed.ContainsByPredicate([Point](FVector2D Other)
+				{ return FMath::Abs(Point.X-Other.X)<102 && FMath::Abs(Point.Y-Other.Y)<43; })) continue;
+			Placed.Add(Point);
+			const bool bNear=Range<275;
+			const auto& Accent=Id==2 ? CombatUI::Gold : Id==0 || Id==3 ? CombatUI::Green : CombatUI::Blue;
+			const double Width=Id<3 || Id==4 ? 64 : 86;
+			RectHUD(Point-FVector2D(Width*.5,5),{Width,32},bNear ? Accent : CombatUI::Ink);
+			TextHUD(Signs[Id],Point,15,bNear?CombatUI::Ink:CombatUI::White,true,true);
+			StrokeHUD(Point+FVector2D(-5,31),Point+FVector2D(0,35),Accent,2);
+			StrokeHUD(Point+FVector2D(0,35),Point+FVector2D(5,31),Accent,2);
 		}
 	}
 	if (Mode->UsesJourneyFlow()) if (const auto* Journey = RogueJourney::Get(this))
