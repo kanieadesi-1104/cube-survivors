@@ -3,51 +3,9 @@ param([string]$Report = 'WeaponV5Published', [switch]$WithRoutes, [switch]$WithF
 if ($WithRoutes -and !$PSBoundParameters.ContainsKey('Report')) { $Report = 'BuildV6' }
 
 if ($WithFlightMeshes -and !$PSBoundParameters.ContainsKey('Report')) { $Report = 'MapV7' }
-$ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$project = (Get-Item -LiteralPath (Join-Path $root 'UE5_RogueliteDemo.uproject')).FullName
-$endpoint = "http://127.0.0.1:$Port/mcp"
-$owner = (Get-NetTCPConnection -LocalPort $Port -State Listen |
-    Select-Object -First 1 -ExpandProperty OwningProcess)
-$editor = Get-CimInstance Win32_Process -Filter "ProcessId = $owner"
-if ($editor.Name -ne 'UnrealEditor.exe' -or $editor.CommandLine -notlike "*$project*") {
-    throw "The MCP listener is not the editor for $project."
-}
-
-$headers = @{ Accept = 'application/json, text/event-stream' }
-$script:requestId = 0
-function Invoke-UeRpc([string]$Method, [hashtable]$Parameters, [switch]$Notification) {
-    $body = @{ jsonrpc = '2.0'; method = $Method }
-    if ($null -ne $Parameters) { $body.params = $Parameters }
-    if (!$Notification) { $body.id = ++$script:requestId }
-    $reply = Invoke-WebRequest -Uri $endpoint -Method Post -ContentType 'application/json' -UseBasicParsing `
-        -Headers $headers -Body ($body | ConvertTo-Json -Depth 12 -Compress) -TimeoutSec 60
-    $session = $reply.Headers['Mcp-Session-Id']
-    if ($session) { $headers['Mcp-Session-Id'] = ($session | Select-Object -First 1) }
-    if ($Notification) { return }
-    $rpc = $reply.Content | ConvertFrom-Json
-    if ($rpc.error) { throw "$Method failed: $($rpc.error.message)" }
-    if ($rpc.result.isError) { throw "$Method failed: $($rpc.result.content.text)" }
-    return $rpc.result
-}
-function Invoke-UeTool([string]$Toolset, [string]$Tool, [hashtable]$Arguments) {
-    $argsForEditor = @{ toolset_name = $Toolset; tool_name = $Tool; arguments = $Arguments }
-    $result = Invoke-UeRpc 'tools/call' @{ name = 'call_tool'; arguments = $argsForEditor }
-    return ($result.content[0].text | ConvertFrom-Json).returnValue
-}
-
-$hello = Invoke-UeRpc 'initialize' @{
-    protocolVersion = '2025-06-18'; capabilities = @{}
-    clientInfo = @{ name = 'RogueliteDeveloper'; version = '1.0' }
-}
-$headers['MCP-Protocol-Version'] = $hello.protocolVersion
-Invoke-UeRpc 'notifications/initialized' -Notification
-$toolNames = @((Invoke-UeRpc 'tools/list' @{}).tools | ForEach-Object name)
-if ('call_tool' -notin $toolNames) { throw 'The connected editor did not advertise call_tool.' }
-
+. (Join-Path $PSScriptRoot 'EditorMcp.ps1') -Port $Port
 $automation = 'AutomationTestToolset.AutomationTestToolset'
 $staticMesh = 'editor_toolset.toolsets.static_mesh.StaticMeshTools'
-$listing = Invoke-UeRpc 'tools/call' @{ name = 'list_toolsets'; arguments = @{} }
 foreach ($required in @($automation, $staticMesh)) {
     if ($listing.content[0].text -notlike "*$required*") { throw "Missing editor toolset $required." }
 }
