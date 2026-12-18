@@ -30,9 +30,8 @@ void ARogueliteEnemy::PreviewSpecies(ERogueliteEnemyType Type)
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn,ECR_Overlap);
 	if (IsAirborneFoe())
 	{
-		AirOrigin = Practice.Home;
 		AirPhase = EAirPhase::Cruise;
-		SetActorLocation(FVector(AirOrigin.X,AirOrigin.Y,FlightFloor+263.f),true);
+		SetActorLocation(FVector(Practice.Home.X,Practice.Home.Y,FlightFloor+263.f),true);
 	}
 	else SetActorLocation(Practice.Point+FVector(0,0,60),false);
 	bSubmerged = Type == ERogueliteEnemyType::WaterAmbusher;
@@ -112,7 +111,7 @@ void ARogueliteEnemy::BeginPreview(float Now)
 	const float Radius = bGuardSlamTelegraph ? (bGuardCleave ? 600.f : 320.f) :
 		EnemyType == E::ChainWarden ? 310.f : IsShieldBearer() ? Card.Range + 15.f :
 		EnemyType == E::Runner ? 280.f : 195.f;
-	const float HalfAngle = bGuardSlamTelegraph ? (bGuardCleave ? 50.f : 180.f) :
+	const float HalfAngle = bGuardSlamTelegraph ? (bGuardCleave ? (EnemyType == E::ZeroCore ? 67.f : 50.f) : 180.f) :
 		EnemyType == E::ChainWarden ? 114.f : IsShieldBearer() ? 105.f : EnemyType == E::Runner ? 25.f : 70.f;
 	StartAttackPresentation(Duration,(bShot || IsAirborneFoe() || Pattern != EPattern::None) ? 0.f : Radius,HalfAngle);
 	AttackStarted = Now;
@@ -126,17 +125,7 @@ void ARogueliteEnemy::BeginPreview(float Now)
 	{
 		++DiveNumber;
 		AirPhase = EAirPhase::Warning;
-		const bool bShooter = EnemyType == E::HoverArcher;
-		FVector Mark = Practice.Point + AttackDirection * FMath::Clamp(Distance,190.f,bShooter ? 725.f : 550.f);
-		FindGround(Mark+FVector(0,0,68),Mark);
-		GroundTelegraphLocation = Mark;
-		const FVector Land = bShooter ? Practice.Point + AttackDirection*175.f : Mark;
-		AirEndpoint = Land + FVector(0,0,79.5f);
-		ShotDirection = (Mark+FVector(0,0,71)-GetActorLocation()).GetSafeNormal();
-		SetPrimaryWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(),Mark,AttackDirection,bShooter ? 54.f : 104.f,
-			Duration+(bShooter ? 0.f : .46f),bShooter));
-		if (bShooter) AddWarning(ARoguelitePresentation::Telegraph(GetWorld(),Land,AttackDirection,43.f,180,
-			Duration+.46f,RogueEnemySignals::EMarker::Perch));
+		StartFlightWarning(SlamOrigin + (Target-SlamOrigin).GetClampedToMaxSize2D(Card.Range));
 	}
 	else if (Pattern != EPattern::None)
 	{
@@ -156,8 +145,8 @@ void ARogueliteEnemy::BeginPreview(float Now)
 	}
 	else if (bShot)
 	{
-		MakeVolleyWarning(ProjectileCount(),bRingVolley);
-		const FVector Start = SlamOrigin + AttackDirection*(ProjectileCount() > 1 ? 0.f : 75.f) + FVector(0,0,8);
+		MakeVolleyWarning();
+		const FVector Start = ProjectileMuzzle();
 		ShotDirection = FRotator((Target-Start).Rotation().Pitch,AttackDirection.Rotation().Yaw,0).Vector();
 	}
 	else if (Practice.TravelSpeed > 0.f && bHitWall && IsHeavy()) ShowPracticeStop();
@@ -176,11 +165,11 @@ void ARogueliteEnemy::ReleasePreview(float Now)
 	if (IsAirborneFoe())
 	{
 		AirPhase = EAirPhase::Descent;
+		Practice.ReturnFrom = GetActorLocation();
 		if (EnemyType == E::HoverArcher)
 		{
 			if (ActiveTelegraph.IsValid()) ActiveTelegraph->Destroy();
 			ActiveTelegraph.Reset();
-			ShotDirection = (GroundTelegraphLocation+FVector(0,0,71)-GetActorLocation()).GetSafeNormal();
 			StartPracticeVolley(Now);
 		}
 		bMeleeTelegraph = false;
@@ -294,7 +283,7 @@ void ARogueliteEnemy::FinishPracticeStrike(float Now)
 	if (const auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0)))
 	{
 		const FVector Here = Hero->GetActorLocation();
-		if (InWarningArea(Here) && (EnemyType != ERogueliteEnemyType::Grunt || FVector::Dist2D(Here,GetActorLocation())<=145.f))
+		if (InWarningArea(Here) && (EnemyType != ERogueliteEnemyType::Grunt || FVector::Dist2D(Here,GetActorLocation())<=LightContactRadius))
 		{
 			Practice.bInPath = true;
 			Practice.bTouched = !Hero->IsInDashProtection();
@@ -330,24 +319,40 @@ void ARogueliteEnemy::FinishPracticeCharge(float Now)
 
 void ARogueliteEnemy::TickPracticeFlight(float Now)
 {
-	const FVector High(AirOrigin.X,AirOrigin.Y,FlightFloor+263.f);
+	const FVector High(Practice.Home.X,Practice.Home.Y,FlightFloor+263.f);
 	const bool bShooter = EnemyType == ERogueliteEnemyType::HoverArcher;
 	if (AirPhase == EAirPhase::Warning && bShooter)
 	{
-		const float Drop = FMath::Clamp(2.f*(Now-AttackStarted)/WindupDuration-1.f,0.f,1.f);
-		SetActorLocation(High-FVector(0,0,73.f*Drop*Drop),true);
+		const auto* Hero = UGameplayStatics::GetPlayerCharacter(this,0);
+		const FVector Target = Hero ? Hero->GetActorLocation() : SlamOrigin + FVector(0,0,24);
+		const float Range = RogueEnemyV8::Attack(EnemyType).Range;
+		TrackAirShot(AirOrigin + (Target-AirOrigin).GetClampedToMaxSize2D(Range),Now,GetWorld()->GetDeltaSeconds());
 	}
 	if (AirPhase == EAirPhase::Descent)
 	{
 		const float T = FMath::Clamp((Now-StrikeStarted)/.46f,0.f,1.f);
-		SetActorLocation(FMath::Lerp(High-FVector(0,0,bShooter ? 73 : 0),AirEndpoint,T),true);
-		if (T < 1.f) return;
+		FHitResult Block;
+		SetActorLocation(FMath::Lerp(Practice.ReturnFrom,AirEndpoint,T),true,&Block);
+		if (!Block.bBlockingHit && T < 1.f) return;
 		ClearTelegraph();
 		AirPhase = EAirPhase::Rest;
 		StrikeStarted = Now;
-		if (!bShooter)
+		if (Block.bBlockingHit)
 		{
-			UpdatePracticeContact(AirEndpoint,AirEndpoint,104.f);
+			// A new obstacle also interrupts a live dive. Never evaluate
+			// contact, or award a dodge, on the far side of the obstruction.
+			FVector Landing;
+			if (FindGround(GetActorLocation(),Landing)) SetActorLocation(Landing+FVector(0,0,79.5),true);
+			AirEndpoint = GetActorLocation();
+		}
+		else if (!bShooter)
+		{
+			const auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
+			if (Hero && InWarningArea(Hero->GetActorLocation()))
+			{
+				Practice.bInPath = true;
+				Practice.bTouched = !Hero->IsInDashProtection();
+			}
 			ResolvePracticeContact();
 		}
 		// Start the complete low window at actual touchdown, even on a slow frame.
@@ -418,7 +423,9 @@ void ARogueliteEnemy::TickPreview(float Now)
 		const FVector Previous = GetActorLocation();
 		FHitResult Stop;
 		SetActorLocation(SlamOrigin + AttackDirection*Travel,true,&Stop);
-		UpdatePracticeContact(Previous,GetActorLocation(),EnemyType == ERogueliteEnemyType::Runner ? 145.f : WindupRadius);
+		const bool bRunner = EnemyType == ERogueliteEnemyType::Runner;
+		if (!bRunner || Now-StrikeStarted>=RunnerContactDelay)
+			UpdatePracticeContact(Previous,GetActorLocation(),bRunner ? LightContactRadius : WindupRadius);
 		if (Stop.bBlockingHit || Travel >= CommittedChargeTravel) FinishPracticeCharge(Now);
 		return;
 	}

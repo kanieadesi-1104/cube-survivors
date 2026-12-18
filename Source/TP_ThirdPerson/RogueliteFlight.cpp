@@ -191,6 +191,72 @@ void ARogueliteEnemy::UpdateFlightPose(float Now)
 	FlightMarker->SetWorldLocation(Ground + FVector(0,0,2.3));
 }
 
+bool ARogueliteEnemy::InDiveFootprint(const FVector& Center, const FVector& Position)
+{
+	return FVector::DistSquared2D(Center,Position) <= FMath::Square(ImpactRadius) &&
+		FMath::Abs(Center.Z-Position.Z) < 115.;
+}
+
+// The rehearsal and the live attack share the aim point, footprint, muzzle
+// height and perch. Only a live room projects the perch to its navigation mesh.
+void ARogueliteEnemy::StartFlightWarning(const FVector& Target)
+{
+	const bool bArcher = EnemyType == ERogueliteEnemyType::HoverArcher;
+	AirOrigin = GetActorLocation();
+	const float Distance = FVector::Dist2D(AirOrigin,Target);
+	SlamOrigin = Target - FVector(0,0,24);
+	ShotDirection = (SlamOrigin-AirOrigin).GetSafeNormal();
+	GroundTelegraphLocation = SurfaceBelow(*this,Target,FlightFloor) + FVector(0,0,3.2);
+	AirEndpoint = GroundTelegraphLocation + FVector(0,0,RestHeight-3.2);
+	if (bArcher)
+	{
+		const FVector Ahead = AirOrigin + AttackDirection * FMath::Min(Distance,175.f);
+		FVector Perch = SurfaceBelow(*this,Ahead,FlightFloor);
+		if (!bPreviewSpecies)
+		{
+			if (auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
+			{
+				FNavLocation Walkable;
+				if (Nav->ProjectPointToNavigation(Perch,Walkable,FVector(160,160,135))) Perch = Walkable.Location;
+			}
+		}
+		AirEndpoint = Perch + FVector(0,0,RestHeight);
+	}
+	ClearTelegraph();
+	SetPrimaryWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(),GroundTelegraphLocation,AttackDirection,
+		bArcher ? 54.f : ImpactRadius, WindupDuration + (bArcher ? 0.f : .46f), bArcher));
+	if (bArcher) AddWarning(ARoguelitePresentation::Telegraph(GetWorld(),AirEndpoint-FVector(0,0,RestHeight-3),
+		AttackDirection,43.f,180,WindupDuration+.46f,RogueEnemySignals::EMarker::Perch));
+}
+
+void ARogueliteEnemy::TrackAirShot(const FVector& Target, float Now, float Dt)
+{
+	const float Progress = FMath::Clamp((Now-AttackStarted)/FMath::Max(.01f,WindupDuration),0.f,1.f);
+	const FVector Here = GetActorLocation();
+	if (Progress < .5f)
+	{
+		if (!bPreviewSpecies && !RogueV8::UseBehavior()) return;
+		const FVector Aim = Target - FVector(0,0,24) - Here;
+		const float PreviousYaw = AttackDirection.Rotation().Yaw;
+		const float Yaw = Aim.SizeSquared2D()<1. ? PreviousYaw :
+			FMath::FixedTurn(PreviousYaw,float(Aim.Rotation().Yaw),90.f * Dt);
+		AttackDirection = FRotator(0,Yaw,0).Vector();
+		ShotDirection = FRotator(Aim.Rotation().Pitch,Yaw,0).Vector();
+		SetActorRotation(AttackDirection.Rotation());
+		SlamOrigin = Here + ShotDirection * Aim.Size();
+		GroundTelegraphLocation = SurfaceBelow(*this,SlamOrigin,FlightFloor) + FVector(0,0,3.2);
+		if (ActiveTelegraph.IsValid())
+			ActiveTelegraph->SetActorLocationAndRotation(GroundTelegraphLocation+FVector(0,0,3),
+				FRotator(0,FMath::FindDeltaAngleDegrees(InitialWarningYaw,Yaw),0));
+		return;
+	}
+	// After the lock only the muzzle height changes. Compensate pitch so
+	// the projectile still passes through the exact advertised point.
+	const float Drop = 73.f * FMath::Square((Progress-.5f)*2.f);
+	SetActorLocation(FVector(Here.X,Here.Y,AirOrigin.Z-Drop),true);
+	ShotDirection = (SlamOrigin-GetActorLocation()).GetSafeNormal();
+}
+
 void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 {
 	// Native character collision remains authoritative after an external impulse.
@@ -201,7 +267,8 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 	const bool bLeader = EnemyType == ERogueliteEnemyType::WindAlpha;
 	const bool bV8 = RogueV8::UseBehavior();
 	const auto& Row = RogueEnemyV8::Attack(EnemyType);
-	const FVector Forward = (Hero - Here).GetSafeNormal2D();
+	FVector Forward = (Hero - Here).GetSafeNormal2D();
+	if (Forward.IsNearlyZero()) Forward = GetActorForwardVector().GetSafeNormal2D();
 	const FVector Surface = SurfaceBelow(*this,Here,FlightFloor);
 	// Fixed launch datum prevents climbing an obstacle one cover top at a time.
 	const double CruiseZ = FlightFloor + CruiseHeight + 12.f * FMath::Sin(Now * 3.f);
@@ -232,8 +299,7 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			if (Hit.bBlockingHit) CancelCommittedAttack();
 			else RecordRelease();
 		}
-		const bool bDiveContact = !bArcher && !Hit.bBlockingHit && FVector::DistSquared2D(GetActorLocation(),Hero) <= FMath::Square(ImpactRadius) &&
-			FMath::Abs(GetActorLocation().Z - Hero.Z) < 115 && ClearLine(*this,Player);
+		const bool bDiveContact = !bArcher && !Hit.bBlockingHit && InDiveFootprint(GetActorLocation(),Hero) && ClearLine(*this,Player);
 		if (bDiveContact) HitHero(Player, TouchDamage, AirOrigin);
 		bMeleeTelegraph = false;
 		ClearTelegraph();
@@ -253,26 +319,7 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 	}
 	if (AirPhase == EAirPhase::Warning)
 	{
-		if (bV8 && bArcher && Now - AttackStarted < .5f * WindupDuration)
-		{
-			const FVector Aim = Hero - FVector(0, 0, 24) - Here;
-			const float Yaw = FMath::FixedTurn(AttackDirection.Rotation().Yaw, Aim.Rotation().Yaw, 90.f * Dt);
-			AttackDirection = FRotator(0, Yaw, 0).Vector();
-			ShotDirection = FRotator(Aim.Rotation().Pitch, Yaw, 0).Vector();
-			SetActorRotation(AttackDirection.Rotation());
-			SlamOrigin = Here + ShotDirection * Aim.Size();
-			GroundTelegraphLocation = SurfaceBelow(*this, SlamOrigin, FlightFloor) + FVector(0,0,3.2);
-			if (ActiveTelegraph.IsValid())
-				ActiveTelegraph->SetActorLocationAndRotation(GroundTelegraphLocation+FVector(0,0,3),
-					FRotator(0,FMath::FindDeltaAngleDegrees(InitialWarningYaw,Yaw),0));
-		}
-		if (bArcher && GetAttackProgress() >= .5f)
-		{
-			// The target locks at half windup. Only the firing height changes as the wings fold.
-			const float Drop = 73.f * FMath::Square((GetAttackProgress()-.5f)*2.f);
-			SetActorLocation(FVector(Here.X,Here.Y,AirOrigin.Z-Drop),true);
-			ShotDirection = (SlamOrigin - GetActorLocation()).GetSafeNormal();
-		}
+		if (bArcher) TrackAirShot(Hero,Now,Dt);
 		if (Now < AirPhaseEnd || (bArcher && !ReadyForRelease())) return;
 		if (bArcher)
 		{
@@ -281,9 +328,9 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			ActiveTelegraph.Reset();
 			bMeleeTelegraph = false;
 			// Spawn at the body so the projectile sweep also tests nearby cover.
-			if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(GetActorLocation(),ShotDirection.Rotation()))
+			if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(ProjectileMuzzle(),ShotDirection.Rotation()))
 			{
-				Bolt->Launch(this,ShotDirection,630,TouchDamage);
+				Bolt->Launch(this,ShotDirection,ProjectileSpeed(),TouchDamage);
 				RecordProjectileLaunch();
 			}
 		}
@@ -310,28 +357,7 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 		AirPhaseEnd = Now + WindupDuration;
 		AttackDirection = Forward;
 		InitialWarningYaw = Forward.Rotation().Yaw;
-		AirOrigin = Here;
-		SlamOrigin = Hero - FVector(0,0,24);
-		ShotDirection = (SlamOrigin - Here).GetSafeNormal();
-		GroundTelegraphLocation = SurfaceBelow(*this,Hero,FlightFloor) + FVector(0,0,3.2);
-		AirEndpoint = GroundTelegraphLocation - FVector(0,0,3.2) + FVector(0,0,RestHeight);
-		if (bArcher)
-		{
-			// The archer glides towards a walkable counterattack perch after releasing its shot.
-			const FVector Ahead = Here + Forward * FMath::Min(Distance, 175.f);
-			FVector Perch = SurfaceBelow(*this,Ahead,FlightFloor);
-			if (auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
-			{
-				FNavLocation Walkable;
-				if (Nav->ProjectPointToNavigation(Perch,Walkable,FVector(160,160,135))) Perch = Walkable.Location;
-			}
-			AirEndpoint = Perch + FVector(0,0,RestHeight);
-		}
-		ClearTelegraph();
-		SetPrimaryWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(),GroundTelegraphLocation,Forward, bArcher ? 54 : ImpactRadius,
-			WindupDuration + (bArcher ? 0.f : .46f), bArcher));
-		if (bArcher) AddWarning(ARoguelitePresentation::Telegraph(GetWorld(), AirEndpoint - FVector(0, 0, RestHeight - 3),
-			Forward, 43.f, 180, WindupDuration + .46f, RogueEnemySignals::EMarker::Perch));
+		StartFlightWarning(Hero);
 		RecordOffensiveWarning();
 		RogueExpedition::Sound(this, bArcher ? TEXT("Bow") : TEXT("Dive"), Here);
 		return;

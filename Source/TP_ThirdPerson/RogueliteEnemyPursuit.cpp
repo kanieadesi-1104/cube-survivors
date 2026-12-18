@@ -171,14 +171,12 @@ void ARogueliteEnemy::TrackWarning(const ARoguelitePlayerCharacter& Player, floa
 	SetActorRotation(AttackDirection.Rotation());
 	if (bShot)
 	{
-		const int32 Count = ProjectileCount();
-		const FVector Muzzle = SlamOrigin + AttackDirection * (Count > 1 ? 0.f : 75.f) + FVector(0, 0, 8);
+		const FVector Muzzle = ProjectileMuzzle();
 		ShotDirection = FRotator((Aim - Muzzle).Rotation().Pitch, Yaw, 0).Vector();
-		const float Spacing = Count == 3 ? 20.f : 15.f;
-		if (ActiveTelegraph.IsValid()) ActiveTelegraph->SetActorRotation(FRotator(0, Yaw - (Count - 1) * .5f * Spacing, 0));
+		if (ActiveTelegraph.IsValid()) ActiveTelegraph->SetActorRotation(FRotator(0, Yaw+ProjectileAngle(0), 0));
 		for (int32 I = 0; I < AdditionalWarnings.Num(); ++I)
 			if (AdditionalWarnings[I].IsValid())
-				AdditionalWarnings[I]->SetActorRotation(FRotator(0, Yaw + (I + 1 - (Count - 1) * .5f) * Spacing, 0));
+				AdditionalWarnings[I]->SetActorRotation(FRotator(0, Yaw+ProjectileAngle(I+1), 0));
 	}
 	else if (ActiveTelegraph.IsValid())
 		ActiveTelegraph->SetActorRotation(FRotator(0, FMath::FindDeltaAngleDegrees(InitialWarningYaw, Yaw), 0));

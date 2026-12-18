@@ -143,9 +143,15 @@ bool ARogueliteEnemy::PlaceDevice(EDevice Kind, const FVector& Floor)
 	FActorSpawnParameters Params;
 	Params.Owner = this;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	// Devices share the enemy hit interface, but never need an AI controller.
+	// Opt out before PostInitializeComponents can auto-possess the new pawn.
+	Params.bDeferConstruction = true;
 	const FVector Spawn = Floor + FVector(0,0,61);
 	auto* Device = GetWorld()->SpawnActor<ARogueliteEnemy>(Spawn,GetActorRotation(),Params);
 	if (!Device) return false;
+	Device->AutoPossessAI = EAutoPossessAI::Disabled;
+	Device->FinishSpawning(FTransform(GetActorRotation(),Spawn));
+	if (!IsValid(Device) || Device->IsActorBeingDestroyed()) return false;
 	Mechanism = Device;
 	Device->ConfigureDevice(*this,Kind);
 	return true;
@@ -154,11 +160,13 @@ bool ARogueliteEnemy::PlaceDevice(EDevice Kind, const FVector& Floor)
 void ARogueliteEnemy::ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind)
 {
 	Configure(ERogueliteEnemyType::Device);
-	SetOwner(&Source);
 	DeviceKind = Kind;
 	bTrainingDummy = Source.IsSpeciesPreview();
 	GetCharacterMovement()->DisableMovement();
 	if (auto* AI = Cast<AAIController>(GetController())) { AI->UnPossess(); AI->Destroy(); }
+	// APawn::UnPossessed clears Owner. Bind the source last for both live
+	// and camp devices, including an already possessed pawn being converted.
+	SetOwner(&Source);
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	GetCapsuleComponent()->SetCollisionResponseToAllChannels(ECR_Ignore);
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);

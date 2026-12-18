@@ -75,7 +75,7 @@ FString ARogueliteEnemy::GetPracticePrompt() const
 	case E::Shooter: return TEXT("瞄线过半时横移，或挥刀斩弹");
 	case E::TideCaster: return TEXT("三岔潮矢，拉开距离穿过弹隙");
 	case E::WindDiver: return TEXT("离开箭纹圆环，落地后靠近攻击");
-	case E::HoverArcher: return TEXT("收翼时避开瞄点，到短环处反击");
+	case E::HoverArcher: return TEXT("前半追瞄，收翼时侧移，短环处反击");
 	case E::WindAlpha: return DiveNumber%2 ? TEXT("避开首个落点，留体力躲第二次") : TEXT("看第二个圆环，落低后追击");
 	case E::RootWhip: return TEXT("走进根刺间的空隙，再靠近本体");
 	case E::BellKeeper: return Pattern == EPattern::Ward ? TEXT("听见铃声，沿连线打断护盾施法") : TEXT("避开飞弹，近身打断下一次响铃");
@@ -102,7 +102,7 @@ FString ARogueliteEnemy::GetPracticePrompt() const
 	case E::ZeroCore:
 		if (BossPhase == 3) return TEXT("三阶机臂冲锋，横移离开整条带");
 		if (BossPhase == 2) return Pattern == EPattern::Beam ? TEXT("二阶跨区射线，侧移越过边线") : TEXT("二阶扇射，走进弹隙");
-		return bGuardCleave ? TEXT("一阶机臂横扫，绕向背后") : TEXT("一阶核心圆震，退到圆圈外");
+		return bGuardCleave ? TEXT("一阶机臂横扫，绕向背后") : TEXT("一阶圆震，原地跳无效，退到圈外");
 	default: return TEXT("读预警，避开后攻击");
 	}
 }

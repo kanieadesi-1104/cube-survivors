@@ -16,52 +16,97 @@ void ARogueliteHUD::DrawEnemyIndicators(const ARoguelitePlayerCharacter* Hero) c
     const auto* PC=Cast<ARoguelitePlayerController>(PlayerOwner);
     TArray<FVector2D,TInlineAllocator<12>> Occupied;
     TArray<FVector2D,TInlineAllocator<8>> Arrows;
+    const auto InView=[this](const FVector2D& P)
+    {
+        return P.X>59 && P.X<LayoutSize.X-59 && P.Y>82 && P.Y<LayoutSize.Y-74 &&
+            !(P.X<357 && P.Y<179) && !(P.X>LayoutSize.X-223 && P.Y<195) &&
+            !(P.X<350 && P.Y>LayoutSize.Y-185) && !(P.X>LayoutSize.X-310 && P.Y>LayoutSize.Y-139);
+    };
+    const auto DrawCue=[&](const ARogueliteEnemy& Enemy,bool Visible)
+    {
+        FVector Source;
+        bool AtFeet=false;
+        if (!Enemy.GetThreatIndicator(Origin,Source,AtFeet)) return;
+        // The caster and the damaging point need not share a bearing. A
+        // vent, a landing mark or a moving ram may be behind the camera.
+        const bool Remote=FVector::DistSquared2D(Source,Enemy.GetActorLocation())>FMath::Square(90.f);
+        FVector2D Point;
+        if (Visible && (!Remote || (!AtFeet && ProjectHUD(Source,Point) && InView(Point)))) return;
+        const auto Towards=AtFeet ? FVector2D::ZeroVector :
+            Direction((Source-Origin).Rotation().Yaw-PlayerOwner->GetControlRotation().Yaw);
+        const auto At=ScreenMid+(AtFeet ? FVector2D(0,FMath::Min(73.,LayoutSize.Y*.13)) :
+            FVector2D(Towards.X*LayoutSize.X*.32,Towards.Y*LayoutSize.Y*.24));
+        const bool Captioned=PC && PC->Controls.bSubtitles;
+        if (Arrows.ContainsByPredicate([At,Captioned](auto P)
+            {return FMath::Abs(P.X-At.X)<(Captioned?106:44) && FMath::Abs(P.Y-At.Y)<46;})) return;
+        Arrows.Add(At);
+        const auto Pointer=[this](const FVector2D& Tip,const FVector2D& Bearing,float Radius)
+        {
+            ChevronHUD(Tip,Bearing,Radius,Ink,7);
+            ChevronHUD(Tip,Bearing,Radius,WarningColor,3);
+        };
+        float HalfWidth=10.f;
+        if (Captioned)
+        {
+            FString Label=Enemy.GetAttackWarning();
+            if (AtFeet) Label=(Source.Z>Origin.Z+75 ? TEXT("头顶 · ") : TEXT("脚下 · "))+Label;
+            HalfWidth=FMath::Clamp(TextSpan(Label,12,true)*.5f+7.f,33.f,68.f);
+            // Clear the inside of a horizontal chevron as well as the top
+            // or bottom of a vertical one. The old fixed inset crossed it.
+            const auto TextAt=At-Towards*(18.+FMath::Abs(Towards.X)*HalfWidth+FMath::Abs(Towards.Y)*12.);
+            RectHUD(TextAt-FVector2D(HalfWidth,12),{2*HalfWidth,24},Ink);
+            FitText(Label,TextAt-FVector2D(0,10),2*HalfWidth-8,12,White,true,true);
+        }
+        if (AtFeet)
+        {
+            if (!Captioned)
+            {
+                RingHUD(At,7,1,Ink,6);
+                RingHUD(At,7,1,WarningColor,2);
+            }
+            // There is no reliable compass heading directly underfoot.
+            for (double Side : {-1.,1.}) Pointer(At+FVector2D(Side*(HalfWidth+12),0),{-Side,0},8);
+        }
+        else Pointer(At,Towards,12);
+    };
     for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
     {
         const auto* Enemy=*It;
         if (!Enemy->IsAlive() || (Dungeon && !Mode->IsEnemyActiveForPlayer(Enemy))) continue;
         const bool Dummy=Enemy->IsTrainingDummy();
         const bool Warning=Enemy->HasVisibleWarning() || Enemy->HasActiveHazard();
+        const bool Support=Warning && !Dummy && !Enemy->IsOffensiveAction();
+        const auto WarningInk=Support ? ShieldColor : WarningColor;
         const bool Aim=Enemy==Locked || Enemy==Auto;
         const bool Heavy=Enemy->IsElite() || Enemy->IsGuard();
         const float Distance=FVector::Dist2D(Origin,Enemy->GetActorLocation());
+        // Devices have no visible head mesh. A learner must be able to
+        // identify the objective before aiming at it, even with a sword.
+        const bool DeviceLabel=Enemy->IsDevice() && (Dummy || Distance<850) && Enemy->CanTakeCombatHit();
+        const FVector Anchor=Enemy->IsDevice() ? Enemy->GetActorLocation()+FVector(0,0,143) :
+            Enemy->GetHeadAimPoint()+FVector(0,0,Enemy->GetHeadHitRadius()+17);
         FVector2D Head;
-        const bool OnScreen=ProjectHUD(Enemy->GetHeadAimPoint()+FVector(0,0,Enemy->GetHeadHitRadius()+17), Head)
-            && Head.X>59 && Head.X<LayoutSize.X-59 && Head.Y>82 && Head.Y<LayoutSize.Y-74
-            && !(Head.X<357 && Head.Y<179) && !(Head.X>LayoutSize.X-223 && Head.Y<195);
-        if (!Dummy && Warning && !OnScreen && Arrows.Num()<4 && Enemy->IsPlayerThreatened(Origin))
-        {
-            const auto Towards=Direction((Enemy->GetActorLocation()-Origin).Rotation().Yaw - PlayerOwner->GetControlRotation().Yaw);
-            const auto At=ScreenMid+FVector2D(Towards.X*LayoutSize.X*.32,Towards.Y*LayoutSize.Y*.24);
-            if (!Arrows.ContainsByPredicate([At](auto P){return (P-At).Size()<54;}))
-            {
-                Arrows.Add(At);
-                ChevronHUD(At,Towards,12,Ink,7);
-                ChevronHUD(At,Towards,12,WarningColor,3);
-                if (PC && PC->Controls.bSubtitles)
-                {
-                    const auto TextAt=At-Towards*23;
-                    RectHUD(TextAt-FVector2D(39,11),{78,22},Ink);
-                    FitText(Enemy->GetEnemyLabel(),TextAt-FVector2D(0,9),72,11,White,true,true);
-                }
-            }
-        }
-        if (Distance>3000 || !OnScreen || !PlayerOwner->LineOfSightTo(Enemy)) continue;
-        if (Dummy && !Warning && !Aim) continue;
+        const bool Visible=Distance<=3000 && ProjectHUD(Anchor,Head)
+            && InView(Head) && PlayerOwner->LineOfSightTo(Enemy);
+        if (!Dummy && Warning && !Support && Arrows.Num()<4) DrawCue(*Enemy,Visible);
+        if (!Visible) continue;
+        if (Dummy && !Warning && !Aim && !DeviceLabel) continue;
         const bool IsFocusing=Hero->IsManualAiming() && (Head-ScreenMid).SizeSquared()<FMath::Square(92.f);
-        const bool Full=Aim || Heavy || IsFocusing || (!Dummy && Enemy->IsStaggered());
+        const bool Full=Aim || Heavy || DeviceLabel || IsFocusing || (!Dummy && Enemy->IsStaggered());
         const bool Wounded=Enemy->GetHealth()<Enemy->GetMaxHealth();
         if (!Full && !Warning && !Wounded) continue;
         if ((!Full && !Dummy) || Occupied.ContainsByPredicate([Head](auto P){return FMath::Abs(Head.X-P.X)<105 && FMath::Abs(Head.Y-P.Y)<46;}))
         {
-            if (Warning) DiamondHUD(Head-FVector2D(0,9),4,WarningColor,2);
+            if (Warning) DiamondHUD(Head-FVector2D(0,9),4,WarningInk,2);
             if (Wounded) BarHUD(Head-FVector2D(17,0),{34,3},Enemy->GetHealth()/FMath::Max(1.f,Enemy->GetMaxHealth()),WarningColor);
             continue;
         }
-        Occupied.Add(Head);
+        if (!Enemy->IsSpeciesPreview()) Occupied.Add(Head);
         const float Width=Heavy?112:84;
-        const auto Color=Warning?WarningColor:Enemy->IsStaggered()?RewardColor:Enemy==Locked?ShieldColor:FLinearColor(1,.32f,.23f);
-        const bool MainBoss=Mode && Mode->GetBoss()==Enemy;
+        const auto Color=Warning?WarningInk:Enemy->IsStaggered()?RewardColor:Enemy==Locked?ShieldColor:FLinearColor(1,.32f,.23f);
+        // The real boss and the camp's primary rehearsal target both have
+        // a dedicated title and instruction panel. Keep device labels local.
+        const bool MainBoss=(Mode && Mode->GetBoss()==Enemy) || Enemy->IsSpeciesPreview();
         if (!MainBoss)
         {
             if (!Dummy)
@@ -70,14 +115,14 @@ void ARogueliteHUD::DrawEnemyIndicators(const ARoguelitePlayerCharacter* Hero) c
                 BarHUD(Head-FVector2D(Width*.5,0),{Width,5},Enemy->GetHealth()/FMath::Max(1.f,Enemy->GetMaxHealth()),Color);
                 if (Warning || Enemy->GetStaggerRatio()>.02f)
                     BarHUD(Head+FVector2D(-Width*.5,7),{Width,2.5},Warning?Enemy->GetAttackProgress():Enemy->GetStaggerRatio(),
-                        Warning?WarningColor:RewardColor);
+                        Warning?WarningInk:RewardColor);
             }
             RectHUD(Head-FVector2D(Width*.5+2,25),{Width+4,23},Ink);
             const FString Name=Enemy->GetBarrier()>0 ? TEXT("盾  ")+Enemy->GetEnemyLabel() : Enemy->GetEnemyLabel();
-            FitText(Name,Head+FVector2D(0,-24),Width,12,Enemy==Locked?ShieldColor:White,true,true);
+            FitText(Name,Head+FVector2D(0,-24),Width,12,DeviceLabel?RewardColor:Enemy==Locked?ShieldColor:White,true,true);
         }
-        if (Aim && !MainBoss)
-            DiamondHUD(Head-FVector2D(0,32),4.5,ShieldColor,2);
+        if ((Aim || DeviceLabel) && !MainBoss)
+            DiamondHUD(Head-FVector2D(0,32),4.5,DeviceLabel?RewardColor:ShieldColor,2);
         if (Enemy==Locked)
         {
             FVector2D Body;
@@ -100,7 +145,7 @@ void ARogueliteHUD::DrawEnemyIndicators(const ARoguelitePlayerCharacter* Hero) c
             const float Span=FMath::Min(155.f,TextSpan(Action,12,true)+14);
             const auto At=Head-FVector2D(0,Aim?63:52);
             RectHUD(At-FVector2D(Span*.5,0),{Span,23},Ink);
-            FitText(Action,At+FVector2D(0,2),Span-8,12,Warning?WarningColor:HealthColor,true,true);
+            FitText(Action,At+FVector2D(0,2),Span-8,12,Warning?WarningInk:HealthColor,true,true);
         }
     }
 }

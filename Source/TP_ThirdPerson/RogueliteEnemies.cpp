@@ -431,6 +431,8 @@ void ARogueliteEnemy::StartAttackPresentation(float Duration, float Radius, floa
 		CommittedChargeTravel = ClearChargeDistance(this, AttackDirection, Move->Speed * Move->Duration, Move->ContactRadius, Limit);
 		bHitWall = CommittedChargeTravel + 2.f < Move->Speed * Move->Duration;
 	}
+	else if (EnemyType == ERogueliteEnemyType::Runner)
+		CommittedChargeTravel = RunnerLungeDuration * RunnerLungeSpeed;
 	if (bPreviewSpecies)
 	{
 		// Keep a camp charge inside the practice apron. The striped stop is
@@ -442,8 +444,6 @@ void ARogueliteEnemy::StartAttackPresentation(float Duration, float Radius, floa
 			Limit = CommittedChargeTravel + GetCapsuleComponent()->GetScaledCapsuleRadius();
 			bHitWall = true;
 		}
-		else if (EnemyType == ERogueliteEnemyType::Runner)
-			CommittedChargeTravel = RunnerLungeDuration * RunnerLungeSpeed;
 	}
 	if (FindGround(SlamOrigin, GroundTelegraphLocation) && (Move || Radius > 0.f))
 	{
@@ -516,14 +516,46 @@ void ARogueliteEnemy::AddWarning(AActor* Effect)
 	AdditionalWarnings.Add(Effect);
 }
 
-void ARogueliteEnemy::MakeVolleyWarning(int32 Count, bool bRing)
+float ARogueliteEnemy::ProjectileAngle(int32 Index) const
 {
-	const float Spacing = bRing ? 30.f : Count == 3 ? 20.f : 15.f;
+	if (IsVolleyRing()) return 30.f * Index;
+	const int32 Count = ProjectileCount();
+	return (Index-(Count-1)*.5f) * (Count==3 ? 20.f : 15.f);
+}
+
+float ARogueliteEnemy::ProjectileSpeed() const
+{
+	return EnemyType == ERogueliteEnemyType::HoverArcher ? 630.f : IsVolleyRing() ? 575.f : 685.f;
+}
+
+float ARogueliteEnemy::ProjectileTravel() const
+{
+	if (!bPreviewSpecies) return ProjectileSpeed()*ARogueliteHostileProjectile::TravelSeconds;
+	return 790.f - float(FVector::Dist2D(GetActorLocation(),ProjectileMuzzle()));
+}
+
+FVector ARogueliteEnemy::ProjectileMuzzle() const
+{
+	if (EnemyType == ERogueliteEnemyType::HoverArcher) return GetActorLocation();
+	return GetActorLocation()+AttackDirection*(ProjectileCount()>1 ? 0.f : 75.f)+FVector(0,0,8);
+}
+
+bool ARogueliteEnemy::HasMuzzleClearance(const AActor* Hero) const
+{
+	if (EnemyType == ERogueliteEnemyType::HoverArcher) return true;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(EnemyMuzzle),false,this);
+	if (Hero) Query.AddIgnoredActor(Hero);
+	return !GetWorld()->SweepTestByChannel(GetActorLocation(),ProjectileMuzzle(),FQuat::Identity,
+		ECC_Visibility,FCollisionShape::MakeSphere(ARogueliteHostileProjectile::Radius),Query);
+}
+
+void ARogueliteEnemy::MakeVolleyWarning()
+{
+	const int32 Count = ProjectileCount();
 	const float Length = bPreviewSpecies ? 790.f : IsGuard() ? 1375.f : RogueEnemyV8::Attack(EnemyType).Range;
 	for (int32 I = 0; I < Count; ++I)
 	{
-		const float Offset = bRing ? I * Spacing : (I - (Count - 1) * .5f) * Spacing;
-		const FVector Direction = AttackDirection.RotateAngleAxis(Offset, FVector::UpVector);
+		const FVector Direction = AttackDirection.RotateAngleAxis(ProjectileAngle(I), FVector::UpVector);
 		auto* Warning = ARoguelitePresentation::ChargeLane(GetWorld(), GroundTelegraphLocation,
 			Direction, Length, Count == 1 ? 18.f : 11.f, Length, WindupDuration, true);
 		if (!I) SetPrimaryWarning(Warning);
@@ -544,8 +576,8 @@ void ARogueliteEnemy::BeginVolley()
 	bMeleeTelegraph = true;
 	++GuardAttackSequence;
 	StartAttackPresentation(Windup, 0.f, 0.f);
-	MakeVolleyWarning(ProjectileCount(), bRingVolley);
-	const FVector Muzzle = GetActorLocation() + AttackDirection * (ProjectileCount() > 1 ? 0.f : 75.f) + FVector(0, 0, 8);
+	MakeVolleyWarning();
+	const FVector Muzzle = ProjectileMuzzle();
 	ShotDirection = FRotator((TargetPosition(*Player) - Muzzle).Rotation().Pitch, AttackDirection.Rotation().Yaw, 0).Vector();
 	NextAttackTime = AttackStarted + Row.StartPeriod;
 	if (EnemyType == ERogueliteEnemyType::Stormcaller && BossPhase >= 3)
@@ -559,12 +591,8 @@ void ARogueliteEnemy::ReleaseVolley()
 	if (DelayRelease(&ARogueliteEnemy::ReleaseVolley)) return;
 	const bool bRing = IsVolleyRing();
 	const int32 Count = ProjectileCount();
-	const FVector Muzzle = GetActorLocation() + AttackDirection * (Count > 1 ? 0.f : 75.f) + FVector(0, 0, 8);
-	FHitResult Cover;
-	FCollisionQueryParams Query(SCENE_QUERY_STAT(EnemyMuzzle), false, this);
-	Query.AddIgnoredActor(UGameplayStatics::GetPlayerCharacter(this, 0));
-	if (GetWorld()->SweepSingleByChannel(Cover, GetActorLocation(), Muzzle, FQuat::Identity,
-		ECC_Visibility, FCollisionShape::MakeSphere(ARogueliteHostileProjectile::Radius), Query))
+	const FVector Muzzle = ProjectileMuzzle();
+	if (!HasMuzzleClearance(UGameplayStatics::GetPlayerCharacter(this,0)))
 	{
 		CancelCommittedAttack();
 		return;
@@ -583,15 +611,13 @@ void ARogueliteEnemy::ReleaseVolley()
 	TSharedPtr<bool> GroupContact;
 	bool bLaunched = false;
 	if (Count > 1 && RogueV8::UseBehavior()) GroupContact = MakeShared<bool>(false);
-	const float Spacing = bRing ? 30.f : Count == 3 ? 20.f : 15.f;
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
-		const float Angle = bRing ? Index * Spacing : (Index - (Count - 1) * .5f) * Spacing;
-		const FVector Direction = ShotDirection.RotateAngleAxis(Angle, FVector::UpVector);
+		const FVector Direction = ShotDirection.RotateAngleAxis(ProjectileAngle(Index), FVector::UpVector);
 		// A ring radiates from the body. No projectile can start behind a nearby wall.
 		if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(Muzzle, Direction.Rotation()))
 		{
-			Bolt->Launch(this, Direction, bRing ? 575.f : 685.f, TouchDamage, GroupContact);
+			Bolt->Launch(this, Direction, ProjectileSpeed(), TouchDamage, GroupContact);
 			bLaunched = true;
 		}
 	}
@@ -717,7 +743,7 @@ void ARogueliteEnemy::PerformMeleeAttack()
 	}
 	const bool bBroadStrike = IsShieldBearer() || EnemyType == ERogueliteEnemyType::ChainWarden;
 	const FChargeMove* Move = ChargeMove(EnemyType);
-	const float Range = Move ? Move->ContactRadius : bBroadStrike ? WindupRadius : 145.f;
+	const float Range = Move ? Move->ContactRadius : bBroadStrike ? WindupRadius : LightContactRadius;
 	if (bBroadStrike)
 		ARoguelitePresentation::SweepTrail(GetWorld(), GroundTelegraphLocation + FVector(0,0,35), AttackDirection, Range, -WindupAngle, WindupAngle, true, true);
 	const bool bRunner = EnemyType == ERogueliteEnemyType::Runner;
@@ -742,7 +768,7 @@ void ARogueliteEnemy::PerformMeleeAttack()
 		if (GetEscortTarget(Escort)) TryHitEscort(ContactAt(Escort),Range,Move ? 180.f : WindupAngle);
 	}
 	else if (!bMoving) TryHitEscort(Current, Range, WindupAngle);
-	if (bDead || bAttackHitPlayer || (bRunner && GetWorld()->GetTimeSeconds()-StrikeStarted < .05)) return;
+	if (bDead || bAttackHitPlayer || (bRunner && GetWorld()->GetTimeSeconds()-StrikeStarted < RunnerContactDelay)) return;
 	auto* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
 	if (!Player || Player->IsDead()) return;
 	const FVector Position = Player->GetActorLocation();

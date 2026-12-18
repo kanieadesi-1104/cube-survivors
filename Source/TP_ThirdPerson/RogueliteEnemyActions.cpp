@@ -2,6 +2,7 @@
 #include "RogueliteEnemySignals.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteEnemyTuningV8.h"
+#include "RogueliteHostileProjectile.h"
 #include "RogueliteExpedition.h"
 #include "RoguelitePresentation.h"
 #include "AIController.h"
@@ -16,6 +17,11 @@
 namespace RogueDanger
 {
 	constexpr float RootRadius = 69.f;
+	static bool InRoot(const FVector& Position, const FVector& Mark)
+	{
+		return FMath::Abs(Position.Z-Mark.Z)<=127.f && FVector::DistSquared2D(Position,Mark)<=FMath::Square(RootRadius);
+	}
+
 	static bool InStrip(const FVector& P, const FVector& A, const FVector& B, float Radius)
 	{
 		const FVector Foot(P.X,P.Y,A.Z);
@@ -230,7 +236,7 @@ bool ARogueliteEnemy::PatternContains(const FVector& Position) const
 	{
 	case EPattern::Roots:
 		for (const FVector& Mark : RootMarks)
-			if (FMath::Abs(Position.Z - Mark.Z) <= 127.f && FVector::DistSquared2D(Position, Mark) <= FMath::Square(RogueDanger::RootRadius)) return true;
+			if (RogueDanger::InRoot(Position,Mark)) return true;
 		return false;
 	case EPattern::Step:
 		if (EnemyType != ERogueliteEnemyType::ZeroCore) return false;
@@ -266,8 +272,89 @@ bool ARogueliteEnemy::IsVisibleHazardAt(const FVector& Position) const
 		return RogueDanger::InStrip(Position, FVector(Front.X,Front.Y,PatternStart.Z), PatternEnd, PatternRadius);
 	}
 	if (bRunnerLunging && CommittedChargeTravel > 0.f)
-		return RogueDanger::InStrip(Position, GetActorLocation(), SlamOrigin + AttackDirection * CommittedChargeTravel, WindupRadius);
+		return RogueDanger::InStrip(Position, GetActorLocation(), SlamOrigin+AttackDirection*CommittedChargeTravel,
+			EnemyType == ERogueliteEnemyType::Runner ? LightContactRadius : WindupRadius);
 	return true;
+}
+
+bool ARogueliteEnemy::GetThreatIndicator(const FVector& Position, FVector& OutPoint, bool& bAtFeet) const
+{
+	OutPoint = FVector::ZeroVector;
+	bAtFeet = false;
+	// A released lane can still be visible after its single contact. Do not
+	// direct the player away from an already spent hit or the wake of a sweep.
+	if ((bReleaseRecorded && bAttackHitPlayer) || !IsVisibleHazardAt(Position)) return false;
+	switch (Pattern)
+	{
+	case EPattern::Roots: case EPattern::Seed: case EPattern::Spikes:
+	case EPattern::Emerge: case EPattern::Step: case EPattern::Arc: case EPattern::Vent:
+		OutPoint = PatternImpactOrigin(Position) + FVector(0,0,42);
+		break;
+	case EPattern::Beam: OutPoint = PatternStart + FVector(0,0,70); break;
+	case EPattern::Roll: case EPattern::Leg:
+		OutPoint = GetWarningLocation();
+		break;
+	default:
+		OutPoint = IsAirborneFoe() && EnemyType != ERogueliteEnemyType::HoverArcher ? AirEndpoint : GetActorLocation();
+		break;
+	}
+	// A tiny offset below a player standing on a mark has no useful compass
+	// bearing. Keep this indication stable even when crossing its centre.
+	bAtFeet = FVector::DistSquared2D(Position,OutPoint) <= FMath::Square(64.f);
+	return true;
+}
+
+FVector ARogueliteEnemy::PatternImpactOrigin(const FVector& Position) const
+{
+	switch (Pattern)
+	{
+	case EPattern::Roots:
+		// The original aim point can be at chest height and over a gap.
+		// Only a real ground spike at the player's elevation is a source.
+		for (const FVector& Mark : RootMarks)
+			if (RogueDanger::InRoot(Position,Mark)) return Mark;
+		break;
+	case EPattern::Arc: case EPattern::Vent: case EPattern::Roll: case EPattern::Leg:
+		return FMath::ClosestPointOnSegment(Position,PatternStart,PatternEnd);
+	case EPattern::Beam: return PatternStart;
+	default: break;
+	}
+	return PatternEnd;
+}
+
+bool ARogueliteEnemy::InProjectilePath(const FVector& Position, const ACharacter& Hero) const
+{
+	// Project the actual capsule, including its rounded ends, onto each
+	// bolt's finite path. Fan gaps and steep shots must survive this test.
+	const auto* Body = Hero.GetCapsuleComponent();
+	if (!Body) return false;
+	constexpr float Radius = ARogueliteHostileProjectile::Radius;
+	const double ReachSquared = FMath::Square(double(Body->GetScaledCapsuleRadius())+Radius);
+	const FVector Spine(0,0,Body->GetScaledCapsuleHalfHeight()-Body->GetScaledCapsuleRadius());
+	const FVector Muzzle = ProjectileMuzzle();
+	const float Travel = ProjectileTravel();
+	const int32 Count = ProjectileCount();
+	bool bCheckedMuzzle = false;
+	for (int32 I=0; I<Count; ++I)
+	{
+		const FVector End = Muzzle + ShotDirection.RotateAngleAxis(ProjectileAngle(I),FVector::UpVector)*Travel;
+		FVector BoltPoint, BodyPoint;
+		FMath::SegmentDistToSegmentSafe(Muzzle,End,Position-Spine,Position+Spine,BoltPoint,BodyPoint);
+		if (FVector::DistSquared(BoltPoint,BodyPoint)>ReachSquared) continue;
+		if (!bCheckedMuzzle && !HasMuzzleClearance(&Hero)) return false;
+		bCheckedMuzzle = true;
+		// Only trace a spoke if it could touch the capsule. Its centre ray
+		// can miss a ledge that blocks the swept head. Conversely a wall
+		// just beyond the player's near shoulder does not protect that side.
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(EnemyBoltForecast),false,this);
+		Query.AddIgnoredActor(&Hero);
+		FHitResult Cover;
+		if (Muzzle.Equals(BoltPoint,.01) || !GetWorld()->SweepSingleByChannel(Cover,Muzzle,BoltPoint,
+			FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(Radius),Query)) return true;
+		FMath::SegmentDistToSegmentSafe(Muzzle,Cover.Location,Position-Spine,Position+Spine,BoltPoint,BodyPoint);
+		if (FVector::DistSquared(BoltPoint,BodyPoint)<=ReachSquared) return true;
+	}
+	return false;
 }
 
 bool ARogueliteEnemy::InWarningArea(const FVector& Position) const
@@ -276,36 +363,35 @@ bool ARogueliteEnemy::InWarningArea(const FVector& Position) const
 	if (Pattern != EPattern::None)
 	{
 		if (!PatternContains(Position)) return false;
-		if (Pattern == EPattern::Seed || Pattern == EPattern::Spikes || Pattern == EPattern::Emerge || Pattern == EPattern::Step)
-			return HasLine(PatternEnd + FVector(0,0,39), Position, Hero);
-		if (Pattern == EPattern::Arc || Pattern == EPattern::Vent || Pattern == EPattern::Roll) return true;
-		return HasLine(SlamOrigin, Position, Hero);
+		return HasLine(PatternImpactOrigin(Position) + FVector(0,0,42), Position, Hero) &&
+			(Pattern != EPattern::Roots || HasLine(SlamOrigin,Position,Hero));
 	}
 	if (IsAirborneFoe() && EnemyType != ERogueliteEnemyType::HoverArcher)
-		return FVector::DistSquared2D(Position, AirEndpoint) <= FMath::Square(104.f) && HasLine(AirEndpoint, Position, Hero);
+		return InDiveFootprint(AirEndpoint,Position) && HasLine(AirEndpoint, Position, Hero);
+	if (IsRay()) return Hero && InProjectilePath(Position,*Hero);
 	if (!HasLine(GetActorLocation(), Position, Hero)) return false;
-	if (IsRay())
-	{
-		const int32 Count = ProjectileCount();
-		const float Spacing = IsVolleyRing() ? 30.f : Count == 3 ? 20.f : 15.f;
-		const FVector From = GetActorLocation();
-		for (int32 I=0; I<Count; ++I)
-		{
-			const float Angle = IsVolleyRing() ? I*Spacing : (I - (Count-1)*.5f)*Spacing;
-			const FVector Dir = ShotDirection.RotateAngleAxis(Angle, FVector::UpVector);
-			const FVector Hit = FMath::ClosestPointOnSegment(Position, From, From + Dir*(bPreviewSpecies ? 790.f : 2950.f));
-			if (FVector::Dist2D(Position, Hit) <= 58 && FMath::Abs(Hit.Z - Position.Z) < 103) return true;
-		}
-		return false;
-	}
-	if (FMath::Abs(Position.Z - SlamOrigin.Z) > 140.f) return false;
+	// CanHitPlayer also exempts the core's area shock from the vertical
+	// reach limit on ordinary fists. A jump alone does not clear its circle.
+	if (!IsRanged() && FMath::Abs(Position.Z - SlamOrigin.Z) > 140.f) return false;
 	if (EnemyType == ERogueliteEnemyType::GateRoller && Hero &&
 		Position.Z - Hero->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() >
 		SlamOrigin.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 47.f) return false;
 	if (bPreviewSpecies && Practice.Stop.IsValid() && Practice.Stop->IsVisible() &&
 		FVector::DotProduct(Position-SlamOrigin,AttackDirection)>CommittedChargeTravel+GetCapsuleComponent()->GetScaledCapsuleRadius()) return false;
 	if (CommittedChargeTravel > 0.f && !bGuardCleave)
-		return RogueDanger::InStrip(Position, SlamOrigin, SlamOrigin + AttackDirection * CommittedChargeTravel, WindupRadius);
+	{
+		const bool bRunner = EnemyType == ERogueliteEnemyType::Runner;
+		const bool bInReach = RogueDanger::InStrip(Position,SlamOrigin,SlamOrigin+AttackDirection*CommittedChargeTravel,
+			bRunner ? LightContactRadius : WindupRadius);
+		// The scout's short dash is bounded by both the body sweep and
+		// the narrow sector. Its 280 cm reach is not a 280 cm half-width.
+		if (!bRunner || !bInReach) return bInReach;
+	}
+	if (EnemyType == ERogueliteEnemyType::Grunt)
+	{
+		const FVector Fist = SlamOrigin+AttackDirection*FMath::Max(0.f,WindupRadius-LightContactRadius);
+		if (FVector::DistSquared2D(Position,Fist)>FMath::Square(LightContactRadius)) return false;
+	}
 	return FVector::DistSquared2D(Position, SlamOrigin) <= FMath::Square(WindupRadius) &&
 		(WindupAngle >= 179.f || FVector::DotProduct((Position - SlamOrigin).GetSafeNormal2D(), AttackDirection) >=
 			FMath::Cos(FMath::DegreesToRadians(WindupAngle)));
@@ -416,16 +502,13 @@ void ARogueliteEnemy::TriggerPattern(ARoguelitePlayerCharacter& Hero)
 	const FVector Here = Hero.GetActorLocation();
 	const bool bRolling = Pattern == EPattern::Roll || Pattern == EPattern::Leg;
 	const bool bStrip = Pattern == EPattern::Beam || Pattern == EPattern::Arc || Pattern == EPattern::Vent;
-	FVector ImpactOrigin = PatternEnd;
-	if (bStrip) ImpactOrigin = FMath::ClosestPointOnSegment(Here, PatternStart, PatternEnd);
-	if (Pattern == EPattern::Beam) ImpactOrigin = PatternStart;
+	FVector ImpactOrigin = PatternImpactOrigin(Here);
 	if (Pattern == EPattern::Roots)
 	{
 		for (const auto& Mark : RootMarks)
 		{
 			ARoguelitePresentation::Pulse(GetWorld(), Mark, RogueDanger::RootRadius, ImpactColor, .2f);
 			ARoguelitePresentation::Tracer(GetWorld(), Mark, Mark + FVector(0,0,114), ImpactColor, .21f);
-			if (FVector::DistSquared2D(Mark, Here) < FVector::DistSquared2D(ImpactOrigin, Here)) ImpactOrigin = Mark;
 		}
 	}
 	else if (Pattern == EPattern::Beam)

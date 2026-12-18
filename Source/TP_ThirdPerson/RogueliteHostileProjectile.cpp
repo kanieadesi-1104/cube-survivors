@@ -73,7 +73,7 @@ void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Directi
         Visual->CreateDynamicMaterialInstance(0, Material);
     PaintedPalette = INDEX_NONE;
     RefreshPigments();
-    SetLifeSpan(4.5f);
+    SetLifeSpan(TravelSeconds);
 }
 
 void ARogueliteHostileProjectile::RefreshPigments()

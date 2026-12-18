@@ -19,6 +19,7 @@ public:
     FString GetDamageLabel() const { return SourceName + TEXT(" · ") + AttackName; }
     FVector GetFlightVelocity() const { return FlightVelocity; }
     static constexpr float Radius = 12.0f;
+    static constexpr float TravelSeconds = 4.5f;
 private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Visual;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Fletching;

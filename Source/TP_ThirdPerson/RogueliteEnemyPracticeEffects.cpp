@@ -137,21 +137,17 @@ void ARogueliteEnemy::ClearPracticeVolley()
 void ARogueliteEnemy::StartPracticeVolley(float Now)
 {
 	ClearPracticeVolley();
-	const bool bRing = IsVolleyRing();
+	if (!HasMuzzleClearance(UGameplayStatics::GetPlayerCharacter(this,0))) return;
 	const int32 Count = ProjectileCount();
-	const bool bArcher = EnemyType == ERogueliteEnemyType::HoverArcher;
-	const float Spacing = bRing ? 30.f : Count == 3 ? 20.f : 15.f;
-	const float Offset = (Count > 1 || bArcher) ? 0.f : 75.f;
-	Practice.Muzzle = GetActorLocation() + AttackDirection*Offset + FVector(0,0,bArcher ? 0 : 8);
+	Practice.Muzzle = ProjectileMuzzle();
 	Practice.BoltStart = Now;
-	Practice.BoltSpeed = bArcher ? 630.f : bRing ? 575.f : 685.f;
-	Practice.BoltReach = 790.f - Offset;
+	Practice.BoltSpeed = ProjectileSpeed();
+	Practice.BoltReach = ProjectileTravel();
 	Practice.Bolts.SetNum(FMath::Max(Count,Practice.Bolts.Num()));
 	const FLinearColor BoltColor = RogueEnemySignals::Read(GetWorld()).Bolt();
 	for (int32 I=0; I<Count; ++I)
 	{
-		const float Angle = bRing ? I*Spacing : (I-(Count-1)*.5f)*Spacing;
-		const FVector Direction = ShotDirection.RotateAngleAxis(Angle,FVector::UpVector);
+		const FVector Direction = ShotDirection.RotateAngleAxis(ProjectileAngle(I),FVector::UpVector);
 		Practice.Directions.Add(Direction);
 		auto& Weak = Practice.Bolts[I];
 		if (!Weak.IsValid())
@@ -177,7 +173,6 @@ void ARogueliteEnemy::TickPracticeVolley(float Now)
 	if (Travel <= Practice.LastTravel) return;
 	auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(PracticeBolt),false,this);
-	if (Mechanism.IsValid()) Query.AddIgnoredActor(Mechanism.Get());
 	constexpr float Radius = ARogueliteHostileProjectile::Radius;
 	bool bMoving = false;
 	for (int32 I=0; I<Practice.Directions.Num(); ++I)

@@ -5,9 +5,11 @@
 #include "RogueliteDungeon.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteHostileProjectile.h"
+#include "AIController.h"
 #include "RoguelitePresentation.h"
 #include "RogueliteEffectPool.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Materials/MaterialInterface.h"
@@ -235,6 +237,42 @@ bool FRogueEnemyEffectTest::RunTest(const FString&)
 				Mesh->GetInstanceTransform(I,Piece,true) && FMath::IsNearlyEqual(FVector::Dist(Piece.GetLocation(),C),5.,.02));
 		}
 	Sparks->Tick(.19f);
+
+	// Expanding rings are deliberately independent of gameplay warnings.
+	const FVector Lift(0,0,2);
+	constexpr int32 Segments = RogueEffects::RingSegments;
+	ARoguelitePresentation::Pulse(World,A,70,FLinearColor::Red,.15f);
+	auto* Ring = Find(A+Lift,Segments);
+	if (!Ring) { AddError(TEXT("Missing expanding ring")); return false; }
+	Ring->Tick(.14f);
+	Ring->Tick(.03f);
+	TestTrue(TEXT("A spent ring is invisible and inert"),
+		IsValid(Ring) && Ring->IsHidden() && !Ring->IsActorTickEnabled() &&
+		!Ring->GetActorEnableCollision() && !Ring->GetVisiblePieceCount());
+	ARoguelitePresentation::Pulse(World,B,70,Tint,.4f);
+	if (!TestTrue(TEXT("Same radius reuses the complete arc"),Find(B+Lift,Segments)==Ring)) return false;
+	TInlineComponentArray<UInstancedStaticMeshComponent*> RingMeshes(Ring);
+	if (!TestTrue(TEXT("Ring has a single mesh group"),RingMeshes.Num()==1)) return false;
+	auto* Paint = Cast<UMaterialInstanceDynamic>(RingMeshes[0]->GetMaterial(0));
+	TestTrue(TEXT("Same radius restarts expansion, location and opacity"),
+		Paint && Paint->K2_GetVectorParameterValue(TEXT("Tint")).Equals(Tint,.002f) &&
+		FMath::IsNearlyEqual(Paint->K2_GetScalarParameterValue(TEXT("Opacity")),Tint.A,.002f) &&
+		Ring->GetProgress()==0.f && Ring->GetActorScale3D().Equals(FVector(.5,.5,1),.001));
+	Ring->Tick(.41f);
+	ARoguelitePresentation::Pulse(World,C,250,FLinearColor::Green,.4f);
+	if (!TestTrue(TEXT("Changing radius reuses the component"),Find(C+Lift,Segments)==Ring)) return false;
+	for (int32 I=0; I<Segments; ++I)
+	{
+		FTransform Segment;
+		TestTrue(TEXT("Each new chord retains its original line width"),
+			RingMeshes[0]->GetInstanceTransform(I,Segment,false) &&
+			FMath::IsNearlyEqual(Segment.GetLocation().Size2D(),250.*FMath::Cos(UE_DOUBLE_PI/Segments),.02) &&
+			FMath::IsNearlyEqual(Segment.GetScale3D().Y,.03,.0001));
+	}
+	ARoguelitePresentation::Pulse(World,A,140,Tint,.12f);
+	auto* IdleRing = Find(A+Lift,Segments);
+	if (!IdleRing || IdleRing==Ring) return false;
+	IdleRing->Tick(.13f);
 	auto* Warning = ARoguelitePresentation::Telegraph(World,A,FVector::ForwardVector,190,60,.6f);
 	ARoguelitePresentation::Tracer(World,A,B,Tint,.5f);
 	auto* Active = Find(A,2);
@@ -242,6 +280,7 @@ bool FRogueEnemyEffectTest::RunTest(const FString&)
 	ARoguelitePresentation::ResetTransientEffects(World);
 	TestTrue(TEXT("Floor change releases idle and live effects without stealing an enemy warning"),
 		(!IsValid(Active) || Active->IsActorBeingDestroyed()) && (!IsValid(Sparks) || Sparks->IsActorBeingDestroyed()) &&
+		(!IsValid(Ring) || Ring->IsActorBeingDestroyed()) && (!IsValid(IdleRing) || IdleRing->IsActorBeingDestroyed()) &&
 		IsValid(Warning) && Warning->IsTelegraph() && Warning->GetVisiblePieceCount()>0);
 	ARoguelitePresentation::Tracer(World,C,A,Tint,.2f);
 	auto* NextFloor = Find(C,2);
@@ -277,6 +316,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	using E = ERogueliteEnemyType;
 	using P = ARogueliteEnemy::EPattern;
 	using D = ARogueliteEnemy::EDevice;
+	using FWaveSample = ARogueliteDungeon::FPressureSample;
 	FTestWorldWrapper Fixture;
 	if (!Fixture.CreateTestWorld(EWorldType::Game)) { Fixture.ForwardErrorMessages(this); return false; }
 	UWorld* World = Fixture.GetTestWorld();
@@ -619,6 +659,12 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	if (!Twin || !Twin->BeginPattern(P::Roll,.95f,Hero->GetActorLocation(),1.4f)) return false;
 	const FVector FirstBank = (Twin->PatternStart + Twin->PatternEnd) * .5 + FVector(0,0,91);
 	const FVector OtherBank(FirstBank.X, -FirstBank.Y, FirstBank.Z);
+	FVector Indicator;
+	bool bAtFeet = false;
+	TestTrue(TEXT("The offscreen rolling cue starts at the entry to the marked bank, away from the summoner"),
+		Twin->GetThreatIndicator(FirstBank,Indicator,bAtFeet) && !bAtFeet &&
+		Indicator.Equals(Twin->PatternStart+FVector(0,0,82),.1) &&
+		FVector::Dist2D(Indicator,Twin->GetActorLocation())>500.);
 	TestTrue(TEXT("One dry bank is marked, leaving the bridge and opposite bank free"),
 		FMath::Abs(FirstBank.Y) > Room.HalfExtent.Y * .7 && Twin->IsPlayerThreatened(FirstBank) &&
 		!Twin->IsPlayerThreatened(OtherBank) && !Twin->IsPlayerThreatened(Hero->GetActorLocation()) &&
@@ -628,6 +674,15 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	TestTrue(TEXT("The rolling drum leaves a safe crossing behind its head"),
 		Twin->HasActiveHazard() && !Twin->IsVisibleHazardAt(Twin->PatternStart+FVector(0,0,91)) &&
 		Twin->IsVisibleHazardAt(Twin->PatternEnd+FVector(0,0,91)) && !Twin->IsVisibleHazardAt(OtherBank));
+	TestTrue(TEXT("After release the cue follows the rolling head and disappears in its wake"),
+		Twin->ActionVisual && Twin->GetThreatIndicator(Twin->PatternEnd+FVector(0,0,91),Indicator,bAtFeet) &&
+		!bAtFeet && Indicator.Equals(Twin->ActionVisual->GetComponentLocation(),.01) &&
+		!Twin->GetThreatIndicator(Twin->PatternStart+FVector(0,0,91),Indicator,bAtFeet));
+	{
+		TGuardValue<bool> Contact(Twin->bAttackHitPlayer,true);
+		TestTrue(TEXT("The visible but spent drum no longer asks for a second dodge"),
+			Twin->HasActiveHazard() && !Twin->GetThreatIndicator(Twin->PatternEnd+FVector(0,0,91),Indicator,bAtFeet));
+	}
 	Advance(.69f);
 	Twin->TickSpecials(*Hero,.02f);
 	if (!Twin->BeginPattern(P::Roll,.95f,Hero->GetActorLocation(),1.4f)) return false;
@@ -720,6 +775,22 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	auto* GuardA = Spawn(E::Grunt,{-440,270,63});
 	auto* GuardB = Spawn(E::Runner,{-460,-330,63});
 	if (!Captain || !GuardA || !GuardB || !Captain->PlaceDevice(D::Flag,{-495,0,6})) return false;
+	auto* Flag = Captain->Mechanism.Get();
+	if (!TestTrue(TEXT("Spawning a flag suppresses AI possession before play starts"),
+		Flag && !Flag->GetController() && Flag->AutoPossessAI==EAutoPossessAI::Disabled &&
+		Flag->GetOwner()==Captain && Flag->CanTakeCombatHit() && !Flag->IsTrainingDummy())) return false;
+	// FTestWorldWrapper may not auto-possess a spawned pawn. Reproduce the
+	// owner replacement which occurs in an initialized map explicitly.
+	auto* Controller = World->SpawnActor<AAIController>();
+	if (!TestNotNull(TEXT("A controller is available for the device handoff"),Controller)) return false;
+	Controller->Possess(Flag);
+	if (!TestTrue(TEXT("AI possession has replaced the flag's former owner"),
+		Flag->GetOwner()==Controller && Flag->GetController()==Controller)) return false;
+	Flag->ConfigureDevice(*Captain,D::Flag);
+	Flag->UpdateDevice(World->GetTimeSeconds());
+	if (!TestTrue(TEXT("After unpossession the live flag survives a tick and is owned by the bearer"),
+		Captain->Mechanism.Get()==Flag && !Flag->GetController() && Flag->GetOwner()==Captain &&
+		Flag->CanTakeCombatHit() && !Flag->IsActorBeingDestroyed())) return false;
 	Captain->TickDeviceOwner(World->GetTimeSeconds());
 	TestTrue(TEXT("Banner bearer binds one nearby escort first"), Captain->AllyTarget.Get()==GuardA);
 	const float InitialA = GuardA->Health;
@@ -741,6 +812,10 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	TestTrue(TEXT("The last root is locked to initial aim and a full passable gap remains"),
 		Roots->RootMarks.Num()>=3 && Roots->IsPlayerThreatened(Hero->GetActorLocation()) &&
 		!Roots->IsPlayerThreatened(FVector(-114,0,96)) && !Roots->IsPlayerThreatened(FVector(0,102,96)));
+	TestTrue(TEXT("Each root warns directly below the local contact, never from the caster or the original aim"),
+		Roots->RootMarks.Num()>=3 && Roots->GetThreatIndicator(Roots->RootMarks[1]+FVector(0,0,94),Indicator,bAtFeet) &&
+		bAtFeet && Indicator.Equals(Roots->RootMarks[1]+FVector(0,0,42),.01) &&
+		!Roots->GetThreatIndicator({-114,0,96},Indicator,bAtFeet));
 	Roots->AddStagger(60.f);
 	TestTrue(TEXT("Interrupting the root caster removes every detached warning"),
 		Roots->AdditionalWarnings.IsEmpty() && Roots->RootMarks.IsEmpty() && Dungeon->AttackReservations.IsEmpty());
@@ -749,6 +824,13 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	auto* Lobber = Spawn(E::SeedLobber,{-760,0,63});
 	if (!Lobber || !Lobber->BeginPattern(P::Seed,1.2f,Hero->GetActorLocation())) return false;
 	const FVector FixedLanding = Lobber->PatternEnd;
+	TestTrue(TEXT("A stone points to its locked impact centre, then switches to the unambiguous underfoot cue"),
+		Lobber->GetThreatIndicator(FixedLanding+FVector(118,0,96),Indicator,bAtFeet) && !bAtFeet &&
+		FVector::Dist2D(Indicator,FixedLanding)<.1 && Lobber->GetThreatIndicator(Hero->GetActorLocation(),Indicator,bAtFeet) && bAtFeet);
+	auto* StoneCover = Box(FixedLanding+FVector(59,0,75),{9,81,75});
+	TestFalse(TEXT("Cover between the blast and the player also shields the offscreen warning"),
+		Lobber->GetThreatIndicator(FixedLanding+FVector(118,0,96),Indicator,bAtFeet));
+	StoneCover->Destroy();
 	Hero->SetActorLocation(FVector(230,0,96));
 	Advance(.32f);
 	Lobber->TickSpecials(*Hero,.02f);
@@ -863,6 +945,20 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Advance(.02f);
 	Shooter->BeginVolley();
 	TestTrue(TEXT("Clear target lies on predicted ray"),Shooter->IsPlayerThreatened(Hero->GetActorLocation()));
+	const float ContactRadius = Hero->GetCapsuleComponent()->GetScaledCapsuleRadius() + ARogueliteHostileProjectile::Radius;
+	TestTrue(TEXT("The offscreen warning ends at the actual capsule plus swept bolt radius"),
+		Shooter->GetThreatIndicator(Hero->GetActorLocation()+FVector(0,ContactRadius-1,0),Indicator,bAtFeet) &&
+		!bAtFeet && Indicator.Equals(Shooter->GetActorLocation(),.01) &&
+		!Shooter->IsPlayerThreatened(Hero->GetActorLocation()+FVector(0,ContactRadius+1,0)));
+	auto* Lip = Box(Shooter->ProjectileMuzzle()+Shooter->ShotDirection*255.+FVector(0,17,0),{11,10,39});
+	TestTrue(TEXT("A narrow ledge missing the sight line still catches the swept bolt and cancels the danger cue"),
+		Shooter->CanHitPlayer(1050.f) && !Shooter->GetThreatIndicator(Hero->GetActorLocation(),Indicator,bAtFeet));
+	Lip->Destroy();
+	auto* BarrelCover = Box(Shooter->GetActorLocation()+FVector(34,17,0),{9,10,44});
+	TestTrue(TEXT("A blocked muzzle cannot claim a threat from beyond cover"),
+		!Shooter->HasMuzzleClearance(Hero) && !Shooter->IsPlayerThreatened(Hero->GetActorLocation()));
+	BarrelCover->Destroy();
+	TestTrue(TEXT("Removing the obstructions restores the same shot"),Shooter->IsPlayerThreatened(Hero->GetActorLocation()));
 	Dungeon->LastAttackRelease = World->GetTimeSeconds();
 	if (RogueV8::UseBehavior())
 	{
@@ -877,6 +973,10 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Diver->TickFlight(.02f,*Hero);
 	TestTrue(TEXT("Leader locks a distinct dive point"),Diver->IsTelegraphing() && Diver->DiveNumber==1);
 	const FVector Landing = Diver->AirEndpoint;
+	TestTrue(TEXT("The dive cue matches the fixed touchdown circle including vertical clearance"),
+		Diver->GetThreatIndicator(Hero->GetActorLocation(),Indicator,bAtFeet) && bAtFeet &&
+		Indicator.Equals(Landing,.01) && Diver->IsPlayerThreatened(Landing+FVector(0,0,114)) &&
+		!Diver->IsPlayerThreatened(Landing+FVector(0,0,115)) && !Diver->IsPlayerThreatened(Landing+FVector(105,0,0)));
 	Hero->SetActorLocation({350,150,96});
 	Advance(.78f);
 	Diver->TickFlight(.02f,*Hero);
@@ -965,6 +1065,11 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	auto* Dash = Spawn(E::Runner,{-230,0,63});
 	if (!Dash) return false;
 	Dash->BeginMeleeAttack();
+	TestTrue(TEXT("The live scout forecasts only reachable points within the initial sector"),
+		Dash->IsPlayerThreatened(Hero->GetActorLocation()) &&
+		!Dash->IsPlayerThreatened(Dash->SlamOrigin+FVector(135,100,34)) &&
+		!Dash->IsPlayerThreatened(Dash->SlamOrigin+FVector(-90,0,34)) &&
+		!Dash->IsPlayerThreatened(Dash->SlamOrigin+FRotator(0,23,0).Vector()*278.));
 	Advance(Dash->WindupDuration+.03f);
 	TestTrue(TEXT("A runner cannot hit at the very start of the dash"),Dash->bRunnerLunging && !Dash->bAttackHitPlayer);
 	Dash->SetActorLocation({-95,0,63});
@@ -1093,11 +1198,15 @@ bool FRogueEncounterTest::RunTest(const FString&)
 				!Guardian->PatternContains(Safe) && !Guardian->IsRecovering() &&
 				Guardian->IsVisibleHazardAt(Danger) && !Guardian->IsVisibleHazardAt(Safe));
 			{
-				TGuardValue<double> Telemetry(Dungeon->Pressure.Start,double(World->GetTimeSeconds()));
+				// The active area stamps FirstThreat as well as closing the gap.
+				// Scope the whole sample so later waves cannot inherit either.
+				TGuardValue<FWaveSample> Telemetry(Dungeon->Pressure,FWaveSample{});
+				Dungeon->Pressure.Start = World->GetTimeSeconds();
 				Dungeon->Pressure.Gap = 2.98;
 				Dungeon->TickPressureSample(Room,Hero,.04f);
 				TestTrue(TEXT("A released area hazard prevents a false three-second idle gap"),
-					Dungeon->Pressure.Gap==0. && Dungeon->Pressure.LongGapSeconds==0.);
+					Dungeon->Pressure.Gap==0. && Dungeon->Pressure.LongGapSeconds==0. &&
+					Dungeon->Pressure.FirstThreat==0. && Dungeon->Pressure.FirstShot<0);
 			}
 			if (bStorm)
 			{
@@ -1255,19 +1364,35 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	{
 		// Distinguish a harmless support animation, a contact attack and an
 		// actual projectile launch, even though all casters are ranged.
+		TestTrue(TEXT("An isolated area sample cannot prefill a later wave's first-threat clock"),
+			Dungeon->Pressure.Start<0 && Dungeon->Pressure.FirstThreat<0 && Dungeon->Pressure.Frames==0);
+		TGuardValue<FWaveSample> Telemetry(Dungeon->Pressure,FWaveSample{});
 		auto* Lantern = Spawn(E::MistMage,{0,0,63});
 		if (!Lantern) return false;
 		Hero->SetActorLocation({735,0,96});
 		Dungeon->Pressure.Start = World->GetTimeSeconds();
 		if (!Lantern->BeginPattern(P::Fog,.8f,{270,0,3})) return false;
 		Dungeon->TickPressureSample(Room,Hero,.12f);
-		TestTrue(TEXT("A support warning uses budget without interrupting the measured threat gap"),
-			Lantern->HasVisibleWarning() && !Lantern->IsOffensiveAction() && Dungeon->Pressure.Gap>.1 &&
-			Dungeon->Pressure.FirstThreat<0 && Dungeon->Pressure.FirstShot<0);
+		TestTrue(TEXT("The lamp warning consumes its full attack budget"),
+			Lantern->HasVisibleWarning() && !Lantern->IsOffensiveAction() && Dungeon->Pressure.Starts==1 &&
+			Dungeon->AttackReservations.Num()==1 && Dungeon->Pressure.PeakBudget==RogueEnemyV8::AttackCost(E::MistMage));
+		TestTrue(TEXT("The complete lamp-only interval counts towards the idle gap"),
+			FMath::IsNearlyEqual(Dungeon->Pressure.Gap,.12,1.e-6));
+		TestTrue(TEXT("Support alone cannot set the first threat, contact or shot"),
+			Dungeon->Pressure.FirstThreat<0 && Dungeon->Pressure.FirstMelee<0 && Dungeon->Pressure.FirstShot<0);
+		TestFalse(TEXT("A harmless support cast never triggers a directional danger cue"),
+			Lantern->GetThreatIndicator(Lantern->PatternEnd+FVector(0,0,96),Indicator,bAtFeet));
 		Reset();
 		auto* Mixed = Spawn(E::ZeroCore,{0,0,95});
 		if (!Mixed) return false;
+		const double SlamStart = World->GetTimeSeconds()-Dungeon->Pressure.Start;
 		Mixed->BeginGuardSlam();
+		TestTrue(TEXT("Jumping in place does not hide a core shockwave that will still connect"),
+			Mixed->GetThreatIndicator({260,0,286},Indicator,bAtFeet) && !bAtFeet &&
+			Indicator.Equals(Mixed->GetActorLocation(),.01));
+		Dungeon->TickPressureSample(Room,Hero,.02f);
+		TestTrue(TEXT("The core slam breaks the lamp-only gap on its actual warning frame"),
+			SlamStart>0 && Dungeon->Pressure.FirstThreat==SlamStart && Dungeon->Pressure.Gap==0.);
 		Advance(Mixed->WindupDuration+.35f);
 		TestTrue(TEXT("The core slam counts as first contact, never as a shot"),
 			Mixed->bReleaseRecorded && Dungeon->Pressure.FirstMelee>=0 &&
@@ -1292,7 +1417,6 @@ bool FRogueEncounterTest::RunTest(const FString&)
 			if (It->GetOwner()==Mixed) ++LiveBolts;
 		TestTrue(TEXT("The first actual volley timestamps the first live bolt"),
 			LiveBolts==5 && Dungeon->Pressure.FirstShot>=Earliest-.02 && Dungeon->Pressure.FirstShot<Earliest+.06);
-		Dungeon->Pressure = {};
 		Reset();
 	}
 	{

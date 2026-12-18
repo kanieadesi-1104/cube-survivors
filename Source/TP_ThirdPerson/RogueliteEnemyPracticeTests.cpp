@@ -3,6 +3,7 @@
 #include "RogueliteMVP.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteHostileProjectile.h"
+#include "AIController.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -93,7 +94,21 @@ bool FRoguePracticeTest::RunTest(const FString&)
 		auto* Device = Dummy->Mechanism.Get();
 		if (!TestTrue(TEXT("Only the player can strike the temporary, non-rewarding mechanism"),
 			Device && Device->IsTrainingDummy() && Device->IsDevice() && !Device->IsSpeciesPreview() &&
-			Device->CanTakeCombatHit() && Device->DeviceKind==Kind && !Device->CanSummonEscorts())) return false;
+			Device->CanTakeCombatHit() && Device->DeviceKind==Kind && !Device->CanSummonEscorts() &&
+			Device->GetOwner()==Dummy && !Device->GetController() && Device->AutoPossessAI==EAutoPossessAI::Disabled)) return false;
+		if (Kind==D::PracticeWedge && Dummy->GetLockedWedges()==0)
+		{
+			auto* AI = World->SpawnActor<AAIController>();
+			if (!TestNotNull(TEXT("An initialized practice wedge can be handed back by an AI"),AI)) return false;
+			AI->Possess(Device);
+			if (!TestTrue(TEXT("The AI has taken ownership of the rehearsal pawn"),
+				Device->GetController()==AI && Device->GetOwner()==AI)) return false;
+			Device->ConfigureDevice(*Dummy,Kind);
+		}
+		Device->UpdateDevice(World->GetTimeSeconds());
+		if (!TestTrue(TEXT("The device survives its first update with its original owner and hit eligibility"),
+			Dummy->Mechanism.Get()==Device && !Device->GetController() && Device->GetOwner()==Dummy &&
+			!Device->IsActorBeingDestroyed() && Device->IsTrainingDummy() && Device->CanTakeCombatHit())) return false;
 		Device->ReceiveDamage(0.f,Hero);
 		Device->ReceiveDamage(100.f,Dummy);
 		if (!TestTrue(TEXT("Invalid hits do not remove the device"),Dummy->Mechanism.Get()==Device)) return false;
@@ -111,6 +126,21 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	TestTrue(TEXT("An actual counterstrike lands during the real grunt recovery"),
 		Dummy->HasPracticeSuccess() && Dummy->GetHealth()==Dummy->GetMaxHealth() &&
 		FMath::IsNearlyEqual(Dummy->RecoveryUntil-Dummy->StrikeStarted,.07f+RogueEnemyV8::Attack(E::Grunt).MissRecovery,.01f) && Safe());
+	Start(E::Runner);
+	const FVector DashFrom = Dummy->SlamOrigin;
+	Hero->SetActorLocation(DashFrom+FVector(105,0,34));
+	To(Dummy->AttackStarted+.2f);
+	TestTrue(TEXT("A rehearsal scout threatens the displayed cone, not a broad strip behind and around its shoulders"),
+		Dummy->Practice.bInPath && Dummy->InWarningArea(Hero->GetActorLocation()) &&
+		!Dummy->InWarningArea(DashFrom+FVector(135,100,34)) && !Dummy->InWarningArea(DashFrom+FVector(-90,0,34)));
+	Release();
+	To(Dummy->StrikeStarted+.018f);
+	TestTrue(TEXT("The first 50 ms of a practice lunge are also harmless"),Dummy->bRunnerLunging && !Dummy->Practice.bTouched);
+	To(Dummy->StrikeStarted+.082f);
+	TestTrue(TEXT("The next sweep reaches the player at the rehearsed timing"),Dummy->Practice.bTouched && Safe());
+	To(Dummy->StrikeStarted+.21f);
+	TestTrue(TEXT("Remaining in the sector never awards a successful dodge"),
+		!Dummy->bRunnerLunging && !Dummy->HasPracticeSuccess() && Safe());
 	Start(E::Bulwark);
 	float Damage = 100, Stagger = 16;
 	Dummy->AdjustPracticeHit(Hero,Damage,Stagger);
@@ -204,6 +234,52 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	Dummy->AddStagger(75);
 	TestTrue(TEXT("The displayed doubled stagger also applies to the actual training target"),Dummy->IsStaggered() && Safe());
 
+	Start(E::HoverArcher);
+	const FVector Perch = Dummy->AirEndpoint, OriginalAim = Dummy->GroundTelegraphLocation;
+	const FVector PerchedAbove = Dummy->GetActorLocation();
+	Hero->SetActorLocation({0,235,96});
+	To(Dummy->AttackStarted+.22f);
+	const FVector Locked = Dummy->SlamOrigin, Mark = Dummy->GroundTelegraphLocation;
+	TestTrue(TEXT("An early sidestep moves the live rehearsal aim at the capped turn rate, without dragging the perch"),
+		Mark.Y>75. && Mark.Y<130. && FVector::Dist2D(OriginalAim,Mark)>70. &&
+		FVector::Dist2D(Mark,Locked)<.1 && Dummy->AttackDirection.Rotation().Yaw<=10.81 &&
+		Dummy->AirEndpoint.Equals(Perch,.01) && Dummy->GetActorLocation().Equals(PerchedAbove,.01));
+	Hero->SetActorLocation({0,-350,96});
+	To(Dummy->AttackStarted+.775f*Dummy->WindupDuration);
+	TestTrue(TEXT("After half windup only the firing height changes"),
+		Dummy->SlamOrigin.Equals(Locked,.01) && Dummy->GroundTelegraphLocation.Equals(Mark,.01) &&
+		Dummy->AirEndpoint.Equals(Perch,.01) && Dummy->GetActorLocation().Z<PerchedAbove.Z-12.);
+	Release();
+	TestTrue(TEXT("The harmless projectile actually leaves the folded pose through the locked target"),
+		Dummy->Practice.Directions.Num()==1 &&
+		Dummy->Practice.Directions[0].Equals((Locked-Dummy->Practice.Muzzle).GetSafeNormal(),.001) &&
+		FMath::IsNearlyEqual(PerchedAbove.Z-Dummy->Practice.Muzzle.Z,73.,.1) && Safe());
+	To(Dummy->StrikeStarted+.49f);
+	TestTrue(TEXT("The archer lands at its original short ring and leaves the full low opening"),
+		Dummy->IsInAirRecovery() && Dummy->GetActorLocation().Equals(Perch,.1) &&
+		FMath::IsNearlyEqual(Dummy->GetRecoveryRemaining(),1.8f,.01f) && Safe());
+
+	Start(E::WindAlpha);
+	const FVector LockedDive = Dummy->AirEndpoint;
+	TestTrue(TEXT("Only the real dive height is vulnerable at the marked point"),
+		Dummy->Practice.bInPath && Dummy->InWarningArea(LockedDive+FVector(0,0,114)) &&
+		!Dummy->InWarningArea(LockedDive+FVector(0,0,115)));
+	Hero->SetActorLocation(LockedDive+FVector(0,0,116));
+	Release();
+	To(Dummy->StrikeStarted+.49f);
+	TestTrue(TEXT("Vertical clearance earns the same safe response as moving outside the circle"),
+		Dummy->IsInAirRecovery() && Dummy->HasPracticeSuccess() && !Dummy->Practice.bTouched && Safe());
+	Hero->SetActorLocation({Home.X,Home.Y,96});
+	Dummy->PreviewSpecies(E::WindDiver);
+	To(Dummy->NextPreview);
+	TestTrue(TEXT("A player directly under a flier gets the real warning below them without an invented forward offset"),
+		Dummy->Practice.bInPath && FVector::Dist2D(Dummy->AirEndpoint,Hero->GetActorLocation())<.1 &&
+		!Dummy->AttackDirection.IsNearlyZero());
+	Release();
+	To(Dummy->StrikeStarted+.49f);
+	TestTrue(TEXT("Remaining under the dive registers the contact without damage or dodge credit"),
+		Dummy->Practice.bTouched && !Dummy->HasPracticeSuccess() && Safe());
+
 	Start(E::Stormcaller);
 	Release();
 	if (!TestTrue(TEXT("Five safe moving projections replace damaging fan actors"),
@@ -256,7 +332,10 @@ bool FRoguePracticeTest::RunTest(const FString&)
 		Dummy->bGuardSlamTelegraph && !Dummy->bGuardCleave && Dummy->Pattern==P::None);
 	Release();
 	To(Dummy->NextPreview);
-	TestTrue(TEXT("A directed sweep follows the circular warning"),Dummy->bGuardCleave && Dummy->bGuardSlamTelegraph);
+	TestTrue(TEXT("The smaller practice sweep keeps the complete live core arc"),
+		Dummy->bGuardCleave && Dummy->bGuardSlamTelegraph && Dummy->WindupAngle==67.f &&
+		Dummy->InWarningArea(Dummy->SlamOrigin+FRotator(0,60,0).Vector()*245.) &&
+		!Dummy->InWarningArea(Dummy->SlamOrigin+FRotator(0,71,0).Vector()*245.));
 	Release();
 	for (int32 Wedge=0; Wedge<3; ++Wedge)
 	{
