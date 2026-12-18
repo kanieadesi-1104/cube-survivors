@@ -288,6 +288,20 @@ void ARogueliteFoeVerification::Tick(float DeltaSeconds)
     case EStep::ForgeFlank:
     case EStep::ForgeOutside:
     case EStep::ForgeWall:
+        if (Step == EStep::ForgeWall && bSawImpact)
+        {
+            if (Age < .55f) break;
+            Check(Enemy->IsRecovering() && Enemy->CanTakeCombatHit() && Enemy->GetHealth() < BeforeSecond,
+                TEXT("ordinary sword strike at 152 cm lands during the same wall recovery"));
+            Cover->Destroy(); NewFoe(ERogueliteEnemyType::RuinsMite, 136); Next(EStep::Bite);
+            break;
+        }
+        if (Enemy->bRunnerLunging && !bSawSecond)
+        {
+            bSawSecond = true;
+            Check(Enemy->CanTakeCombatHit() && !Enemy->IsRecovering(),
+                TEXT("the moving charger can take damage without showing a false recovery"));
+        }
         if (Enemy->IsTelegraphing() && !bSawFirst)
         {
             bSawFirst = true;
@@ -300,6 +314,7 @@ void ARogueliteFoeVerification::Tick(float DeltaSeconds)
                     Matched |= CheckForgeLaneGeometry(**It);
                 }
                 Check(Matched, TEXT("forge charge warning spans 462 cm center travel plus 145 cm rounded cap"));
+                Check(Enemy->CanTakeCombatHit(), TEXT("the fixed charge windup is vulnerable"));
             }
             if (Step == EStep::ForgeWall)
             {
@@ -334,7 +349,23 @@ void ARogueliteFoeVerification::Tick(float DeltaSeconds)
             else
             {
                 Check(!bHitFirst && Enemy->GetActorLocation().X < -215, TEXT("charge stops at new solid cover and player behind it takes no hit"));
-                Cover->Destroy(); NewFoe(ERogueliteEnemyType::RuinsMite, 136); Next(EStep::Bite);
+                Check(Enemy->bHitWall && Enemy->IsRecovering() && Enemy->GetRecoveryRemaining() > 1.f,
+                    TEXT("the real swept wall contact grants an extended counter window"));
+                // Recreate the observed approach on the open side of the wall.
+                // Keep the obstacle and let the player's own swing tick resolve the hit.
+                FVector At = Enemy->GetActorLocation() - FVector(152,0,0);
+                At.Z = Player->GetActorLocation().Z;
+                Player->SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
+                Player->SetActorRotation(FRotator::ZeroRotator);
+                const float Distance = FVector::Dist2D(Player->GetActorLocation(), Enemy->GetActorLocation());
+                Check(bSawSecond && Enemy->CanTakeCombatHit() && Player->GetWeaponIndex() == 0 &&
+                    FMath::IsNearlyEqual(Distance,152.f,.1f) && Player->GetSwordRange() >= Distance &&
+                    Player->HasLineOfSightTo(Enemy), TEXT("the stationary sword user has a clear 152 cm counterattack"));
+                BeforeSecond = Enemy->GetHealth();
+                Player->RequestManualAttack();
+                Check(Player->IsSwordSwinging(), TEXT("the normal manual attack starts a sword swing"));
+                bSawImpact = true;
+                StageStart = GetWorld()->GetTimeSeconds();
             }
         }
         break;

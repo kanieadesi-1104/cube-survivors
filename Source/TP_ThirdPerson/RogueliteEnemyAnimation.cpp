@@ -143,7 +143,8 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float Windup, float Strike, floa
 	}
 	case E::WaterAmbusher:
 	{
-		const float Rise = bSubmerged ? 1.f : Pattern == EPattern::Emerge && IsTelegraphing() ? 1.f-Windup : 0.f;
+		const float Rise = bSubmerged ? 1.f : Pattern == EPattern::Emerge && IsTelegraphing() ?
+			(1.f - Windup) * (IsInTideWater() || bPreviewSpecies ? 1.f : .22f) : 0.f;
 		EnemyVisualRoot->AddLocalOffset(FVector(0,0,-105.f*Rise));
 		const auto Response = bSubmerged ? ECR_Ignore : ECR_Block;
 		if (GetCapsuleComponent()->GetCollisionResponseToChannel(ECC_Visibility) != Response)
@@ -234,6 +235,12 @@ void ARogueliteEnemy::PreviewSpecies(ERogueliteEnemyType Type)
 	if (auto* AI = Cast<AAIController>(GetController())) AI->StopMovement();
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
+	if (IsAirborneFoe())
+	{
+		AirOrigin = GetActorLocation();
+		AirPhase = EAirPhase::Cruise;
+		SetActorLocation(FVector(AirOrigin.X, AirOrigin.Y, FlightFloor+263.f), true);
+	}
 	NextPreview = GetWorld()->GetTimeSeconds() + .35f;
 	SetActorTickEnabled(true);
 }
@@ -241,6 +248,33 @@ void ARogueliteEnemy::PreviewSpecies(ERogueliteEnemyType Type)
 void ARogueliteEnemy::TickPreview(float Now)
 {
 	if (IsStaggered()) return;
+	if (IsAirborneFoe())
+	{
+		// Use the real capsule so a grounded melee attack reaches only the
+		// low window. The practice actor never enters the live hit code.
+		const FVector High(AirOrigin.X, AirOrigin.Y, FlightFloor+263.f);
+		const bool bShooter = EnemyType == ERogueliteEnemyType::HoverArcher;
+		if (AirPhase == EAirPhase::Warning && bShooter)
+		{
+			const float Drop = FMath::Clamp(2.f*(Now-AttackStarted)/WindupDuration - 1.f,0.f,1.f);
+			SetActorLocation(High - FVector(0,0,73.f*Drop*Drop),true);
+		}
+		if (AirPhase == EAirPhase::Descent)
+		{
+			const float T = FMath::Clamp((Now-StrikeStarted)/.46f,0.f,1.f);
+			SetActorLocation(FMath::Lerp(High - FVector(0,0,bShooter ? 73 : 0), AirEndpoint, T),true);
+			if (T < 1.f) return;
+			ClearTelegraph();
+			AirPhase = EAirPhase::Rest;
+			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation()-FVector(0,0,65), 75, FLinearColor(.21f,1.48f,1.95f));
+		}
+		if (AirPhase == EAirPhase::Rest && Now >= RecoveryUntil)
+		{
+			const float T = FMath::Clamp((Now-RecoveryUntil)/.69f,0.f,1.f);
+			SetActorLocation(FMath::Lerp(AirEndpoint,High,FMath::SmoothStep(0.f,1.f,T)),true);
+			if (T >= 1.f) AirPhase = EAirPhase::Cruise;
+		}
+	}
 	if (!IsTelegraphing() && (Pattern == EPattern::Roll || Pattern == EPattern::Leg))
 	{
 		if (Now < PatternUntil) UpdatePatternVisuals(Now);
@@ -251,9 +285,24 @@ void ARogueliteEnemy::TickPreview(float Now)
 	using E = ERogueliteEnemyType;
 	if (IsTelegraphing())
 	{
-		ClearTelegraph();
 		StrikeStarted = Now;
-		RecoveryUntil = Now + (IsAirborneFoe() ? 1.8f : 1.15f);
+		if (IsAirborneFoe())
+		{
+			AirPhase = EAirPhase::Descent;
+			if (EnemyType == E::HoverArcher)
+			{
+				if (ActiveTelegraph.IsValid()) ActiveTelegraph->Destroy();
+				ActiveTelegraph.Reset();
+				ARoguelitePresentation::Tracer(GetWorld(), GetActorLocation(),
+					GroundTelegraphLocation + FVector(0,0,55), FLinearColor(1.95f,.56f,.1f), .27f);
+			}
+			bMeleeTelegraph = bGuardSlamTelegraph = false;
+			RecoveryUntil = Now + .46f + RogueEnemyV8::Attack(EnemyType).MissRecovery;
+			NextPreview = RecoveryUntil + .75f;
+			return;
+		}
+		ClearTelegraph();
+		RecoveryUntil = Now + 1.15f;
 		NextPreview = RecoveryUntil + .75f;
 		bMeleeTelegraph = bGuardSlamTelegraph = false;
 		if (Pattern == EPattern::Roll || Pattern == EPattern::Leg)
@@ -273,17 +322,16 @@ void ARogueliteEnemy::TickPreview(float Now)
 			ARoguelitePresentation::Pulse(GetWorld(), GroundTelegraphLocation + FVector(0,0,6), 88, FLinearColor(.18f,1.3f,1.8f));
 			ClearPattern();
 		}
-		if (IsAirborneFoe()) AirPhase = EAirPhase::Rest;
 		return;
 	}
 	// Run the real warning geometry and the same pose clock. Never reserve a combat
 	// slot, start a hit timer, spawn a damaging device or award combat progress.
-	const bool bGuard = !IsRanged() && IsGuard() && EnemyType != E::IronRam;
+	const bool bGuard = !IsRanged() && IsGuard() && (EnemyType != E::IronRam || CombatCycle % 2);
 	bGuardSlamTelegraph = bGuard;
 	bMeleeTelegraph = !bGuard;
 	bRingVolley = EnemyType == E::Stormcaller && CombatCycle % 2;
 	bGuardCleave = bGuard && CombatCycle % 2;
-	const auto& Card = RogueEnemyV8::Attack(EnemyType, NextCharge(), bGuardCleave || bRingVolley);
+	const auto& Card = RogueEnemyV8::Attack(EnemyType, !bGuard && NextCharge(), bGuardCleave || bRingVolley);
 	const float Duration = WarningTime(Card.Windup);
 	SideSign = CombatCycle % 2 == 0 ? 1 : -1;
 	++CombatCycle;
@@ -304,18 +352,29 @@ void ARogueliteEnemy::TickPreview(float Now)
 	default: break;
 	}
 	const bool bStraight = IsRanged() && !IsAirborneFoe() && Preview == EPattern::None;
-	StartAttackPresentation(Duration, (bStraight || IsAirborneFoe() || Preview != EPattern::None) ? 0.f :
-		FMath::Min(Card.Range + 18.f,490.f), bGuard && !bGuardCleave ? 180.f : IsShieldBearer() || EnemyType == E::ChainWarden ? 105.f : 63.f);
-	const FVector Ahead = GroundTelegraphLocation + AttackDirection * 286;
+	const float Radius = bGuard ? (bGuardCleave ? 600.f : 320.f) : EnemyType == E::ChainWarden ? 310.f :
+		IsShieldBearer() ? Card.Range + 15.f : EnemyType == E::Runner ? 280.f : 195.f;
+	const float HalfAngle = bGuard ? (bGuardCleave ? 50.f : 180.f) : EnemyType == E::ChainWarden ? 114.f :
+		IsShieldBearer() ? 105.f : EnemyType == E::Runner ? 25.f : 70.f;
+	Pattern = Preview;
+	StartAttackPresentation(Duration, (bStraight || IsAirborneFoe() || Preview != EPattern::None) ? 0.f : Radius, HalfAngle);
+	FVector Ahead = GroundTelegraphLocation + AttackDirection * 286;
 	if (IsAirborneFoe())
 	{
 		AirPhase = EAirPhase::Warning;
+		Ahead.Z = FlightFloor + 2.5f;
+		FindGround(Ahead + FVector(0,0,68), Ahead);
 		GroundTelegraphLocation = Ahead;
-		ActiveTelegraph = ARoguelitePresentation::AirStrikeMark(GetWorld(), Ahead, AttackDirection, 104.f, Duration, EnemyType == E::HoverArcher);
+		const bool bShooter = EnemyType == E::HoverArcher;
+		FVector Land = bShooter ? Ahead - AttackDirection*111 : Ahead;
+		if (bShooter) FindGround(Land + FVector(0,0,68), Land);
+		AirEndpoint = Land + FVector(0,0,79.5f);
+		ActiveTelegraph = ARoguelitePresentation::AirStrikeMark(GetWorld(), Ahead, AttackDirection, bShooter ? 54.f : 104.f,
+			Duration + (bShooter ? 0.f : .46f), bShooter);
+		if (bShooter) AddWarning(ARoguelitePresentation::AirStrikeMark(GetWorld(), Land, AttackDirection,43.f,Duration+.46f,true));
 	}
 	else if (Preview != EPattern::None)
 	{
-		Pattern = Preview;
 		PatternStart = GroundTelegraphLocation;
 		PatternEnd = Preview == EPattern::Roots ? PatternStart + AttackDirection * 540 : Ahead;
 		if (Preview == EPattern::Ward || Preview == EPattern::Repair || Preview == EPattern::Banner || Preview == EPattern::Fog)

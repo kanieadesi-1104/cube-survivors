@@ -135,7 +135,7 @@ void ARogueliteEnemy::PushBy(const FVector& Delta)
 	FHitResult Hit;
 	const FVector From = GetActorLocation();
 	AddActorWorldOffset(Step, true, &Hit);
-	if (!IsTelegraphing() || IsAirborneFoe() || Pattern != EPattern::None) return;
+	if ((!IsTelegraphing() && (!bAttackReserved || bReleaseRecorded)) || IsAirborneFoe() || Pattern != EPattern::None) return;
 	// A real displacement translates the warning with the caster without changing its aim.
 	const FVector Travel = GetActorLocation() - From;
 	SlamOrigin += Travel;
@@ -148,7 +148,16 @@ void ARogueliteEnemy::PushBy(const FVector& Delta)
 void ARogueliteEnemy::RefreshSlow(float Now)
 {
 	const float Scale = IsGuard() ? .4f : IsElite() ? .6f : 1.f;
-	const float Value = FMath::Max(Now < DrenchedUntil ? DrenchStrength : 0.f, Now < SlowUntil ? RouteStrength : 0.f);
+	if (Now >= DrenchedUntil) DrenchStrength = 0.f;
+	RouteStrength = 0.f;
+	SlowUntil = -1.f;
+	SlowSources.RemoveAllSwap([Now](const FVector2f& S){ return S.Y <= Now; }, EAllowShrinking::No);
+	for (const FVector2f& Source : SlowSources)
+	{
+		RouteStrength = FMath::Max(RouteStrength, Source.X);
+		SlowUntil = SlowUntil < 0 ? Source.Y : FMath::Min(SlowUntil, Source.Y);
+	}
+	const float Value = FMath::Max(DrenchStrength, RouteStrength);
 	SlowFraction = FMath::Clamp(Value, 0.f, .35f) * Scale;
 	GetCharacterMovement()->MaxWalkSpeed = MoveSpeed * (1.f - SlowFraction);
 }
@@ -157,8 +166,8 @@ void ARogueliteEnemy::SetDrenched(float Fraction, float Duration)
 {
 	if (bDead || IsDevice()) return;
 	const float Now = GetWorld()->GetTimeSeconds();
-	DrenchStrength = Duration > 0 ? Fraction : 0;
-	DrenchedUntil = Now + Duration;
+	DrenchStrength = FMath::IsFinite(Duration) && Duration > 0 && FMath::IsFinite(Fraction) ? FMath::Clamp(Fraction, 0.f, .35f) : 0.f;
+	DrenchedUntil = DrenchStrength > 0 ? Now + Duration : -1.f;
 	RefreshSlow(Now);
 }
 
@@ -181,8 +190,8 @@ bool ARogueliteEnemy::IsCommittedHeavy() const
 {
 	if (!GetWorld()) return false;
 	const float Now = GetWorld()->GetTimeSeconds();
-	return (bRunnerLunging && IsHeavy()) || (IsGuard() && !IsTelegraphing() &&
-		(Now - StrikeStarted < .16f || (Pattern == EPattern::Leg && Now < PatternUntil)));
+	return bCommittedBlow || (bRunnerLunging && IsHeavy() && (!IsGuard() || EnemyType == ERogueliteEnemyType::IronRam))
+		|| (Pattern == EPattern::Leg && bReleaseRecorded && Now < PatternUntil);
 }
 
 bool ARogueliteEnemy::IsStaggerProtected() const
@@ -196,7 +205,7 @@ void ARogueliteEnemy::AddStagger(float Amount)
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (Now < PoiseUntil) return;
 	LastStaggerHit = Now;
-	StaggerPoints += Amount * (Now < ArmorOpenUntil && EnemyType == ERogueliteEnemyType::MoltenRam ? 2.f : 1.f);
+	StaggerPoints += Amount * (EnemyType == ERogueliteEnemyType::MoltenRam && IsArmorExposed() ? 2.f : 1.f);
 	if (StaggerPoints < StaggerLimit()) return;
 	if (IsCommittedHeavy()) bStaggerQueued = true;
 	else Stagger();
@@ -232,7 +241,7 @@ float ARogueliteEnemy::GetBarrier() const
 
 void ARogueliteEnemy::TickDebuffs(float Now, float Dt)
 {
-	if (SlowFraction > 0.f && (Now >= DrenchedUntil || Now >= SlowUntil)) RefreshSlow(Now);
+	if ((DrenchStrength > 0.f && Now >= DrenchedUntil) || (RouteStrength > 0.f && Now >= SlowUntil)) RefreshSlow(Now);
 	if (bStaggerQueued && !IsCommittedHeavy()) Stagger();
 	if (StaggerPoints > 0.f && !bStaggerQueued && Now > LastStaggerHit + 3.f)
 		StaggerPoints = FMath::Max(0.f, StaggerPoints - 20.f * FMath::Min(Dt, Now - LastStaggerHit - 3.f));

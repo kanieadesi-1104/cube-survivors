@@ -23,10 +23,10 @@ UStaticMeshComponent* ARogueliteEnemy::AddModelBlock(USceneComponent* Parent, co
 	if (!Light.IsValid()) Light = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_CombatEffect.M_CombatEffect"));
 	auto* Part = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
 	Part->SetupAttachment(Parent);
+	Part->SetCanEverAffectNavigation(false);
+	Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Part->SetStaticMesh(Cube.Get());
 	Part->SetMobility(EComponentMobility::Movable);
-	Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Part->SetCanEverAffectNavigation(false);
 	Part->SetGenerateOverlapEvents(false);
 	Part->SetCastShadow(!bGlow && Dimensions.GetMin() > 12 && Dimensions.GetMax() >= 50);
 	Part->SetReceivesDecals(false);
@@ -43,6 +43,13 @@ UStaticMeshComponent* ARogueliteEnemy::AddModelBlock(USceneComponent* Parent, co
 
 void ARogueliteEnemy::ResetModel()
 {
+	// Flight rehearsals may be selected again while the old dummy is still
+	// in the air. Restore its fixed station before changing capsule height.
+	if (bPreviewSpecies && IsAirborneFoe())
+	{
+		ClearTelegraph();
+		SetActorLocation(AirOrigin, false, nullptr, ETeleportType::TeleportPhysics);
+	}
 	if (!Decorations.IsEmpty() || bFlightMesh)
 	{
 		for (auto& Part : Decorations) if (IsValid(Part)) Part->DestroyComponent();

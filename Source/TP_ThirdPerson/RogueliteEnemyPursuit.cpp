@@ -93,7 +93,7 @@ void ARogueliteEnemy::CancelCommittedAttack()
 			Hero->CancelThreat(this);
 	if (auto* Dungeon = GetCombatDungeon()) Dungeon->CancelEnemyAttack(this);
 	bAttackReserved = bReleaseRecorded = false;
-	bMeleeTelegraph = bGuardSlamTelegraph = false;
+	bCommittedBlow = bMeleeTelegraph = bGuardSlamTelegraph = false;
 	GetWorldTimerManager().ClearTimer(MeleeTimer);
 	GetWorldTimerManager().ClearTimer(GuardSlamTimer);
 	GetWorldTimerManager().ClearTimer(DeferredReleaseTimer);
@@ -112,7 +112,10 @@ void ARogueliteEnemy::CancelCommittedAttack()
 
 void ARogueliteEnemy::ArmSpawnProtection(float Duration)
 {
-	if (RogueV8::UseBehavior()) SpawnProtectionUntil = GetWorld()->GetTimeSeconds() + Duration;
+	// The world clock is double precision. Casting the current instant into
+	// a float on explicit disarm can round up, leaving a phantom protected tick.
+	SpawnProtectionUntil = RogueV8::UseBehavior() && Duration > 0.f && FMath::IsFinite(Duration)
+		? float(GetWorld()->GetTimeSeconds() + Duration) : 0.f;
 }
 
 void ARogueliteEnemy::UpdatePursuit(ARoguelitePlayerCharacter& Player, bool bFlank, float DeltaSeconds, bool bWaitingForBudget)
@@ -188,11 +191,68 @@ bool ARogueliteEnemy::NextCharge() const
 		(EnemyType == E::IronRam && (GuardAttackSequence == 0 || bFollowThrough));
 }
 
+bool ARogueliteEnemy::GuideRoller(float Dt, ARoguelitePlayerCharacter& Player)
+{
+	const auto* Dungeon = GetCombatDungeon();
+	if (!Dungeon || Dungeon->GetFloorNumber() != 2 || !Dungeon->GetRooms().IsValidIndex(Dungeon->GetActiveRoomId())) return false;
+	const auto& Room = Dungeon->GetRooms()[Dungeon->GetActiveRoomId()];
+	const FVector Target = TargetPosition(Player);
+	const FVector Here = GetActorLocation();
+	const FVector Offset = Target - Here;
+	const double Bank = Room.HalfExtent.Y * .789;
+	const double PlayerY = Target.Y - Room.Center.Y;
+	const bool bOnBank = FMath::Abs(FMath::Abs(PlayerY) - Bank) < Room.HalfExtent.Y * .105;
+	const float Now = GetWorld()->GetTimeSeconds();
+	const auto Range = RogueEnemyV8::Attack(EnemyType).Range;
+	// Take a run-up along the bank when possible. Leaving it must remain
+	// possible if the last target crosses a bridge or takes cover.
+	if (Offset.SizeSquared2D() > FMath::Square(Range + (bWithinStartRange ? 20.f : 0.f)) || Now < NextAttackTime)
+	{
+		TurnReadyAt = -1.f;
+		BankDirection = FVector::ZeroVector;
+		if (bOnBank && FMath::Abs(Offset.X) > Range && !bPathFailed)
+		{
+			if (auto* AI = Cast<AAIController>(GetController()))
+			{
+				if (Now >= NextPathTime)
+				{
+					const double X = Target.X - FMath::Sign(Offset.X) * Range * .74;
+					const FVector Lane(X, Room.Center.Y + FMath::Sign(PlayerY) * Bank, Room.Center.Z);
+					NextPathTime = Now + .3f;
+					bPathFailed = AI->MoveToLocation(Lane, 22.f, false, true, true, true, nullptr, false)
+						== EPathFollowingRequestResult::Failed;
+				}
+				if (!bPathFailed) { RecordGate(TEXT("Range"), Dt); return true; }
+			}
+		}
+		return false;
+	}
+	if (Now < NextSightRetry || !HasLine(Here, Target, &Player)) { TurnReadyAt = -1.f; return false; }
+	const FVector Desired = bOnBank && FMath::Abs(Offset.Y) < 104. && FMath::Abs(Offset.X) > 94.
+		? FVector(FMath::Sign(Offset.X),0,0) : Offset.GetSafeNormal2D();
+	if (TurnReadyAt < 0.f)
+	{
+		BankDirection = Desired;
+		TurnReadyAt = Now + (FVector::DotProduct(GetActorForwardVector(), Desired) < .84 ? .36f : 0.f);
+	}
+	if (Now < TurnReadyAt)
+	{
+		if (auto* AI = Cast<AAIController>(GetController())) AI->StopMovement();
+		GetCharacterMovement()->StopMovementImmediately();
+		GetCharacterMovement()->bOrientRotationToMovement = false;
+		RecordGate(TEXT("Turn"), Dt);
+		return true;
+	}
+	BankDirection = Desired;
+	return false;
+}
+
 void ARogueliteEnemy::TickGroundCombat(float Dt, ARoguelitePlayerCharacter& Player)
 {
 	using E = ERogueliteEnemyType;
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (IsGuard() && ChooseBossAction(Player, Dt)) return;
+	if (EnemyType == E::GateRoller && GuideRoller(Dt, Player)) return;
 	const bool bRam = NextCharge();
 	const bool bCleave = IsGuard() && !bRam && (EnemyType == E::IronRam || GuardAttackSequence % 2 == 1);
 	const auto& Row = RogueEnemyV8::Attack(EnemyType, bRam, bCleave);
@@ -232,6 +292,7 @@ void ARogueliteEnemy::TickGroundCombat(float Dt, ARoguelitePlayerCharacter& Play
 	if (Now < NextSightRetry || !bSight)
 	{
 		if (Now >= NextSightRetry) NextSightRetry = Now + (IsRanged() ? .28f : .10f);
+		TurnReadyAt = -1.f;
 		RecordGate(TEXT("LOS"), Dt);
 		UpdatePursuit(Player, true, Dt);
 		return;
@@ -266,6 +327,7 @@ void ARogueliteEnemy::TickGroundCombat(float Dt, ARoguelitePlayerCharacter& Play
 	}
 	else
 	{
+		TurnReadyAt = -1.f;
 		UnmovedSeconds = 0.f;
 		NextPathTime = 0.f;
 	}

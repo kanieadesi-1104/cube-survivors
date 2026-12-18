@@ -28,6 +28,8 @@ private:
         int32 Alive = 0, Flying = 0, Elite = 0, BossPhase = 0;
         int32 EnemyRounds = 0, PlayerRounds = 0, Reactions = 0, Telegraphs = 0, Points = 0;
         int32 DrawCalls = 0, Primitives = 0;
+        int32 Actors = 0, Starts = 0, Releases = 0;
+        double WorkingSet = -1, Simulation = 0;
     };
     struct FControlRound
     {
@@ -44,7 +46,9 @@ private:
     float Duration = 15.f, Warmup = 4.f, NextShot = 0, LastPulseAt = -1;
     int32 RoomId = INDEX_NONE, ReactSequence = 0, EnemySpawned = 0, PlayerSpawned = 0;
     int32 FirstShotCount = 0, FirstReactions = 0, PulseCount = 0;
-    int32 Captures = 0;
+    int32 Captures = 0, FirstWave = INDEX_NONE;
+    bool bLow = false;
+    double LastMemoryAt = -1, WorkingSet = -1;
     double LastCapture = 0;
     bool bCapture = false;
     bool bEntered = false, bConfigured = false, bMeasuring = false, bDone = false;

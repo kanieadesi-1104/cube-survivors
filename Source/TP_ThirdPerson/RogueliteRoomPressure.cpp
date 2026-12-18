@@ -14,7 +14,8 @@ namespace
 {
     bool CollectPressure()
     {
-        static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("v8telemetry"));
+        static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("v8telemetry")) ||
+            (!UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("pressureaudit")));
         return bEnabled;
     }
 
@@ -357,7 +358,9 @@ void ARogueliteDungeon::TickPressureSample(const FRogueliteRoom& Room, ARoguelit
     {
         if (!Slot.Enemy.IsValid() || !Slot.Enemy->IsAlive()
             || (Slot.bReleased ? Now >= Slot.ExpiresAt : Now > Slot.ReleaseAt + 2.)) continue;
-        bWarning |= !Slot.bReleased || !Slot.Enemy->IsRanged();
+        // Count active area/charge hazards even when their caster is ranged.
+        // A harmless sidestep or support channel should not mask a long gap.
+        bWarning |= !Slot.bReleased || Slot.Enemy->HasActiveHazard();
         bTutorial |= Slot.bExclusive;
     }
     ++Pressure.Frames;

@@ -5,6 +5,7 @@
 #include "RogueliteHostileProjectile.generated.h"
 
 class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 
 UCLASS()
 class TP_THIRDPERSON_API ARogueliteHostileProjectile : public AActor
@@ -20,6 +21,7 @@ public:
     static constexpr float Radius = 12.0f;
 private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Visual;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Fletching;
     FVector FlightVelocity = FVector::ZeroVector;
     float HitDamage = 1.0f;
     bool bSpent = false;

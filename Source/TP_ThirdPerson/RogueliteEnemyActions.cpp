@@ -55,14 +55,38 @@ bool ARogueliteEnemy::BeginPattern(EPattern NewPattern, float Warning, const FVe
 	NextAttackTime = AttackStarted + RogueEnemyV8::Attack(EnemyType).StartPeriod;
 	BuildPatternWarning();
 	if (Pattern == EPattern::None) return false;
-	const FName Cue = Pattern == EPattern::Vent ? TEXT("Vent") :
-		Pattern == EPattern::Leg || Pattern == EPattern::Roll ? TEXT("Charge") :
-		Pattern == EPattern::Seed || Pattern == EPattern::Beam ? TEXT("Bow") :
-		Pattern == EPattern::Emerge ? TEXT("Dive") :
-		Pattern == EPattern::Roots || Pattern == EPattern::Spikes ? TEXT("Hammer") : TEXT("Pulse");
-	RogueExpedition::Sound(this, Cue, Pattern == EPattern::Arc || Pattern == EPattern::Vent ? PatternStart : SlamOrigin);
 	GetWorldTimerManager().SetTimer(PatternTimer, this, &ARogueliteEnemy::ReleasePattern, Duration, false);
 	return true;
+}
+
+bool ARogueliteEnemy::HasActiveHazard() const
+{
+	if (bDead || bTrainingDummy || !bAttackReserved || !bReleaseRecorded || !GetWorld()) return false;
+	// A step and a repair also occupy attack slots but cannot inflict damage.
+	if (bRunnerLunging && Pattern == EPattern::None) return true;
+	return GetWorld()->GetTimeSeconds() < PatternUntil &&
+		(Pattern == EPattern::Roll || Pattern == EPattern::Leg || Pattern == EPattern::Arc || Pattern == EPattern::Vent);
+}
+
+FVector ARogueliteEnemy::GetWarningLocation() const
+{
+	if (IsTelegraphing() || HasActiveHazard())
+	{
+		switch (Pattern)
+		{
+		case EPattern::Arc: case EPattern::Vent:
+			if (const auto* Hero = UGameplayStatics::GetPlayerCharacter(this, 0))
+				return FMath::ClosestPointOnSegment(Hero->GetActorLocation(), PatternStart, PatternEnd) + FVector(0,0,65);
+			return (PatternStart + PatternEnd) * .5;
+		case EPattern::Roll: case EPattern::Leg:
+			if (!IsTelegraphing() && ActionVisual && ActionVisual->IsVisible()) return ActionVisual->GetComponentLocation();
+			return PatternStart + FVector(0,0,82);
+		case EPattern::Seed: case EPattern::Emerge: case EPattern::Spikes: case EPattern::Step:
+			return PatternEnd + FVector(0,0,60);
+		default: break;
+		}
+	}
+	return GetActorLocation();
 }
 
 void ARogueliteEnemy::BuildPatternWarning()
@@ -84,6 +108,7 @@ void ARogueliteEnemy::BuildPatternWarning()
 			RootMarks.Add(Mark);
 			AddWarning(ARoguelitePresentation::Telegraph(GetWorld(), Mark, AttackDirection, RogueDanger::RootRadius, 180, WindupDuration));
 		}
+		RogueExpedition::Sound(this, TEXT("Hammer"), SlamOrigin);
 		return;
 	}
 	case EPattern::Seed: PatternRadius = 151.f; break;
@@ -102,14 +127,23 @@ void ARogueliteEnemy::BuildPatternWarning()
 	case EPattern::Fog: case EPattern::Banner: PatternRadius = 88.f; break;
 	case EPattern::Step: PatternRadius = bCore ? 255.f : 74.f; break;
 	case EPattern::Arc:
-		PatternStart = PatternEnd + FVector(-1500, 1100 * SideSign, 5);
-		PatternEnd = PatternStart + FVector(3000,0,0);
+	{
+		const auto* Dungeon = GetCombatDungeon();
+		const FVector2D Extent = Dungeon && Dungeon->GetRooms().IsValidIndex(Dungeon->GetActiveRoomId())
+			? Dungeon->GetRooms()[Dungeon->GetActiveRoomId()].HalfExtent : FVector2D(2080,2080);
+		// Match the dry pavers and stop short of the end passages.
+		const double Reach = Extent.X * .72;
+		PatternStart = PatternEnd + FVector(-Reach, Extent.Y * .789 * SideSign, 5);
+		PatternEnd = PatternStart + FVector(2 * Reach,0,0);
 		PatternRadius = 182.f;
 		break;
+	}
 	case EPattern::Vent:
-		PatternStart = PatternEnd + FVector(0, 615 * SideSign, 5);
-		PatternEnd = PatternStart - FVector(0, 1230 * SideSign, 0);
-		PatternRadius = 210.f;
+		// The source is one furnace mouth. The jet extends just past the
+		// centre line so the far passage remains open throughout the attack.
+		PatternStart = PatternEnd + FVector(0, 613 * SideSign, 5);
+		PatternEnd = PatternStart - FVector(0, 718 * SideSign, 0);
+		PatternRadius = 195.f;
 		break;
 	case EPattern::Beam: case EPattern::Leg:
 		PatternRadius = Pattern == EPattern::Leg ? 158.f : 82.f;
@@ -123,13 +157,26 @@ void ARogueliteEnemy::BuildPatternWarning()
 		}
 		else
 		{
-			PatternStart = RoomGround() + FVector(-1380 * SideSign, 820 * SideSign, 5);
-			PatternEnd = PatternStart + FVector(2760 * SideSign,0,0);
+			const auto* Dungeon = GetCombatDungeon();
+			const FVector2D Extent = Dungeon && Dungeon->GetRooms().IsValidIndex(Dungeon->GetActiveRoomId())
+				? Dungeon->GetRooms()[Dungeon->GetActiveRoomId()].HalfExtent : FVector2D(1960,1830);
+			// Keep the axle clear of the quay lip. The strip covers one
+			// marked dry bank, leaving the opposite route and bridge open.
+			const double Reach = Extent.X * .76;
+			PatternStart = RoomGround() + FVector(-Reach * SideSign, Extent.Y * .836 * SideSign, 5);
+			PatternEnd = PatternStart + FVector(2 * Reach * SideSign,0,0);
 		}
 		PatternRadius = 158.f;
 		break;
 	default: return;
 	}
+	const FName Cue = Pattern == EPattern::Vent ? TEXT("Vent") :
+		Pattern == EPattern::Leg || Pattern == EPattern::Roll ? TEXT("Charge") :
+		Pattern == EPattern::Seed || Pattern == EPattern::Beam ? TEXT("Bow") :
+		Pattern == EPattern::Emerge ? TEXT("Ripple") : Pattern == EPattern::Ward ? TEXT("Bell") :
+		Pattern == EPattern::Spikes ? TEXT("Hammer") : TEXT("Pulse");
+	RogueExpedition::Sound(this, Cue, Pattern == EPattern::Arc || Pattern == EPattern::Vent || Pattern == EPattern::Roll ?
+		PatternStart : SlamOrigin);
 	GroundTelegraphLocation = PatternEnd;
 	if (Pattern == EPattern::Beam || Pattern == EPattern::Leg || Pattern == EPattern::Arc || Pattern == EPattern::Vent || Pattern == EPattern::Roll)
 	{
@@ -171,7 +218,8 @@ bool ARogueliteEnemy::PatternContains(const FVector& Position) const
 		return FMath::Abs(Position.Z - PatternStart.Z) < (Pattern == EPattern::Beam ? 210.f : 145.f) &&
 			RogueDanger::InStrip(Position, PatternStart, PatternEnd, PatternRadius);
 	case EPattern::Leg: case EPattern::Roll:
-		return FMath::Abs(Position.Z - PatternStart.Z) < 166.f && RogueDanger::InStrip(Position, PatternStart, PatternEnd, PatternRadius);
+		return FMath::Abs(Position.Z - PatternStart.Z) < (Pattern == EPattern::Roll ? 140.f : 166.f) &&
+			RogueDanger::InStrip(Position, PatternStart, PatternEnd, PatternRadius);
 	default: return false;
 	}
 }
@@ -206,6 +254,9 @@ bool ARogueliteEnemy::IsPlayerThreatened(const FVector& Position) const
 		return false;
 	}
 	if (FMath::Abs(Position.Z - SlamOrigin.Z) > 140.f) return false;
+	if (EnemyType == ERogueliteEnemyType::GateRoller && Hero &&
+		Position.Z - Hero->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() >
+		SlamOrigin.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 47.f) return false;
 	if (CommittedChargeTravel > 0.f && !bGuardCleave)
 	{
 		const float Radius = EnemyType == ERogueliteEnemyType::RuinsMite ? 100.f :

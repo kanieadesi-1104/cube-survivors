@@ -11,9 +11,12 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
+#include "HAL/PlatformMemory.h"
+#include "Scalability.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
@@ -41,6 +44,45 @@ namespace RoguePressure
     {
         if (auto* Var = IConsoleManager::Get().FindConsoleVariable(Name)) Var->Set(Value, ECVF_SetByCode);
     }
+
+    struct FImageCoverage
+    {
+        int32 Foes = 0, Flying = 0, Warnings = 0, Covered = 0;
+
+        // Warmup only. Record projected centres and line of sight through
+        // static geometry; these diagnostics cannot judge pixel legibility.
+        void Observe(const APlayerController& PC, const FRogueliteRoom& Room)
+        {
+            int32 W = 0, H = 0;
+            PC.GetViewportSize(W,H);
+            FVector Camera;
+            FRotator Facing;
+            PC.GetPlayerViewPoint(Camera, Facing);
+            auto Inside = [&](const FVector& At)
+            {
+                FVector2D Pixel;
+                return PC.ProjectWorldLocationToScreen(At, Pixel, true) && Pixel.X >= 0 && Pixel.Y >= 0 &&
+                    Pixel.X < W && Pixel.Y < H;
+            };
+            const FCollisionObjectQueryParams Terrain(ECC_WorldStatic);
+            const FCollisionQueryParams Query(SCENE_QUERY_STAT(PressureScreenCover), false);
+            for (const auto& Weak : Room.Enemies)
+            {
+                const auto* Enemy = Weak.Get();
+                if (!Enemy || !Enemy->IsAlive()) continue;
+                if (Inside(Enemy->GetActorLocation()))
+                {
+                    ++Foes;
+                    if (Enemy->IsAirborneFoe()) ++Flying;
+                }
+                if (!Enemy->IsTelegraphing()) continue;
+                const FVector Origin = Enemy->GetWarningLocation();
+                if (!Inside(Origin)) continue;
+                ++Warnings;
+                if (PC.GetWorld()->LineTraceTestByObjectType(Camera, Origin, Terrain, Query)) ++Covered;
+            }
+        }
+    };
 
     // Per-metric valid counts are important. D3D11, for example, can report GPU
     // timings without exposing the process-local memory budget.
@@ -93,6 +135,14 @@ void ARoguelitePressureVerification::BeginPlay()
     { Finish(TEXT("RenderedGameRequired")); return; }
 
     // Process-local overrides only; do not call SaveSettings or modify the profile.
+    bLow = FParse::Param(FCommandLine::Get(), TEXT("pressurelow"));
+    if (bLow)
+    {
+        Scalability::FQualityLevels Low;
+        Low.SetFromSingleQualityLevel(0);
+        Low.ResolutionQuality = 100.f;
+        Scalability::SetQualityLevels(Low, true);
+    }
     GEngine->bSmoothFrameRate = false;
     GEngine->bUseFixedFrameRate = false;
     RoguePressure::Override(TEXT("t.MaxFPS"), 0);
@@ -125,6 +175,7 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
     if (!bEntered) { Enter(*Dungeon, *Player); return; }
 
     auto& Room = Dungeon->Rooms[RoomId];
+    if (bMeasuring && Room.WaveNumber != FirstWave) { Finish(TEXT("WaveChanged")); return; }
     if (Room.State != ERogueliteRoomState::Combat || Dungeon->ActiveRoomId != RoomId)
     {
         if (ReadyAt > 0 || Room.bRetryNeedsExit) Finish(TEXT("RoomInterrupted"));
@@ -141,7 +192,8 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
         if (Enemy->IsGuard()) Frame.BossPhase = Enemy->GetBossPhase();
     }
     const bool bStress = Scene == TEXT("stress");
-    const bool bComplete = Frame.Alive > 0 && (!bStress || (Frame.Alive == 12 && Frame.Flying == 2)) &&
+    const bool bComplete = Frame.Alive > 0 && (ReadyAt > 0 || Room.PendingEnemies == 0) &&
+        (!bStress || (Frame.Alive == 12 && Frame.Flying == 2)) &&
         (Scene != TEXT("elite") || Frame.Elite > 0) && (Scene != TEXT("final") || Frame.BossPhase >= 1);
     Player->Health = Player->MaxHealth;
     if (!bComplete)
@@ -165,7 +217,11 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
             Frame.Alive, Frame.Flying, Frame.Elite, Frame.BossPhase);
     }
     Pilot(*Player, Room);
-    if (bStress) Sustain(*Player, Room, Frame, DeltaSeconds);
+    if (bStress)
+    {
+        Sustain(*Player, Room, Frame, DeltaSeconds);
+        if (bDone) return;
+    }
     else
     {
         for (TActorIterator<ARogueliteHostileProjectile> It(GetWorld()); It; ++It) ++Frame.EnemyRounds;
@@ -189,10 +245,20 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
         {
             if (!Captures && (Frame.Telegraphs == 0 || (bStress && Frame.Reactions != 3)) && Now - ReadyAt < Warmup)
                 return;
-            if (Now - LastCapture < .27) return;
+            // Space the three views across a representative attack instead of
+            // sampling three consecutive instants of its initial windup.
+            if (Now - LastCapture < .54 || Now - ReadyAt < .45) return;
+            RoguePressure::FImageCoverage Coverage;
+            if (const auto* PC = Cast<APlayerController>(Player->GetController())) Coverage.Observe(*PC,Room);
+            if (!Captures && Now - ReadyAt < Warmup &&
+                (Coverage.Warnings <= Coverage.Covered || (bStress && !Coverage.Flying))) return;
             const FString Path = FPaths::ChangeExtension(Output, FString::Printf(TEXT("%02d.png"), Captures + 1));
             if (FPaths::FileExists(Path)) { Finish(TEXT("ExistingScreenshot")); return; }
-            FScreenshotRequest::RequestScreenshot(Path, true, false);
+            UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT IMAGE scene=%s index=%d age=%.3f warnings=%d alive=%d flying=%d rounds=%d reactions=%d on_screen=%d flying_screen=%d warnings_screen=%d warnings_covered=%d"),
+                *Scene, Captures + 1, Now - ReadyAt, Frame.Telegraphs, Frame.Alive, Frame.Flying,
+                Frame.EnemyRounds + Frame.PlayerRounds, Frame.Reactions, Coverage.Foes, Coverage.Flying,
+                Coverage.Warnings, Coverage.Covered);
+            FScreenshotRequest::RequestScreenshot(Path, true, false, false, FIntRect(), true);
             ++Captures;
             LastCapture = Now;
             return;
@@ -209,15 +275,54 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
             RoguePressure::Read(TEXT("r.DynamicRes.OperationMode")), GEngine->GetMaxFPS(),
             RoguePressure::Read(TEXT("r.VSync")), RoguePressure::Read(TEXT("sg.ViewDistanceQuality")),
             RoguePressure::Read(TEXT("sg.ShadowQuality")), RoguePressure::Read(TEXT("sg.EffectsQuality")));
+        // Read effective values only after all deferred scalability changes.
+        // Requested options alone do not prove a renderer override took effect.
+        FString RenderSettings;
+        for (const TCHAR* Var : {TEXT("sg.ViewDistanceQuality"), TEXT("sg.AntiAliasingQuality"),
+            TEXT("sg.ShadowQuality"), TEXT("sg.GlobalIlluminationQuality"), TEXT("sg.ReflectionQuality"),
+            TEXT("sg.PostProcessQuality"), TEXT("sg.TextureQuality"), TEXT("sg.EffectsQuality"),
+            TEXT("sg.FoliageQuality"), TEXT("sg.ShadingQuality"), TEXT("sg.LandscapeQuality"),
+            TEXT("r.DynamicGlobalIlluminationMethod"), TEXT("r.ReflectionMethod"), TEXT("r.Shadow.Virtual.Enable"),
+            TEXT("r.ShadowQuality"), TEXT("r.AntiAliasingMethod"), TEXT("r.Lumen.DiffuseIndirect.Allow"),
+            TEXT("r.Lumen.Reflections.Allow"), TEXT("r.SSR.Quality"), TEXT("r.MotionBlurQuality"),
+            TEXT("r.BloomQuality"), TEXT("r.VolumetricFog"), TEXT("r.AmbientOcclusionLevels")})
+        {
+            FString Key(Var);
+            Key.ReplaceInline(TEXT("."),TEXT("_"));
+            RenderSettings += FString::Printf(TEXT(" %s=%d"), *Key, RoguePressure::Read(Var));
+        }
+        UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT SETTINGS scene=%s%s"), *Scene, *RenderSettings);
         if (Size != FIntPoint(1920, 1080) || GEngine->GetMaxFPS() > 0 || RoguePressure::Read(TEXT("r.VSync")) != 0 ||
             RoguePressure::Read(TEXT("r.ScreenPercentage")) != 100 || RoguePressure::Read(TEXT("r.DynamicRes.OperationMode")) != 0)
         { Finish(TEXT("WrongRenderSettings")); return; }
+        if (bLow && (RoguePressure::Read(TEXT("sg.ViewDistanceQuality")) != 0 ||
+            RoguePressure::Read(TEXT("sg.ShadowQuality")) != 0 || RoguePressure::Read(TEXT("sg.EffectsQuality")) != 0))
+        { Finish(TEXT("LowQualityNotApplied")); return; }
+        if (Dungeon->Pressure.Start < 0)
+        { Finish(TEXT("NoSchedulingTelemetry")); return; }
+        // Restart only the counters. Ongoing attack slots, queue seniority, the
+        // previous release clock and the player's damage delegate must survive.
+        auto& Pressure = Dungeon->Pressure;
+        Pressure = ARogueliteDungeon::FPressureSample();
+        Pressure.Start = GetWorld()->GetTimeSeconds();
+        Pressure.PeakAlive = Frame.Alive;
+        Pressure.PeakBudget = Frame.Points;
+        Pressure.KillsAtStart = Mode->GetKillCount();
+        Pressure.EnterLevel = Player->GetLevel();
+        Pressure.PassiveAtStart = Player->GetPassiveShieldRestored();
+        Pressure.RouteAtStart = Player->GetRouteShieldRestored();
+        Pressure.LevelAtStart = Player->GetLevelShieldRestored();
+        Pressure.GuardedAtStart = Player->GetGuardedHitCount();
+        FirstWave = Room.WaveNumber;
         FirstShotCount = Player->GetAcceptedAttackCount();
         FirstReactions = Player->Combat.Reactions;
         MeasureAt = LastFrame = Now;
         bMeasuring = true;
         return;
     }
+    Frame.Starts = Dungeon->Pressure.Starts;
+    Frame.Releases = Dungeon->Pressure.Releases;
+    Frame.Simulation = GetWorld()->GetTimeSeconds() - Dungeon->Pressure.Start;
     Sample(Frame, Now);
     if (Now - MeasureAt >= Duration) Finish();
 #endif
@@ -409,6 +514,15 @@ void ARoguelitePressureVerification::Sample(FSample& Frame, double Now)
     Frame.GPU = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
     Frame.DrawCalls = GNumDrawCallsRHI[0];
     Frame.Primitives = GNumPrimitivesDrawnRHI[0];
+    Frame.Actors = GetWorld()->GetActorCount();
+    // Read process memory only twice per second. Windows may perform a
+    // kernel query and synchronize allocators when collecting these stats.
+    if (Now - LastMemoryAt >= .5)
+    {
+        WorkingSet = FPlatformMemory::GetStats().UsedPhysical / RoguePressure::MiB;
+        LastMemoryAt = Now;
+    }
+    Frame.WorkingSet = WorkingSet;
     FRHIMemoryStats Memory;
     RHIGetMemoryStats(Memory);
     if (Memory.BudgetLocal)
@@ -430,11 +544,17 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
     bDone = true;
     FString Reason = Failure;
     auto* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+    const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+    auto* Dungeon = Mode ? Mode->GetDungeon() : nullptr;
+    if (Dungeon && bMeasuring && Dungeon->Pressure.Start >= 0 && Dungeon->ActiveRoomId == RoomId &&
+        Dungeon->Rooms.IsValidIndex(RoomId) && Dungeon->Rooms[RoomId].WaveNumber == FirstWave)
+        Dungeon->FinishPressureSample(Dungeon->Rooms[RoomId], TEXT("Audit"));
+    else if (Reason.IsEmpty()) Reason = TEXT("NoAuditWindow");
     const int32 Shots = Player ? Player->GetAcceptedAttackCount() - FirstShotCount : 0;
     const int32 Reactions = Player ? Player->Combat.Reactions - FirstReactions : 0;
     const int32 Count = Samples.Num();
     int32 Over16 = 0, Over33 = 0, Hitches = 0, Full = 0, Warn = 0, Peak = 0, OverBudget = 0;
-    FString Csv = TEXT("elapsed_s,wall_ms,game_ms,render_ms,gpu_ms,rhi_ms,local_mib,budget_mib,textures_mib,demoted_mib,alive,flyers,elites,boss_phase,enemy_rounds,player_rounds,injected_reactions,warnings,points,draw_calls,primitives\n");
+    FString Csv = TEXT("elapsed_s,wall_ms,game_ms,render_ms,gpu_ms,rhi_ms,local_mib,budget_mib,textures_mib,demoted_mib,alive,flyers,elites,boss_phase,enemy_rounds,player_rounds,injected_reactions,warnings,points,draw_calls,primitives,actors,working_mib,combat_elapsed_s,starts,releases\n");
     for (const auto& F : Samples)
     {
         if (F.Wall > 1000. / 60.) ++Over16;
@@ -445,10 +565,10 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
         Peak = FMath::Max(Peak, F.Points);
         if (F.Alive == 12 && F.Flying == 2 && F.EnemyRounds >= 72 && F.PlayerRounds >= 8 && F.Reactions == 3)
             ++Full;
-        Csv += FString::Printf(TEXT("%.6f,%.5f,%.5f,%.5f,%.5f,%.5f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
+        Csv += FString::Printf(TEXT("%.6f,%.5f,%.5f,%.5f,%.5f,%.5f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.6f,%d,%d\n"),
             F.Seconds, F.Wall, F.Game, F.Render, F.GPU, F.RHI, F.Local, F.Budget, F.Textures, F.Demoted,
             F.Alive, F.Flying, F.Elite, F.BossPhase, F.EnemyRounds, F.PlayerRounds, F.Reactions, F.Telegraphs,
-            F.Points, F.DrawCalls, F.Primitives);
+            F.Points, F.DrawCalls, F.Primitives, F.Actors, F.WorkingSet, F.Simulation, F.Starts, F.Releases);
     }
     if (Count && !FFileHelper::SaveStringToFile(Csv, *Output, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
         &IFileManager::Get(), FILEWRITE_NoReplaceExisting) && Reason.IsEmpty()) Reason = TEXT("CsvWriteFailed");
@@ -468,12 +588,42 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
     const int32 Memory = Report(TEXT("local_mib"), &FSample::Local);
     Report(TEXT("budget_mib"), &FSample::Budget);
     Report(TEXT("textures_mib"), &FSample::Textures);
+    Report(TEXT("working_mib"), &FSample::WorkingSet);
     const double Elapsed = Count ? Samples.Last().Seconds : 0.;
+    // Equal wall-clock windows avoid bias when frame time changes during a soak.
+    // Report trends, not an automatic leak diagnosis from allocator high water.
+    if (Count)
+    {
+        const double Window = FMath::Min(20., Elapsed * .25);
+        for (int32 Half = 0; Half < 2; ++Half)
+        {
+            int32 N = 0, ValidLocal = 0;
+            double Actors = 0., Process = 0., Local = 0., Time = 0.;
+            TArray<double> Frames;
+            for (const auto& F : Samples)
+            {
+                if (Half ? F.Seconds < Elapsed - Window : F.Seconds > Window) continue;
+                Frames.Add(F.Wall);
+                Time += F.Wall;
+                Actors += F.Actors;
+                Process += F.WorkingSet;
+                if (F.Local > 0) { Local += F.Local; ++ValidLocal; }
+                ++N;
+            }
+            if (!N) continue;
+            Frames.Sort();
+            UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT WINDOW scene=%s side=%s seconds=%.3f frames=%d frame_ms=%.3f p95_ms=%.3f actors=%.1f working_mib=%.1f local_mib=%.1f memory_valid=%d"),
+                *Scene, Half ? TEXT("end") : TEXT("begin"), Window, N, Time / N, Frames[FMath::CeilToInt(N * .95) - 1],
+                Actors / N, Process / N, ValidLocal ? Local / ValidLocal : -1., ValidLocal);
+        }
+    }
     if (Reason.IsEmpty())
     {
         if (Count < 30 || Wall != Count || Elapsed < Duration) Reason = TEXT("ShortSample");
         else if (Game < Count * .9 || Render < Count * .9) Reason = TEXT("MissingFrameCounters");
         else if (Scene == TEXT("stress") && Full != Count) Reason = TEXT("PressureGap");
+        else if (OverBudget) Reason = TEXT("BudgetExceeded");
+        else if (Samples.Last().Releases <= 0) Reason = TEXT("NoEnemyReleases");
         else if (Shots <= 0) Reason = TEXT("PlayerNotAttacking");
         else if (Warn == 0) Reason = TEXT("NoTelegraphs");
     }

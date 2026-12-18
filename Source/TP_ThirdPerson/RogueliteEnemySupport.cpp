@@ -3,6 +3,7 @@
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteExpedition.h"
 #include "RoguelitePresentation.h"
+#include "RogueliteRegionPlans.h"
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -277,6 +278,28 @@ void ARogueliteEnemy::TickDeviceOwner(float Now)
 	}
 }
 
+bool ARogueliteEnemy::IsInTideWater() const
+{
+	const auto* Dungeon = GetCombatDungeon();
+	if (!Dungeon || Dungeon->GetFloorNumber() != 2 || !Dungeon->GetRooms().IsValidIndex(Dungeon->GetActiveRoomId())) return false;
+	const auto& Room = Dungeon->GetRooms()[Dungeon->GetActiveRoomId()];
+	const FVector Here = GetActorLocation() - Room.Center;
+	const double X = FMath::Abs(Here.X), Y = FMath::Abs(Here.Y);
+	const double W = Room.HalfExtent.X, H = Room.HalfExtent.Y;
+	if (Here.Z >= 108. || X > W * .815 || Y < H * .149 || Y > H * .699) return false;
+	if (X <= W * .8 && (Y <= 250. || (Room.Type == ERogueliteRoomType::Combat && !Room.bElite &&
+		Room.TemplateIndex == 3 && FMath::Abs(Y - H * .46) <= 173.))) return false;
+	// Even the low toes of a ramp are dry. Height alone cannot distinguish
+	// these from the adjacent shallows.
+	for (const auto& Deck : RogueRegion::Features(2, Room))
+	{
+		if (Deck.Type != RogueRegion::EFeature::Quay && Deck.Type != RogueRegion::EFeature::Dam) continue;
+		const FVector Offset = Here - Deck.Base;
+		if (FMath::Abs(Offset.X) <= Deck.Size.X * .5 + Deck.Ramp && FMath::Abs(Offset.Y) <= Deck.Size.Y * .5) return false;
+	}
+	return true;
+}
+
 void ARogueliteEnemy::TickSpecials(ARoguelitePlayerCharacter& Hero, float Dt)
 {
 	using E = ERogueliteEnemyType;
@@ -288,7 +311,15 @@ void ARogueliteEnemy::TickSpecials(ARoguelitePlayerCharacter& Hero, float Dt)
 	}
 	if (EnemyType == E::WaterAmbusher)
 	{
-		const bool bInWater = GetActorLocation().Z < RoomGround().Z + 108.f;
+		const bool bInWater = IsInTideWater();
+		if (bSubmerged && !bInWater)
+		{
+			// Breaking the waterline leaves a guaranteed counterattack window,
+			// including when the target immediately steps back into the shallows.
+			RecoveryUntil = FMath::Max(RecoveryUntil, Now + 1.05f);
+			NextAttackTime = FMath::Max(NextAttackTime, RecoveryUntil);
+			RogueExpedition::Sound(this,TEXT("Ripple"), GetActorLocation());
+		}
 		const bool bCanHide = !IsStaggered() && !IsTelegraphing() && Now >= RecoveryUntil && bInWater;
 		bSubmerged = bCanHide && FMath::Fmod(Now - AlertUntil, 3.15f) < 1.92f;
 		if (bSubmerged && Now >= NextPulse)
@@ -299,7 +330,7 @@ void ARogueliteEnemy::TickSpecials(ARoguelitePlayerCharacter& Hero, float Dt)
 		if (Pattern == EPattern::Emerge && Now >= NextPulse)
 		{
 			NextPulse = Now + .19f;
-			RogueExpedition::Sound(this,TEXT("Dive"), GetActorLocation());
+			RogueExpedition::Sound(this,TEXT("Ripple"), GetActorLocation());
 		}
 	}
 	if (EnemyType == E::BannerBulwark || EnemyType == E::DeepLantern || EnemyType == E::Stormcaller)

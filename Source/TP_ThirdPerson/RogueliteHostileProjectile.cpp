@@ -5,6 +5,7 @@
 #include "RoguelitePresentation.h"
 #include "RogueliteExpedition.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -16,11 +17,20 @@ ARogueliteHostileProjectile::ARogueliteHostileProjectile()
     PrimaryActorTick.TickGroup = TG_PostPhysics;
     Visual = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("EmberBolt"));
     SetRootComponent(Visual);
-    Visual->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-    Visual->SetRelativeScale3D(FVector(.52f, .25f, .25f));
-    Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Visual->SetCanEverAffectNavigation(false);
+    Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Visual->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+    Visual->SetRelativeScale3D(FVector(.34f, .24f, .24f));
     Visual->SetCastShadow(false);
+    Visual->SetGenerateOverlapEvents(false);
+    Fletching = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("DirectionalTail"));
+    Fletching->SetupAttachment(Visual);
+    Fletching->SetAbsolute(false, false, true);
+    Fletching->SetCanEverAffectNavigation(false);
+    Fletching->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Fletching->SetGenerateOverlapEvents(false);
+    Fletching->SetCastShadow(false);
+    Fletching->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
 }
 
 void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Direction, float Speed, float Damage, TSharedPtr<bool> SharedVolleyDamage)
@@ -42,9 +52,24 @@ void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Directi
         FiringRoom = Mode->GetDungeon()->GetEnemyRoomId(Cast<ARogueliteEnemy>(Shooter));
     }
     SetActorRotation(Direction.Rotation());
+    // The swept hit remains centered in the bright head. The dark split tail
+    // points back along the path, including when the bolt descends from above.
+    if (!Fletching->GetInstanceCount())
+    {
+        for (float Side : {-1.f,1.f})
+        {
+            const FVector Tip(-3,0,0), End(-32,13*Side,0);
+            Fletching->AddInstance(FTransform((Tip-End).Rotation(), (Tip+End)*.5, FVector(.32,.064,.073)));
+        }
+        Fletching->AddInstance(FTransform(FRotator::ZeroRotator, FVector(-16,0,0), FVector(.27,.062,.145)));
+    }
     if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_RogueliteTint.M_RogueliteTint")))
+    {
         if (auto* MID = Visual->CreateDynamicMaterialInstance(0, Material))
-            MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(4.8f, .65f, .07f));
+            MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(4.8f, .36f, .025f));
+        if (auto* MID = Fletching->CreateDynamicMaterialInstance(0, Material))
+            MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(.23f, .008f, .012f));
+    }
     SetLifeSpan(4.5f);
 }
 

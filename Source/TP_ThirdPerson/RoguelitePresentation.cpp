@@ -140,8 +140,14 @@ ARoguelitePresentation* ARoguelitePresentation::ChargeLane(UWorld* World, const 
     Effect->SetActorRotation(Direction.Rotation());
     Effect->Lifetime = Duration;
     Effect->bTelegraph = true;
-    const FLinearColor Edge(1.f, .27f, .04f, .92f);
+    const FLinearColor Edge(1.f, .27f, .04f, 1.f);
     const FLinearColor Fill(1.f, .10f, .025f, .16f);
+    const FLinearColor Border(.052f, .003f, .009f, 1.f);
+    auto Rail = [&](const FVector& A, const FVector& B)
+    {
+        Effect->AddLine(A - FVector::UpVector, B - FVector::UpVector, 12, Border);
+        Effect->AddLine(A, B, 4, Edge);
+    };
     // Horizontal strips make the two round caps and stop on the near side of a wall.
     const int32 Strips = 24;
     const float Width = 2 * ContactRadius / Strips;
@@ -153,12 +159,27 @@ ARoguelitePresentation* ARoguelitePresentation::ChargeLane(UWorld* World, const 
         const FVector A(-Cap, Y, 1), B(FMath::Min(Travel + Cap, ForwardLimit), Y, 1);
         if (I > 0)
         {
-            Effect->AddLine(PriorA, A, 4, Edge);
-            Effect->AddLine(PriorB, B, 4, Edge);
+            Rail(PriorA, A);
+            Rail(PriorB, B);
             Effect->AddLine((PriorA+A)*.5-FVector::UpVector, (PriorB+B)*.5-FVector::UpVector, Width, Fill);
         }
-        if (I == 0 || I == Strips) Effect->AddLine(A, B, 4, Edge);
+        if (I == 0 || I == Strips) Rail(A, B);
         PriorA = A; PriorB = B;
+    }
+    // Keep directional marks wholly inside the clipped contact capsule.
+    if (Travel >= 145 && ContactRadius >= 76 && Travel <= ForwardLimit)
+    {
+        for (float Fraction : {.39f, .75f})
+        {
+            const FVector Tip(Travel * Fraction,0,1);
+            Rail(Tip - FVector(34,43,0),Tip);
+            Rail(Tip - FVector(34,-43,0),Tip);
+        }
+    }
+    if (Effect->Pieces.Num() >= 2)
+    {
+        Effect->Pieces[0]->SetTranslucentSortPriority(1);
+        Effect->Pieces[1]->SetTranslucentSortPriority(2);
     }
     return Effect;
 }
@@ -174,18 +195,29 @@ ARoguelitePresentation* ARoguelitePresentation::Telegraph(UWorld* World, const F
     const bool Circle = HalfAngle >= 179;
     HalfAngle = Circle ? 180.0f : FMath::Clamp(HalfAngle, 5.0f, 178.0f);
     const float Heading = Direction.IsNearlyZero() ? 0.0f : Direction.Rotation().Yaw;
-    const FLinearColor Edge(1.0f, 0.24f, 0.07f, 0.88f);
+    const FLinearColor Edge(1.0f, 0.24f, 0.07f, 1.f);
+    const FLinearColor Border(.052f, .003f, .009f, 1.f);
     const FLinearColor Fill(1.0f, 0.07f, 0.025f, 0.13f);
     const FLinearColor Core(1.0f, 0.66f, 0.24f, 0.80f);
     const float Start = Heading - HalfAngle, End = Heading + HalfAngle;
-    // Three instanced groups form a filled warning field, its bright boundary and origin.
+    // Separate the bright line from sunlit ground without moving its center.
+    Effect->AddArc(Radius, Start, End, 12.f, Border, 0);
     Effect->AddArc(Radius, Start, End, 4.5f, Edge, 1);
+    if (Effect->Pieces.Num() >= 2)
+    {
+        Effect->Pieces[0]->SetTranslucentSortPriority(1);
+        Effect->Pieces[1]->SetTranslucentSortPriority(2);
+    }
     for (int32 Ring = 1; Ring <= 5; ++Ring)
         Effect->AddArc(Radius * (Ring - 0.5f) / 5, Start, End, Radius / 5.1f, Fill, 0);
     if (!Circle)
     {
-        Effect->AddLine(FVector::ZeroVector, Radial(Start) * Radius, 4.0f, Edge);
-        Effect->AddLine(FVector::ZeroVector, Radial(End) * Radius, 4.0f, Edge);
+        for (float Angle : {Start, End})
+        {
+            const FVector Tip = Radial(Angle) * Radius;
+            Effect->AddLine(FVector::ZeroVector, Tip, 12.f, Border);
+            Effect->AddLine(FVector::UpVector, Tip + FVector::UpVector, 4.f, Edge);
+        }
     }
     Effect->AddArc(20, 0, 360, 3.5f, Core, 2);
     return Effect;

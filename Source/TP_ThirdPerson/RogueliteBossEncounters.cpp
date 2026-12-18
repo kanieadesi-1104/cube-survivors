@@ -62,6 +62,20 @@ bool ARogueliteEnemy::IsDamageLocked() const
 	return EnemyType == ERogueliteEnemyType::ZeroCore && bWedgeLit && (LockedWedges < 2 || Health <= 1.f);
 }
 
+float ARogueliteEnemy::GetWedgeSafetyRemaining() const
+{
+	if (bDead || bTrainingDummy || !GetWorld() || EnemyType != ERogueliteEnemyType::ZeroCore ||
+		(!bWedgeLit && LockedWedges != 3)) return 0.f;
+	return FMath::Max(0.f, WedgeRestUntil - GetWorld()->GetTimeSeconds());
+}
+
+bool ARogueliteEnemy::IsArmorExposed() const
+{
+	if (bDead || bTrainingDummy || !GetWorld()) return false;
+	if (EnemyType == ERogueliteEnemyType::ZeroCore) return LockedWedges == 3;
+	return EnemyType == ERogueliteEnemyType::MoltenRam && !bRunnerLunging && GetWorld()->GetTimeSeconds() < ArmorOpenUntil;
+}
+
 bool ARogueliteEnemy::GetWedgeTarget(FVector& OutLocation) const
 {
 	if (bDead || bTrainingDummy || EnemyType != ERogueliteEnemyType::ZeroCore || !bWedgeLit || LockedWedges >= 3)
@@ -260,7 +274,7 @@ bool ARogueliteEnemy::ChooseBossAction(ARoguelitePlayerCharacter& Hero, float Dt
 			if (Index == 4) BeginPattern(EPattern::Leg, 1.15f, Target, .84f);
 			else if (Index == 3) BeginPattern(EPattern::Beam, 1.05f, Target);
 			else if (Index == 2) BeginVolley();
-			else if (Dist > 810.f) BeginPattern(EPattern::Step, .98f, Target);
+			else if (Dist > (CombatCycle % 2 ? 810.f : 500.f)) BeginPattern(EPattern::Step, .98f, Target);
 			else BeginGuardSlam();
 			if (IsTelegraphing())
 			{
