@@ -46,6 +46,7 @@ struct FExpeditionPage
     TFunction<void(int32,int32)> Adjust;
     TFunction<void(FKey)> Capture;
     int32 Focus = 0;
+    float SceneProgress = 0, Curtain = 0;
     bool bChoice = false, bTitle = false, bDanger = false;
     void Add(FString Name, FString Help = {}, FString Tag = {}, bool bEnabled = true)
     {

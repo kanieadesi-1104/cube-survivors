@@ -1,12 +1,17 @@
 #include "RogueliteMVP.h"
 #include "RogueliteExpedition.h"
 #include "RoguelitePresentation.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 namespace
 {
+    constexpr float RiseSeconds = .52f;
+    constexpr float BuriedDepth = 76.f;
     constexpr float OpenSeconds = 0.44f;
     constexpr float CloseStart = 0.91f;
     constexpr float ShutTime = 1.25f;
@@ -42,22 +47,94 @@ namespace
 ARogueliteChest::ARogueliteChest()
 {
     PrimaryActorTick.bCanEverTick = true;
-    PrimaryActorTick.bStartWithTickEnabled = false;
+    PrimaryActorTick.bStartWithTickEnabled = true;
+    PrimaryActorTick.bTickEvenWhenPaused = true;
+    // Keep the saved reward point, interaction range and map marker fixed at
+    // ground level even while the case rises through the stone underneath it.
+    auto* Anchor = CreateDefaultSubobject<USceneComponent>(TEXT("RewardGround"));
+    SetRootComponent(Anchor);
+    Visual->SetupAttachment(Anchor);
     Visual->SetMobility(EComponentMobility::Movable);
     Visual->SetCanEverAffectNavigation(false);
     Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Visual->SetRelativeLocation(FVector(0, 0, -BuriedDepth));
     Lid = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HingedLid"));
     Lid->SetupAttachment(Visual);
     Lid->SetMobility(EComponentMobility::Movable);
     Lid->SetCanEverAffectNavigation(false);
     Lid->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Lid->SetRelativeLocation(FVector(-30, 0, 45));
+
+    RewardLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("RewardLight"));
+    RewardLight->SetupAttachment(Visual);
+    RewardLight->SetMobility(EComponentMobility::Movable);
+    RewardLight->SetRelativeLocation(FVector(20, 0, 49));
+    RewardLight->SetCastShadows(false);
+    RewardLight->SetIntensityUnits(ELightUnits::Lumens);
+    RewardLight->SetLightColor(FLinearColor(FColor(255, 165, 80)));
+    RewardLight->SetAttenuationRadius(172.f);
+    RewardLight->SetSourceRadius(14.f);
+    RewardLight->SetIntensity(0.f);
+    RewardLight->SetVisibility(false);
+
+    auto* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    auto MakeLightShape = [&](FName Name)
+    {
+        auto* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+        Part->SetupAttachment(Visual);
+        Part->SetMobility(EComponentMobility::Movable);
+        Part->SetCanEverAffectNavigation(false);
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Part->SetCastShadow(false);
+        Part->SetStaticMesh(Cube);
+        Part->SetVisibility(false);
+        return Part;
+    };
+    Lining = MakeLightShape(TEXT("RewardLining"));
+    Lining->SetRelativeLocation(FVector(0, 0, 41));
+    Lining->SetRelativeScale3D(FVector(.46, .74, .018));
+    for (int32 I = 0; I < 6; ++I)
+        Sparks.Add(MakeLightShape(FName(*FString::Printf(TEXT("RewardSpark%d"), I))));
 }
 
 void ARogueliteChest::BeginPlay()
 {
     Super::BeginPlay();
     Configure(Tier, LootSeed, Floor, Room, bBoss, bElite);
+    LastRiseTime = GetWorld()->GetRealTimeSeconds();
+    auto* Glow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_CombatEffect.M_CombatEffect"));
+    if (auto* LightMaterial = Lining->CreateDynamicMaterialInstance(0, Glow))
+    {
+        LightMaterial->SetVectorParameterValue(TEXT("Tint"), FLinearColor(2.2f, 1.05f, .24f));
+        LightMaterial->SetScalarParameterValue(TEXT("Opacity"), .91f);
+        for (const auto& Part : Sparks) Part->SetMaterial(0, LightMaterial);
+    }
+}
+
+void ARogueliteChest::UpdateRewardLight(float Angle)
+{
+    // Opening angle drives both the visible lining and the local light. The
+    // latter cannot reach far beyond the player's interaction distance.
+    const float Uncovered = FMath::SmoothStep(4.f, 85.f, Angle);
+    const float Flash = FMath::Max(0.f, 1.f - FMath::Abs(Elapsed - OpenSeconds) / .23f);
+    const bool Lit = Uncovered > UE_KINDA_SMALL_NUMBER;
+    RewardLight->SetVisibility(Lit);
+    RewardLight->SetIntensity(Uncovered * (24.f + 20.f * Flash));
+    Lining->SetVisibility(Lit);
+    for (int32 I = 0; I < Sparks.Num(); ++I)
+    {
+        auto* Part = Sparks[I].Get();
+        const float T = (Elapsed - .21f - .056f * I) / .61f;
+        const bool Visible = Lit && T > 0.f && T < 1.f;
+        Part->SetVisibility(Visible);
+        if (!Visible) continue;
+        const float Azimuth = 2.39996f * I;
+        const float Travel = 10.f + T * 35.f;
+        const float Height = 45.f + (136.f + 9.f * (I % 3)) * T - 82.f * T * T;
+        const float Size = (.037f + .009f * (I % 3)) * FMath::Sin(PI * T);
+        const FVector Position(FMath::Cos(Azimuth) * Travel, FMath::Sin(Azimuth) * 1.4f * Travel, Height);
+        Part->SetRelativeTransform(FTransform(FRotator(T*180, I*60, T*90), Position, FVector(Size)));
+    }
 }
 
 void ARogueliteChest::Configure(int32 NewTier, int32 Seed, int32 NewFloor, int32 NewRoom, bool bBossRoom, bool bEliteRoom)
@@ -146,6 +223,30 @@ void ARogueliteChest::OpenChoices(ARoguelitePlayerCharacter* Player)
         else if (Quote.Kind == ERogueOfferKind::Supply && Choice >= 0 && Choice < 18)
             Detail = Player->GetCircuitComparison(Choice, Quote.Ranks[I]);
         Options.Add(FExpeditionOption{Quote.Labels[I], MoveTemp(Detail), Price, Short <= 0});
+        auto& Card = Options.Last();
+        if (Quote.Kind == ERogueOfferKind::Route || Quote.Kind == ERogueOfferKind::Advance)
+        {
+            const bool bPath = Quote.Kind == ERogueOfferKind::Route;
+            Card.Emblem = bPath ? ESurveyEmblem::Route : ESurveyEmblem::Advance;
+            Card.Motif = bPath ? Choice : int32(Player->GetRoute());
+            Card.Rank = bPath ? 0 : Choice;
+        }
+        else if (Quote.Kind == ERogueOfferKind::Relic)
+        {
+            if (Choice == FRogueliteOffer::RetainRelic) Card.Emblem = ESurveyEmblem::Keep;
+            else { Card.Emblem = ESurveyEmblem::Relic; Card.Motif = Choice; }
+        }
+        else if (Quote.Kind == ERogueOfferKind::Supply)
+        {
+            if (Choice == FRogueliteOffer::Heal) Card.Emblem = ESurveyEmblem::Heal;
+            else if (Choice == FRogueliteOffer::Coins) Card.Emblem = ESurveyEmblem::Coins;
+            else if (Choice >= 0 && Choice < 18)
+            {
+                Card.Emblem = ESurveyEmblem::Circuit;
+                Card.Motif = Choice;
+                Card.Rank = Quote.Ranks[I];
+            }
+        }
     }
     const auto WeakChest = TWeakObjectPtr<ARogueliteChest>(this);
     const auto WeakHero = TWeakObjectPtr<ARoguelitePlayerCharacter>(Player);
@@ -169,6 +270,9 @@ void ARogueliteChest::OpenChoices(ARoguelitePlayerCharacter* Player)
                     Hero->GetCircuitComparison(Previewed.Choices[Index], Previewed.Ranks[Index], I) + TEXT("\n移除效果    ") +
                         ARoguelitePlayerCharacter::CircuitDescription(Old, Rank),
                     Old >= 18 ? TEXT("移除组合，无法再组合") : TEXT("移除此片")});
+                Slots.Last().Emblem = ESurveyEmblem::Circuit;
+                Slots.Last().Motif = Old;
+                Slots.Last().Rank = Rank;
             }
             RogueExpedition::Choose(Box, TEXT("选择要移除的回路"),
                 FString::Printf(TEXT("即将装入 %s · %d 金　替换后旧效果立即消失"), *Box->Quote.Labels[Index], Box->Quote.Prices[Index]),
@@ -224,16 +328,33 @@ void ARogueliteChest::AbortOpening()
     Selected = 0;
     Replacement = -1;
     Lid->SetRelativeRotation(FRotator::ZeroRotator);
+    UpdateRewardLight(0.f);
     SetActorScale3D(FVector::OneVector);
-    SetActorTickEnabled(false);
+    SetActorTickEnabled(RiseElapsed < RiseSeconds);
 }
 
 void ARogueliteChest::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (!bOpened || GetWorld()->IsPaused()) return;
+    const bool Paused = GetWorld()->IsPaused();
+    if (RiseElapsed < RiseSeconds)
+    {
+        // An immediate card preview can pause the world while the box is
+        // still underground. Only the entrance may finish on the real clock.
+        const double RealNow = GetWorld()->GetRealTimeSeconds();
+        const float RiseStep = Paused ? FMath::Clamp(float(RealNow - LastRiseTime), 0.f, .1f) : DeltaSeconds;
+        LastRiseTime = RealNow;
+        RiseElapsed = FMath::Min(RiseSeconds, RiseElapsed + RiseStep * (bOpened ? 2.25f : 1.f));
+        const float Offset = FMath::Lerp(-BuriedDepth, 3.f, FMath::SmoothStep(0.f, .38f, RiseElapsed))
+            - 3.f * FMath::SmoothStep(.38f, RiseSeconds, RiseElapsed);
+        Visual->SetRelativeLocation(FVector(0, 0, Offset));
+        if (RiseElapsed >= RiseSeconds && !bOpened) SetActorTickEnabled(false);
+    }
+    if (!bOpened || Paused) return;
     Elapsed += DeltaSeconds;
-    Lid->SetRelativeRotation(FRotator(HingePitch(Elapsed), 0.0f, 0.0f));
+    const float Angle = HingePitch(Elapsed);
+    Lid->SetRelativeRotation(FRotator(Angle, 0.0f, 0.0f));
+    UpdateRewardLight(Angle);
     if (!bRewardGranted && Elapsed >= OpenSeconds)
     {
         if (!Opener.IsValid() || Opener->PendingChest.Get() != this ||
@@ -243,6 +364,8 @@ void ARogueliteChest::Tick(float DeltaSeconds)
             return;
         }
         bRewardGranted = true;
+        if (Quote.Kind == ERogueOfferKind::Route || Quote.Kind == ERogueOfferKind::Advance)
+            Opener->Combat.RouteGlint = Opener->CombatTime();
         ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() + FVector(0, 0, 50), 85.f, FLinearColor(1.f,.69f,.18f));
         RogueExpedition::Loot(this, Quote.Labels[Selected]);
         RogueExpedition::Checkpoint(this);

@@ -59,8 +59,7 @@ void ARogueliteWeaponVerification::Finish()
 }
 void ARogueliteWeaponVerification::AimAtHead()
 {
-	const FVector AimPivot = Hero->GetActorLocation() + FVector(0, 0, 65);
-	PC->SetControlRotation((Target->GetHeadAimPoint() - AimPivot).Rotation());
+	PC->SetControlRotation(Hero->ViewRotationTo(Target->GetHeadAimPoint()));
 }
 void ARogueliteWeaponVerification::PrepareWeapon()
 {

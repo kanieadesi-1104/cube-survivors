@@ -82,6 +82,10 @@ void FBlocks::Yard()
     Place();
     Layer=Village;
     constexpr uint32 Pavers[]={0x415060,0x475764,0x435766,0x465362,0x485363};
+    // Fill the subpixel seams with mortar and joists of similar value. At
+    // the title's viewing distance black gaps flickered through the boards.
+    Box({0,0,-9},{2610,2262,14},0x354653,.03);
+    for (int32 Side:{-1,1}) Box({0,Side*783.,-6},{2262,696,10},0x69473B,.04);
     for (int32 I=-7; I<=7; ++I)
         for (int32 J=-6;J<=6;++J)
         {
@@ -91,13 +95,13 @@ void FBlocks::Yard()
                 for (int32 K=-1;K<2;++K)
                 {
                     constexpr uint32 Boards[]={0x6C493F,0x865745,0x875239,0x885C44};
-                    Box({X,Y+K*58.,-8},{171,55,18},Boards[Rand.RandRange(0,3)]);
+                    Box({X,Y+K*58.,-8},{172.4,56.65,18},Boards[Rand.RandRange(0,3)]);
                     if (K==1 && I%3==0) Box({X+65,Y+58,1},{6,6,1},Brass);
                 }
             }
             else
             {
-                Box({X,Y,-9},{171,171,19},Pavers[Rand.RandRange(0,4)]);
+                Box({X,Y,-9},{172.4,172.4,19},Pavers[Rand.RandRange(0,4)]);
                 if (Rand.FRand()<.16f)
                     Box({X+58,Y-41,.6},{24,10,.7},0x354759);
             }

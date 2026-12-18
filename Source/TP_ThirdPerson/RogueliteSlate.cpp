@@ -1,5 +1,6 @@
 #include "RogueliteJourney.h"
 #include "RogueliteSlateArt.h"
+#include "RogueliteSurveyStamps.h"
 #include "Input/Events.h"
 #include "Input/Reply.h"
 
@@ -23,7 +24,7 @@ namespace SurveyArt
         virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(1280,720); }
         virtual void Tick(const FGeometry& G,const double Now,const float Dt) override
         {
-            if (Live() && (Model->bTitle || IsCredits() || FPlatformTime::Seconds()-Born<.5))
+            if (Live() && (Model->bTitle || IsCredits() || IsScene() || FPlatformTime::Seconds()-Born<.5))
                 Invalidate(EInvalidateWidgetReason::Paint);
         }
         virtual FReply OnKeyDown(const FGeometry&,const FKeyEvent& Event) override
@@ -114,7 +115,7 @@ namespace SurveyArt
         {
             if (!Live()) return FReply::Handled();
             if (Model->Capture) Model->Capture(Ev.GetWheelDelta()>0 ? EKeys::MouseScrollUp : EKeys::MouseScrollDown);
-            else if (Local(Geo,Ev).X>580 && MaxOffset>0) Scroll(Ev.GetWheelDelta()>0?-3:3);
+            else if (MaxOffset>0 && (Model->bChoice ? Hit(Geo,Ev)==Model->Focus:Local(Geo,Ev).X>580)) Scroll(Ev.GetWheelDelta()>0?-3:3);
             else Move(Ev.GetWheelDelta()>0?-1:1);
             return FReply::Handled();
         }
@@ -125,6 +126,11 @@ namespace SurveyArt
             FPaint P(G,Elements,LayerId+1);
             Targets.Reset();
             MaxOffset=0;
+            if (IsScene())
+            {
+                Interlude(P);
+                return P.Layer+1;
+            }
             if (Model->bTitle) Title(P);
             else if (IsCredits()) Roll(P);
             else if (Model->bChoice && Model->Items.Num()<=3 && Model->Items.Num()>1) Cards(P);
@@ -145,6 +151,7 @@ namespace SurveyArt
         double Born=0,NextStick=0;
         bool Live() const { return Owner.IsValid() && Model && Owner->Page==Model; }
         bool IsCredits() const { return Owner->GetMenuScreen()==ERogueliteMenuScreen::Credits; }
+        bool IsScene() const { return Owner->GetMenuScreen()==ERogueliteMenuScreen::Cinematic; }
         const FLinearColor& Accent() const { return Model->bDanger?Danger:Mint; }
         static FVector2f Local(const FGeometry& G,const FPointerEvent& Ev)
         {
@@ -194,7 +201,7 @@ namespace SurveyArt
             P.Diamond(88,76,31,Fade(Gold,.45f));
             P.Text(130,55,TEXT("回  响  营  地"),15,Mint,true);
             P.Text(130,81,TEXT("SURVEY  /  00"),10,Muted,true);
-            P.Text(66,122,Model->Title,54,Milk,true);
+            ExpeditionMark(P,68,126);
             P.Text(70,222,TEXT("C  U  B  E      S  U  R  V  I  V  O  R  S"),12,Gold,true);
             P.Box(70,259,351,1,Rule);
             P.Box(70,258,44,3,Gold);
@@ -202,7 +209,7 @@ namespace SurveyArt
             const bool bGunner=Owner->GetSelectedMenuRole()==ERogueliteRole::Gunner;
             for (int32 I=0;I<Model->Items.Num();++I)
             {
-                const float Y=282+I*56;
+                const float Y=Model->Items.Num()>5 ? 274+I*52 : 282+I*56;
                 const bool bFocus=I==Model->Focus;
                 const auto& It=Model->Items[I];
                 if (bFocus)
@@ -315,7 +322,7 @@ namespace SurveyArt
             P.Box(Left,67,1232-Left,123,Fade(Ink,.93f));
             P.Box(Left,67,4,123,Gold);
             P.Layer++;
-            P.Fit(Left+27,84,790,Model->Title,24,Milk,true);
+            P.Fit(Left+27,84,960-Left,Model->Title,24,Milk,true);
             P.Fit(1203,94,191,TEXT("选择后生效"),13,Mint,false,2);
             P.Multi(Left+27,131,1178-Left,Model->Subtitle,14,23,Muted,2);
             for (int32 I=0;I<N;++I)
@@ -330,8 +337,8 @@ namespace SurveyArt
                 P.Box(X,Y,W,bFocus?4:2,C);
                 P.Corners(X,Y,W,391,bFocus?C:Rule);
                 ++P.Layer;
-                P.Cube(X+39,Y+43,15,C,2);
-                P.Text(X+69,Y+31,FString::Printf(TEXT("0%d"),I+1),15,C,true);
+                PrintEmblem(P,X+51,Y+46,Opt,I,C);
+                P.Text(X+96,Y+31,FString::Printf(TEXT("0%d"),I+1),15,C,true);
                 P.Fit(X+W-22,Y+29,207,Opt.Tag,16,C,true,2);
                 P.Fit(X+23,Y+82,W-46,Opt.Title,20,Milk,true);
                 P.Box(X+23,Y+131,W-46,1,Rule);
@@ -343,10 +350,38 @@ namespace SurveyArt
                     Offset=FMath::Min(Offset,MaxOffset);
                 }
                 P.Multi(X+23,Y+149,W-46,Opt.Detail,Size,Size==13?23:26,Milk,Lines,bFocus?Offset:0);
+                if (bFocus && MaxOffset>0)
+                {
+                    const float Step=174.f/(Lines+MaxOffset);
+                    P.Box(X+W-12,Y+149,2,174,Rule);
+                    P.Box(X+W-13,Y+149+Offset*Step,4,Lines*Step,C);
+                }
                 P.Box(X+23,Y+338,W-46,33,bFocus?C:Slate);
                 P.Text(X+W*.5f,Y+344,!Opt.bEnabled?TEXT("暂不可用"):bFocus?TEXT("确认选择"):TEXT("查看"),13,bFocus?Ink:Muted,true,1);
                 Target(I,X,Y,W,391);
             }
+        }
+        void Interlude(FPaint& P) const
+        {
+            const float ExtraX=P.Origin.X/P.S,ExtraY=P.Origin.Y/P.S;
+            if (Model->Curtain>0) P.Cover(Fade(Ink,Model->Curtain));
+            P.Box(-ExtraX,-ExtraY,1280+2*ExtraX,48+ExtraY,Ink);
+            P.Box(-ExtraX,658,1280+2*ExtraX,62+ExtraY,Ink);
+            P.Box(0,657,1280*Model->SceneProgress,2,Model->bDanger?Gold:Mint);
+            P.Diamond(48,24,6,Model->bDanger?Gold:Mint,2.1f);
+            P.Fit(72,13,450,Model->Kicker,13,Milk,true);
+            P.Fit(1236,13,640,Model->Title,13,Muted,false,2);
+            if (Owner->Controls.bSubtitles && !Model->Subtitle.IsEmpty())
+            {
+                const int32 Pt=FMath::Clamp(FMath::RoundToInt(17*Owner->Controls.CaptionScale),13,27);
+                const float W=FMath::Min(1116.f,P.Width(Model->Subtitle,Pt)+56.f);
+                P.Box(640-W*.5f,572,W,62,Fade(Ink,.88f));
+                P.Fit(640,603-Pt*.81f,W-32,Model->Subtitle,Pt,Milk,false,1);
+            }
+            P.Fit(48,679,780,Model->Notes,13,Model->bDanger?Gold:Mint,false);
+            P.Box(1005,669,227,39,Slate);
+            P.Text(1118,677,Owner->UsingPad()?TEXT("A   跳过"):TEXT("Enter   跳过"),14,Milk,true,1);
+            Target(-5,987,660,270,60);
         }
         void Roll(FPaint& P) const
         {
@@ -375,7 +410,8 @@ namespace SurveyArt
             const bool bPad=Owner->UsingPad();
             const bool bCredits=IsCredits();
             FString Entry=bPad?TEXT("十字键   选择"):TEXT("↑ ↓   选择");
-            if (Model->Adjust || Model->bChoice) Entry+=bPad?TEXT("      ← →   切换"):TEXT("      ← →   切换");
+            if (Model->Adjust || Model->bChoice) Entry+=TEXT("      ← →   切换");
+            if (Model->bChoice && MaxOffset>0) Entry+=bPad?TEXT("      右摇杆   阅读"):TEXT("      滚轮 / PgDn   阅读");
             if (Model->Capture) Entry=TEXT("按下要绑定的按键");
             if (bCredits) Entry=TEXT("片尾可以随时跳过");
             P.Fit(65,675,680,Entry,14,Muted);

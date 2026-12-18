@@ -342,25 +342,50 @@ void ARoguelitePlayerController::FrameTreasure(const ARogueliteChest& Chest)
     const auto* Hero=GetRoguelitePawn();
     if (!Hero || !PlayerCameraManager || !GetViewTarget() || InspectCamera.IsValid()) return;
     const FVector Body=Hero->GetActorLocation(), Loot=Chest.GetActorLocation()+FVector(0,0,41);
-    const FVector Focus=FMath::Lerp(Body,Loot,.43f);
-    // Both pieces belong in the left third. Prefer a three-quarter view with
-    // the player's face visible. A solid pillar always wins over composition.
+    const FVector Focus=FMath::Lerp(Body,Loot,.48f);
+    // Cards occupy the rightmost 900 of the 1280 design units. Fit the
+    // projected pair into the remaining space, allowing for perspective
+    // (the nearer object appears much wider at the edge of the frame).
     FVector Axis=(Loot-Body).GetSafeNormal2D();
     if (Axis.IsNearlyZero()) Axis=Hero->GetActorForwardVector();
-    const float Reach=FMath::Clamp(527.f+float(FVector::Dist2D(Body,Loot))*.53f,560.f,720.f);
+    const float Reach=FMath::Clamp(500.f+float(FVector::Dist2D(Body,Loot))*1.63f,620.f,890.f);
+    int32 PX=0,PY=0;
+    GetViewportSize(PX,PY);
+    const double Extra=FMath::Max(1.,double(PX)*9./(16.*FMath::Max(1,PY)));
+    const double Side=FVector::CrossProduct(Axis,Hero->GetActorForwardVector()).Z<0?-1.:1.;
     FCollisionQueryParams Trace(SCENE_QUERY_STAT(TreasureCamera),false,Hero);
     Trace.AddIgnoredActor(&Chest);
-    for (float Angle:{57.f, -57.f, 81.f, -81.f, 121.f, -121.f})
+    for (float Angle:{50.f, -50.f, 68.f, -68.f, 119.f, -119.f})
     {
-        const FVector Eye=Focus+Axis.RotateAngleAxis(Angle,FVector::UpVector)*Reach+FVector(0,0,140);
+        const FVector Eye=Focus+Axis.RotateAngleAxis(Side*Angle,FVector::UpVector)*Reach+FVector(0,0,162);
         FHitResult Hit;
         if (GetWorld()->SweepSingleByChannel(Hit,Body,Eye,FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(15.f),Trace) ||
             GetWorld()->LineTraceTestByChannel(Loot,Eye,ECC_Camera,Trace)) continue;
-        const FRotator Facing=(Focus-Eye).Rotation()+FRotator(0,21.5,0);
+        const FRotator Center=(Focus-Eye).Rotation();
+        FRotator Facing=Center;
+        double Focal=1070;
+        // Match both projected bounds, keeping the card edge clear even at
+        // the far end of the interaction radius or in a narrow window.
+        for (int32 Pass=0; Pass<5; ++Pass)
+        {
+            Facing.Yaw=Center.Yaw+FMath::RadiansToDegrees(FMath::Atan(450./Focal));
+            const auto Screen=[&](FVector Point)
+            {
+                const FVector V=Facing.UnrotateVector(Point-Eye);
+                return V.Y*Focal/FMath::Max(1.,V.X);
+            };
+            const double H=Screen(Body),C=Screen(Loot);
+            const double Width=FMath::Abs(H-C)+Focal*136./Reach;
+            if (Width>327. && Pass<4) { Focal=FMath::Max(600.,Focal*322./Width); continue; }
+            Facing.Yaw+=FMath::RadiansToDegrees(FMath::Atan((H+C)*.5/Focal)+FMath::Atan(450./Focal));
+            break;
+        }
         auto* Lens=GetWorld()->SpawnActor<ACameraActor>(Eye,Facing);
         if (!Lens) return;
         Lens->GetCameraComponent()->bConstrainAspectRatio=false;
-        Lens->GetCameraComponent()->FieldOfView=61;
+        Lens->GetCameraComponent()->bOverrideAspectRatioAxisConstraint=true;
+        Lens->GetCameraComponent()->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
+        Lens->GetCameraComponent()->FieldOfView=2*FMath::RadiansToDegrees(FMath::Atan(640.*Extra/Focal));
         BeforeInspect=GetViewTarget();
         InspectCamera=Lens;
         SetViewTarget(Lens);

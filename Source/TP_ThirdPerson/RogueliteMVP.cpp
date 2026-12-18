@@ -1,4 +1,6 @@
 #include "RogueliteMVP.h"
+#include "RogueliteSpringArm.h"
+#include "RogueliteFinale.h"
 #include "RogueliteJourney.h"
 #include "RogueliteJourneyVerification.h"
 #if !UE_BUILD_SHIPPING
@@ -119,13 +121,15 @@ ARoguelitePlayerCharacter::ARoguelitePlayerCharacter(const FObjectInitializer& O
 	GetCharacterMovement()->MaxAcceleration = 2300.0f;
 	GetCharacterMovement()->BrakingDecelerationWalking = 1800.0f;
 
-	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+	CameraBoom = CreateDefaultSubobject<URogueliteSpringArm>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
 	CameraBoom->TargetArmLength = 650.0f;
 	CameraBoom->TargetOffset = FVector(0.0f, 0.0f, 65.0f);
 	CameraBoom->bUsePawnControlRotation = true;
 	CameraBoom->bEnableCameraLag = true;
-	CameraBoom->CameraLagSpeed = 10.0f;
+	CameraBoom->CameraLagSpeed = 14.0f;
+	CameraBoom->CameraLagMaxDistance = 42.f;
+	CameraBoom->ProbeSize = 18.f;
 
 	FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
@@ -222,12 +226,27 @@ void ARoguelitePlayerCharacter::Landed(const FHitResult& Hit)
 	LandingTime = GetWorld()->GetTimeSeconds();
 }
 
+FRotator ARoguelitePlayerCharacter::ViewRotationTo(FVector Point) const
+{
+	// The shoulder is offset in camera space. Solve for yaw first, then the
+	// remaining horizontal distance. Only used to pose scripted cameras.
+	const FVector Delta = Point - GetActorLocation() - CameraBoom->TargetOffset;
+	const double Range = FMath::Max(1., Delta.Size2D());
+	const double Side = FMath::Clamp(CameraBoom->SocketOffset.Y / Range, -.96, .96);
+	const double Yaw = FMath::Atan2(Delta.Y, Delta.X) - FMath::Asin(Side);
+	const double Pitch = FMath::Atan2(Delta.Z, Range * FMath::Sqrt(1. - Side*Side));
+	return FRotator(FMath::RadiansToDegrees(Pitch), FMath::RadiansToDegrees(Yaw), 0);
+}
+
 void ARoguelitePlayerCharacter::SetRole(ERogueliteRole NewRole)
 {
 	CancelDash(true);
 	ResetCombatInput();
 	ResetSwordPose();
 	Role = NewRole;
+	const bool bShoulder = Role == ERogueliteRole::Gunner;
+	CameraBoom->TargetOffset = FVector(0, 0, bShoulder ? 98 : 65);
+	CameraBoom->SocketOffset = FVector(0, bShoulder ? 61 : 0, 0);
 	Combat = FRogueCombatState();
 	TrialBackup.Reset();
 	RewardRevision = 0;
@@ -1243,7 +1262,9 @@ void ARogueliteGameMode::EndRun(bool bInVictory)
 	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
 	{
 		PC->SetPause(true);
-		if (bJourneyFlow) if (auto* Controller = Cast<ARoguelitePlayerController>(PC)) Controller->ShowRunResult();
+		if (bJourneyFlow)
+			if (auto* Controller = Cast<ARoguelitePlayerController>(PC))
+				if (!ARogueliteFinale::Present(*Controller,bVictory)) Controller->ShowRunResult();
 	}
 }
 

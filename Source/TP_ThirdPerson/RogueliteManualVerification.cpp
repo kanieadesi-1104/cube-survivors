@@ -212,8 +212,8 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         Check(Player->GetAcceptedAttackCount() == 2, TEXT("A04 gunner supports an empty-space shot"));
         Key(EKeys::LeftMouseButton, false);
         NearEnemy = Enemy(FVector(200, 200, 0)); FarEnemy = Enemy(FVector(800, 0, 0));
-        // Aim through the third-person spring-arm pivot, so the actual center camera ray intersects the distant capsule.
-        PC->SetControlRotation((FarEnemy->GetActorLocation() + FVector(0, 0, 35) - Player->GetActorLocation() - FVector(0, 0, 65)).Rotation());
+        // Align the live shoulder camera's center ray with the distant capsule.
+        PC->SetControlRotation(Player->ViewRotationTo(FarEnemy->GetActorLocation() + FVector(0, 0, 35)));
         Key(EKeys::RightMouseButton, true); Next(29, .65f); break;
     case 29:
         Check(Player->IsManualAiming() && FVector::Dist(Player->GetManualAimPoint(), FarEnemy->GetActorLocation()) < 80,

@@ -47,7 +47,8 @@ enum class ERogueliteMenuScreen : uint8
 	Result,
 	Page,
 	Choice,
-	Credits
+	Credits,
+	Cinematic
 };
 
 UENUM(BlueprintType)
@@ -190,6 +191,7 @@ public:
 	float GetStamina() const { return Stamina; }
 	float GetMaxStamina() const { return MaxStamina; }
 	int32 GetWeaponIndex() const { return WeaponIndex; }
+	FRotator ViewRotationTo(FVector Point) const;
 	const TCHAR* GetWeaponName() const;
 	FString GetWeaponReadout() const;
 	float GetWeaponDamage() const;
@@ -254,6 +256,7 @@ public:
 	float GetDashCooldownDuration() const { return DashCooldownSeconds; }
 	float GetRecentDamageTime() const { return RecentDamageTime; }
 	float GetShieldBreakTime() const { return ShieldBreakTime; }
+	float GetRouteStaminaCue() const;
 	float GetSwordRange() const { return WeaponRange * AttackRangeMultiplier; }
 	bool IsDashing() const;
 	float GetDashDistance() const { return DashDistanceCm; }
@@ -372,6 +375,7 @@ private:
 	void UpdateRoleVisuals();
 	void CreateFighterVisuals();
 	void UpdateFighterVisuals(float DeltaSeconds);
+	friend class ARogueliteFinale;
 	void TintFighterVisuals();
 	void RefreshLevelUp();
 	void TickResources(float DeltaSeconds);
@@ -579,7 +583,9 @@ private:
 	bool DelayRelease(void (ARogueliteEnemy::*Callback)());
 	void TickPreview(float Now);
 	void MakeSpeciesModel();
-	void AnimateSpecies(float Now, float Windup, float Strike, float Hit);
+	bool HasCounterOpening() const;
+	void AnimateSpecies(float Now, float DeltaSeconds, float Windup, float Strike, float Hit, bool bCounter);
+	void AnimateCoreShutdown(float Fraction);
 	UStaticMeshComponent* AddModelBlock(USceneComponent* Parent, const FVector& Offset, const FVector& Dimensions,
 		const FLinearColor& Color, FRotator Angles = FRotator::ZeroRotator, bool bGlow = false);
 	void ResetModel();
@@ -630,6 +636,8 @@ private:
 	float TurnReadyAt = -1.f;
 	FVector BankDirection = FVector::ZeroVector;
 	float Barrier = 0, BarrierUntil = -1.f, LastPaint = -1.f, NextAuraTick = 0, FoggedUntil = -1.f;
+	FLinearColor LastSignalTint = FLinearColor::Black;
+	float CoreOpening = .34f, CoreSeals = 0.f, CoreSpin = 0.f;
 	float PatternUntil = 0, PatternRadius = 0, PatternTravel = 0, PatternDuration = 0, NextSupport = 0;
 	float NextDevice = 0, NextAmbient = 0, NextPulse = 0, WedgeHold = 0, WedgeRestUntil = -1.f;
 	float NextStep = 0, NextPreview = 0, WindupRadius = 0, WindupAngle = 0, LastLinkAt = 0;
@@ -650,6 +658,7 @@ private:
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> LinkVisual;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> ActionVisual;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StatusVisual;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> CounterFins;
 	FTimerHandle PatternTimer, DeferredReleaseTimer;
 	EAirPhase AirPhase = EAirPhase::Cruise;
 	bool bFlightMesh = false;
@@ -821,8 +830,12 @@ public:
 
 private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Lid;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UPointLightComponent> RewardLight;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Lining;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Sparks;
 	TWeakObjectPtr<ARoguelitePlayerCharacter> Opener;
 	void RefreshQuote(const ARoguelitePlayerCharacter* Player) const;
+	void UpdateRewardLight(float Angle);
 	void AbortOpening();
 	mutable FRogueliteOffer Quote;
 	mutable int32 Selected = 0;
@@ -830,6 +843,8 @@ private:
 	int32 LootSeed = 0, Floor = 1, Room = 0;
 	bool bBoss = false;
 	bool bElite = false;
+	float RiseElapsed = 0.f;
+	double LastRiseTime = 0.;
 	float Elapsed = 0.0f;
 	int32 Tier = 0;
 	bool bOpened = false;

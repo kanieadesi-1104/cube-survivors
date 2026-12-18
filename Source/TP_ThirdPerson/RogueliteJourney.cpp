@@ -270,7 +270,7 @@ void ARogueliteCamp::BeginPlay()
 {
     Super::BeginPlay();
     if (auto* Decor=GetWorld()->SpawnActor<ARogueliteOutpost>(Origin(),FRotator::ZeroRotator)) Props.Add(Decor);
-    Box({0,0,-45},{2700,2400,90},FLinearColor(.017f,.025f,.035f));
+    Box({0,0,-45},{2700,2400,90},FLinearColor::Transparent);
     for (double Sign:{-1.,1.})
     {
         Box({0,Sign*1194,260},{2700,66,520},FLinearColor::Transparent);
@@ -344,14 +344,15 @@ void ARogueliteGameMode::StageCamp()
     auto* PC = GetWorld()->GetFirstPlayerController();
     if (!PC) return;
     if (!IsValid(Camp)) Camp = GetWorld()->SpawnActor<ARogueliteCamp>();
-    const FVector Eye = ARogueliteCamp::Origin()+FVector(-2230,-1020,720);
-    const FRotator Facing = FRotator(-11,5,0);
+    const FVector Eye = ARogueliteCamp::Origin()+FVector(-2340,-985,795);
+    const FRotator Facing = FRotator(-10.6,1.8,0);
     auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
     if (!Camera) Camera = GetWorld()->SpawnActor<ACameraActor>(Eye,Facing);
     if (Camera)
     {
+        Camera->Tags.AddUnique(TEXT("SurveyOverlook"));
         Camera->GetCameraComponent()->bConstrainAspectRatio=false;
-        Camera->GetCameraComponent()->FieldOfView=65;
+        Camera->GetCameraComponent()->FieldOfView=62;
         PC->SetViewTarget(Camera);
     }
 }

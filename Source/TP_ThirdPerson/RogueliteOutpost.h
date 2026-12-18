@@ -19,6 +19,8 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     static FVector Station(int32 Id);
+    // Set before FinishSpawning. The ending animates the missing spans.
+    bool bHomecoming = false;
 
 private:
     void Paint(const FExpeditionProfile& Progress);

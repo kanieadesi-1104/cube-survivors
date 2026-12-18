@@ -2,6 +2,8 @@
 #include "RogueliteOutpostArt.h"
 #include "RogueliteJourney.h"
 #include "RogueliteRegionSky.h"
+#include "Camera/CameraActor.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -68,7 +70,7 @@ void ARogueliteOutpost::BeginPlay()
             Daylights.Add(Day);
         }
     }
-    if (auto* Sky=SpawnRogueliteRegionSky(*GetWorld(),0))
+    if (auto* Sky=SpawnRogueliteRegionSky(*GetWorld(),bHomecoming?5:0))
     {
         Sky->SetActorLocation(GetActorLocation());
         Sky->SetActorScale3D(FVector(358));
@@ -99,7 +101,7 @@ void ARogueliteOutpost::BeginPlay()
     {
         auto* Light=Moon->GetLightComponent();
         Light->SetMobility(EComponentMobility::Movable);
-        Light->SetLightColor(FLinearColor(FColor(165,197,255)));
+        Light->SetLightColor(FLinearColor(bHomecoming?FColor(255,207,154):FColor(165,197,255)));
         Light->SetIntensity(3.35f);
         Atmosphere.Add(Moon);
     }
@@ -158,7 +160,7 @@ void ARogueliteOutpost::Paint(const FExpeditionProfile& Progress)
     Art.Gate();
     Art.Gear();
     for (int32 I=3;I<=6;++I) Art.Cabin(I);
-    Art.HorizonRoads();
+    Art.HorizonRoads(bHomecoming);
     Art.Night();
     Art.Upload(BlockGroups);
 }
@@ -170,6 +172,19 @@ void ARogueliteOutpost::Tick(float DeltaSeconds)
     const double Now=GetWorld()->GetRealTimeSeconds();
     Age+=FMath::Clamp(Now-LastFrame,0.,.085);
     LastFrame=Now;
+    // The opening overview follows a slow arc above the western landing.
+    // Move only its camera, including on the paused setup and title screens.
+    auto* PC=Cast<ARoguelitePlayerController>(GetWorld()->GetFirstPlayerController());
+    auto* Lens=PC ? Cast<ACameraActor>(PC->GetViewTarget()) : nullptr;
+    if (Lens && Lens->ActorHasTag(TEXT("SurveyOverlook")) && PC->PlayerCameraManager &&
+        PC->Controls.Shake>0.f && !PC->Controls.bLowFlash)
+    {
+        const double U=FMath::Sin(Age*.106);
+        const double V=FMath::Sin(Age*.077);
+        Lens->SetActorLocationAndRotation(GetActorLocation()+FVector(-2340+95*V,-985+144*U,795+54*V),
+            FRotator(-10.6-.95*V,1.8-1.61*U,0));
+        PC->PlayerCameraManager->UpdateCamera(0);
+    }
     if (Age>=NextCheck)
     {
         NextCheck=Age+.5;
@@ -180,7 +195,11 @@ void ARogueliteOutpost::Tick(float DeltaSeconds)
     const double Flicker=FMath::Sin(Age*11)*.1+FMath::Sin(Age*17)*.064+FMath::Cos(Age*27)*.035;
     if (Lights.Num()>0) Lights[0]->SetIntensity(270*(1+Flicker));
     using namespace Outpost;
-    if (LastStories&(8u|16u)) BlockGroups[Wheel]->SetRelativeRotation(FRotator(-Age*12,0,0));
+    if (bHomecoming || (LastStories&(8u|16u)))
+        BlockGroups[Wheel]->SetRelativeRotation(FRotator(bHomecoming?-FMath::Max(0.,Age-4.28)*32.:-Age*12,0,0));
+    if (bHomecoming)
+        for (int32 I=4;I<Lights.Num();++I)
+            Lights[I]->SetIntensity(380.f*FMath::SmoothStep(4.8f,5.35f,float(Age)-.26f*(I-4)));
     BlockGroups[Bonfire]->SetRelativeScale3D(FVector(1,1,1+Flicker));
     BlockGroups[Bonfire]->SetRelativeRotation(FRotator(0,Age*17,0));
     BlockGroups[Glints]->SetRelativeLocation({16*FMath::Sin(Age*.84),19*FMath::Sin(Age*.71),15*FMath::Sin(Age*.91)});

@@ -210,7 +210,22 @@ void ARogueliteHUD::DrawVitals(const ARoguelitePlayerCharacter* Hero, bool Camp)
         Resource(TEXT("生命"),Hero->GetHealth(),Hero->GetMaxHealth(),48,Low?WarningColor:HealthColor,11,true);
         Resource(TEXT("护盾"),Hero->GetShield(),Hero->GetMaxShield(),73,ShieldColor,9,true);
     }
-    Resource(TEXT("体力"),Hero->GetStamina(),Hero->GetMaxStamina(),Camp?48:98,RewardColor,6,false);
+    const float Refund=Hero->GetRouteStaminaCue();
+    const float StaminaY=Camp?48.f:98.f;
+    Resource(TEXT("体力"),Hero->GetStamina(),Hero->GetMaxStamina(),StaminaY,RewardColor,6,false);
+    if (Refund>0.f)
+    {
+        // Highlight the route's stamina benefit at acquisition and on each
+        // successful refund. Follow the live bar if another swing spends it.
+        const auto Tip=V+FVector2D(50,StaminaY+9);
+        FLinearColor Recovery=HealthColor;
+        Recovery.A=FMath::Min(1.f,Refund*3.f);
+        StrokeHUD(Tip-FVector2D(4,0),Tip+FVector2D(4,0),Recovery,2);
+        StrokeHUD(Tip-FVector2D(0,4),Tip+FVector2D(0,4),Recovery,2);
+        const float W=(Width-151.f)*FMath::Clamp(Hero->GetStamina()/FMath::Max(1.f,Hero->GetMaxStamina()),0.f,1.f);
+        const float Trail=bReduceFlash?0.f:W*FMath::Pow(1.f-Refund,3.f);
+        RectHUD(V+FVector2D(58+Trail,StaminaY+13),{W-Trail,2},Recovery);
+    }
     if (Camp)
     {
         FitText(Key(PlayerOwner,A::Attack)+TEXT("  攻击      ")+Key(PlayerOwner,A::Dash)+TEXT("  闪避      ")+Key(PlayerOwner,A::Build)+TEXT("  构筑"),

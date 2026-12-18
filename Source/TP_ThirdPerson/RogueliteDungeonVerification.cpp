@@ -306,8 +306,7 @@ bool ARogueliteDungeonVerification::TryAbilityInput(ARogueliteEnemy& Target, flo
             // Rotate the ordinary camera and let it settle. The cast uses the
             // game's own reticle ray and swept projectile against world cover.
             if (Player->IsMuzzleBlocked() || Distance < 270.f) return false;
-            const FVector AimOrigin = Here + FVector(0, 0, 65);
-            PC->SetControlRotation((Target.GetActorLocation() - AimOrigin).Rotation());
+            PC->SetControlRotation(Player->ViewRotationTo(Target.GetActorLocation()));
             Move(FVector::ZeroVector);
             FVector Eye, Direction;
             Player->GetAimRay(Eye, Direction);
@@ -468,7 +467,8 @@ void ARogueliteDungeonVerification::Combat()
         {
             const bool Aim = SafeStation && ClearMuzzle;
             Key(EKeys::RightMouseButton, Aim);
-            if (Aim) PC->SetControlRotation(((BodyRange ? Target->GetActorLocation()-FVector(0,0,16) : Target->GetHeadAimPoint()) - (Here + FVector(0,0,65))).Rotation());
+            if (Aim) PC->SetControlRotation(Player->ViewRotationTo(BodyRange ?
+                Target->GetActorLocation() - FVector(0,0,16) : Target->GetHeadAimPoint()));
             if (BodyRange)
             {
                 // Retreat using the movement camera. ADS while stationary, using the actual

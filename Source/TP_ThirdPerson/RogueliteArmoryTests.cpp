@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "RogueliteMVP.h"
 #include "Components/BoxComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
@@ -321,6 +322,64 @@ bool FRogueArmoryTest::RunTest(const FString&)
     Fire(Primary->GetActorLocation());
     TestTrue(TEXT("a wall blocks the next ricochet, not the direct bullet"),
         P->Combat.Weapons[5].Landed == 2 && P->Combat.SecondaryDamage == 9.f);
+
+    auto* Clip = FindObjectFast<UStaticMeshComponent>(P, TEXT("MagazineProp"));
+    auto* Wrist = FindObjectFast<UStaticMeshComponent>(P, TEXT("FighterHandL"));
+    if (!TestNotNull(TEXT("hand-held magazine"), Clip) || !TestNotNull(TEXT("supporting hand"), Wrist)) return false;
+    for (int32 Family = 3; Family <= 5; ++Family)
+    {
+        P->SetRole(ERole::Gunner);
+        P->SetRunActive(true);
+        P->ConfigureStartingLoadout(Family, 0, 0, false);
+        P->MagazineAmmo = 2;
+        P->Combat.ReloadLength = P->MagazineReloadTime;
+        P->ReloadRemaining = P->Combat.ReloadLength;
+        const float ReloadStep = .02f * P->Combat.ReloadLength;
+        for (int32 Frame = 1; Frame <= 24; ++Frame)
+        {
+            W->TimeSeconds += ReloadStep;
+            P->TickResources(ReloadStep);
+            P->UpdateFighterVisuals(ReloadStep);
+            const FVector WristOffset = P->BodyMesh->GetRelativeRotation().UnrotateVector(
+                Wrist->GetRelativeLocation() - P->BodyMesh->GetRelativeLocation());
+            TestTrue(TEXT("reload wrist clears torso"), FMath::Abs(WristOffset.X) > 26. ||
+                FMath::Abs(WristOffset.Y) > 24. || FMath::Abs(WristOffset.Z) > 38.);
+        }
+        const FVector BeforeCancel = Wrist->GetRelativeLocation();
+        TestTrue(TEXT("fresh magazine travels with the hand"),
+            Clip->IsVisible() && FVector::Dist(BeforeCancel, Clip->GetRelativeLocation()) < 8.);
+        P->CancelReload();
+        P->UpdateFighterVisuals(0.f);
+        TestTrue(TEXT("interruption removes prop and preserves the wrist on the cancel frame"),
+            !Clip->IsVisible() && BeforeCancel.Equals(Wrist->GetRelativeLocation(), .01));
+        W->TimeSeconds += .2;
+        P->UpdateFighterVisuals(.2f);
+        TestTrue(TEXT("interrupted arm returns without reloading"), !P->Combat.bReloadPose && P->GetMagazineAmmo() == 2);
+        P->ReloadRemaining = P->Combat.ReloadLength;
+        for (int32 Frame = 1; Frame <= 51; ++Frame)
+        {
+            W->TimeSeconds += ReloadStep;
+            P->TickResources(ReloadStep);
+            P->UpdateFighterVisuals(ReloadStep);
+            if (Frame == 39)
+            {
+                TestTrue(TEXT("bolt motion clears the clip before ammunition is credited"),
+                    !Clip->IsVisible() && P->GetMagazineAmmo() == 2 && Wrist->GetRelativeLocation().Z > BeforeCancel.Z);
+            }
+        }
+        TestTrue(TEXT("completed reload stows the prop and fills the equipped magazine"),
+            !Clip->IsVisible() && !P->Combat.bReloadPose && P->GetMagazineAmmo() == P->GetMagazineCapacity());
+    }
+    P->SetActorRotation(P->GetActorRotation() + FRotator(0,60,0));
+    P->UpdateFighterVisuals(.125f);
+    TestTrue(TEXT("turn at eight FPS pulls the upper cloth ahead of its hem"),
+        P->Combat.MantleRoll > 1.f && P->Combat.MantleRoll > P->Combat.HemRoll);
+    const float PausedHem = P->Combat.HemRoll;
+    P->UpdateFighterVisuals(0.f);
+    TestEqual(TEXT("zero delta preserves cloth state"), P->Combat.HemRoll, PausedHem);
+    for (int32 Step = 0; Step < 12; ++Step) P->UpdateFighterVisuals(.125f);
+    TestTrue(TEXT("a stationary turn settles at low frame rate"),
+        FMath::Abs(P->Combat.MantleRoll) < 3.f && FMath::Abs(P->Combat.HemRoll) < 3.f);
     return true;
 }
 
@@ -727,6 +786,52 @@ bool FRogueAdventureRewardsTest::RunTest(const FString&)
     P->ResetFloorRewards();
     TestEqual(TEXT("wallet crosses floors"), P->GetGold(), 140);
     TestEqual(TEXT("price resets"), P->QuoteChest(1, 43, 3, 1, false).Prices[2], 40);
+
+    P->SetRole(ERole::Swordfighter);
+    P->SetRunActive(true);
+    P->ConfigureStartingLoadout(0, 0, 0, false);
+    const FVector RewardPoint(142,0,0);
+    auto* Silver = W->SpawnActor<ARogueliteChest>(RewardPoint, FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("first silver chest"), Silver)) return false;
+    Silver->Configure(1, 44, 1, 1, false);
+    auto* Case = FindObjectFast<UStaticMeshComponent>(Silver, TEXT("InteractableVisual"));
+    auto* Lid = FindObjectFast<UStaticMeshComponent>(Silver, TEXT("HingedLid"));
+    auto* Lamp = FindObjectFast<UPointLightComponent>(Silver, TEXT("RewardLight"));
+    auto* Gleam = FindObjectFast<UStaticMeshComponent>(P, TEXT("WeaponGleamL"));
+    auto* Armor = FindObjectFast<UStaticMeshComponent>(P, TEXT("RightPauldron"));
+    if (!TestNotNull(TEXT("rising chest"), Case) || !TestNotNull(TEXT("hinged lid"), Lid) ||
+        !TestNotNull(TEXT("reward light"), Lamp) || !TestNotNull(TEXT("weapon highlight"), Gleam) ||
+        !TestNotNull(TEXT("right pauldron"), Armor)) return false;
+    const FVector Ridge = P->WeaponMesh->GetComponentTransform().TransformPosition(FVector(0,0,20));
+    TestTrue(TEXT("resting blade clears the right pauldron"),
+        Armor->GetComponentTransform().InverseTransformPosition(Ridge).GetAbsMax() > 50.);
+    TestTrue(TEXT("closed case starts below ground"), Case->GetRelativeLocation().Z < -65 && !Lamp->IsVisible());
+    Silver->Tick(.2f);
+    const double RiseHeight = Case->GetRelativeLocation().Z;
+    TestTrue(TEXT("rising case does not displace its interaction point"),
+        RiseHeight > -70. && RiseHeight < -5. && Silver->GetActorLocation().Equals(RewardPoint, .01));
+    Silver->Tick(.4f);
+    TestTrue(TEXT("case lands before opening"), Case->GetRelativeLocation().IsNearlyZero(.01));
+    if (!TestTrue(TEXT("first free route accepted"), Silver->Confirm(P))) return false;
+    Silver->Tick(.25f);
+    TestTrue(TEXT("open lid casts local light without granting early"),
+        Lid->GetRelativeRotation().Vector().Z > .95 && Lamp->IsVisible() && Lamp->AttenuationRadius < 180.f &&
+        !Silver->IsRewardGranted() && !Gleam->IsVisible() && P->GetRouteStaminaCue() == 0.f);
+    Silver->Tick(.21f);
+    W->TimeSeconds += .18;
+    P->UpdateFighterVisuals(.18f);
+    const double FirstPosition = Gleam->GetRelativeLocation().Z;
+    TestTrue(TEXT("committed sweep links the weapon and stamina feedback"),
+        Silver->IsRewardGranted() && P->GetRoute() == ERogueRoute::Sweep && P->GetRouteStaminaCue() > .9f && Gleam->IsVisible());
+    W->TimeSeconds += .28;
+    P->UpdateFighterVisuals(.28f);
+    TestTrue(TEXT("highlight moves up the equipped blade"), Gleam->GetRelativeLocation().Z > FirstPosition + 10.);
+    Silver->Tick(.8f);
+    W->TimeSeconds += 1.35;
+    P->UpdateFighterVisuals(.15f);
+    TestTrue(TEXT("cosmetic feedback ends, awarded route remains"),
+        !Gleam->IsVisible() && !Lamp->IsVisible() && P->GetRouteStaminaCue() == 0.f && P->GetRoute() == ERogueRoute::Sweep);
+    Silver->Tick(.3f);
     return true;
 }
 
@@ -927,17 +1032,22 @@ bool FRogueActiveAbilityTest::RunTest(const FString&)
     P->SetRole(ERole::Gunner);
     P->SetRunActive(true);
     W->TimeSeconds += 1.;
-    P->UpdateFighterVisuals(0.f);
-    const FTransform StableMuzzle = P->Muzzle->GetComponentTransform();
     P->ApplyIncomingDamage(1.f, W->TimeSeconds, true);
     TestTrue(TEXT("partial absorption does not use the shield-break pose"), P->GetShieldBreakTime() < 0.f);
     W->TimeSeconds += .6;
-    P->ApplyIncomingDamage(P->GetShield(), W->TimeSeconds, true);
-    const float FracturedAt = P->GetShieldBreakTime();
-    TestTrue(TEXT("shield break is stamped at depletion"), FMath::IsNearlyEqual(FracturedAt, float(W->TimeSeconds)));
+    // Idle breathing moves the grip. Sample both poses at the same render time,
+    // 60 ms after impact, so the only difference is the resolved shield hit.
+    const double ImpactTime = W->TimeSeconds;
     W->TimeSeconds += .06;
     P->UpdateFighterVisuals(.06f);
-    TestTrue(TEXT("shield break recoils the torso only"), P->BodyMesh->GetRelativeRotation().Pitch > 10. &&
+    const FTransform StableMuzzle = P->Muzzle->GetComponentTransform();
+    const double IdlePitch = P->BodyMesh->GetRelativeRotation().Pitch;
+    P->ApplyIncomingDamage(P->GetShield(), ImpactTime, true);
+    const float FracturedAt = P->GetShieldBreakTime();
+    TestTrue(TEXT("shield break is stamped at depletion"), FMath::IsNearlyEqual(FracturedAt, float(ImpactTime)));
+    P->UpdateFighterVisuals(0.f);
+    TestTrue(TEXT("shield break recoils the torso"), P->BodyMesh->GetRelativeRotation().Pitch > IdlePitch + 10.);
+    TestTrue(TEXT("shield break preserves muzzle position and aim at the same breathing phase"),
         StableMuzzle.Equals(P->Muzzle->GetComponentTransform(), .01));
     W->TimeSeconds += .6;
     P->ApplyIncomingDamage(1.f, W->TimeSeconds, true);

@@ -194,9 +194,10 @@ FString FExpeditionRecord::Summary() const
 
 FString FExpeditionRecord::Details() const
 {
-    FString Result = FString::Printf(TEXT("%s    %s\n%s  ·  深层 %d  ·  种子 %d  ·  重试 %d  ·  规则 %d\n等级 %d  ·  击败 %d  ·  路线触发 %d  ·  勘测 +%d\n收入 %d 金  ·  花费 %d 金  ·  %s%s%s\n%s\n%s"),
+    FString Result = FString::Printf(TEXT("%s    %s\n%s  ·  深层 %d  ·  种子 %d  ·  重试 %d  ·  规则 %d\n等级 %d  ·  击败 %d  ·  路线触发 %d  ·  勘测 +%d\n收入 %d 金  ·  花费 %d 金  ·  %s%s%s\n%s"),
         *Summary(), *RogueProfile::DisplayTime(Time), *RogueProfile::ChallengeName(Setup.Challenge), Setup.Depth, Seed, Retries, Rules, Level, Kills, Triggers, Earned,
-        GoldIn, GoldOut, Flags ? TEXT("辅助") : TEXT("标准"), Flags & 1 ? TEXT("  减伤") : TEXT(""), Flags & 2 ? TEXT("  延长预警") : TEXT(""), *Equipment, *Build);
+        GoldIn, GoldOut, Flags ? TEXT("辅助") : TEXT("标准"), Flags & 1 ? TEXT("  减伤") : TEXT(""), Flags & 2 ? TEXT("  延长预警") : TEXT(""),
+        *(Build.IsEmpty()?Equipment:Build));
     if (!Reason.IsEmpty()) Result += TEXT("\n") + Reason;
     if (Acquired.Num()) Result += TEXT("\n\n获得顺序\n") + FString::Join(Acquired, TEXT("  ›  "));
     return Result;

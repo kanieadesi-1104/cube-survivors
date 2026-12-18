@@ -314,7 +314,9 @@ float ARoguelitePlayerCharacter::GunDamageAtDistance(float Distance) const
 FVector ARoguelitePlayerCharacter::GetBladeGripRest() const
 {
 	if (WeaponIndex == 1) return FVector(16, 34, 2);
-	if (WeaponIndex == 2) return FVector(3, -20, -14);
+	// Keep the cross-body katana grip in front of the breastplate both at
+	// rest and on the first frame of its horizontal draw.
+	if (WeaponIndex == 2) return FVector(35, -11, -10);
 	return FVector(20, 28, 0);
 }
 void ARoguelitePlayerCharacter::ApplyLoadoutParameters()
@@ -450,7 +452,9 @@ void ARoguelitePlayerCharacter::UpdateRoleVisuals()
 	if (UStaticMesh* Model = LoadObject<UStaticMesh>(nullptr, *Path)) WeaponMesh->SetStaticMesh(Model);
 	else UE_LOG(LogTemp, Error, TEXT("Missing equipped weapon asset %s"), *Path);
 	const bool bMelee = WeaponIndex < 3;
-	const FRotator Rest = WeaponIndex == 1 ? FRotator(-48, 8, -42) : WeaponIndex == 2 ? FRotator(-72, -14, 6) : FRotator(0, 90, 35);
+	// The greatsword rests outside the right pauldron. The active sweep
+	// keeps its independent orientation and unchanged contact origin.
+	const FRotator Rest = WeaponIndex == 1 ? FRotator(-48, 8, -42) : WeaponIndex == 2 ? FRotator(-72, -14, 6) : FRotator(-25, 64, 14);
 	SwordRestTransform = FTransform(bMelee ? Rest : FRotator::ZeroRotator);
 	WeaponMesh->SetRelativeTransform(SwordRestTransform);
 	SwordPivot->SetRelativeLocation(bMelee ? GetBladeGripRest() : FVector(22, 20, 18));

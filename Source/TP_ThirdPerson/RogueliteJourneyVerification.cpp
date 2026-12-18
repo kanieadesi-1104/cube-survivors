@@ -70,7 +70,8 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
 #endif
     const double Now = FPlatformTime::Seconds();
     if (!Started) { Started=Now; ReadyAt=Now+2; }
-    if (Now-Started>160)
+    const bool bEnding=FParse::Param(FCommandLine::Get(),TEXT("endingaudit"));
+    if (Now-Started>(bEnding?290:160))
     { Check(false,TEXT("integration timeout")); Phase=99; }
     if (Now<ReadyAt) return;
     auto* Mode=GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
@@ -79,6 +80,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     auto* Journey=RogueJourney::Get(this);
     if (!Mode || !PC || !Hero || !PC->PlayerInput || !Journey) return;
     auto* Dungeon=Mode->GetDungeon();
+    const int32 Floor=Dungeon?Dungeon->GetFloorNumber():0;
     const auto ChosenRole=FParse::Param(FCommandLine::Get(),TEXT("gunner")) ? ERogueliteRole::Gunner : ERogueliteRole::Swordfighter;
     if (Phase>=60 && Phase<76)
     {
@@ -183,7 +185,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     case 46:
         for(TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It)
             if(It->IsTrainingDummy() && FVector::Dist2D(It->GetActorLocation(),ARogueliteCamp::Origin())<1800)
-            { PC->SetControlRotation((It->GetHeadAimPoint()-(Hero->GetActorLocation()+FVector(0,0,65))).Rotation()); break; }
+            { PC->SetControlRotation(Hero->ViewRotationTo(It->GetHeadAimPoint())); break; }
         Key(*PC,EKeys::RightMouseButton,true); Next(47,.4); break;
     case 47:
         Key(*PC,EKeys::LeftMouseButton,true); Next(48,.6); break;
@@ -256,26 +258,51 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         for (const auto& Enemy:Room.Enemies) if(Enemy.IsValid() && Enemy->IsAlive()) Enemy->ReceiveDamage(100000,Hero);
         if (Room.State!=ERogueliteRoomState::Cleared || !Room.RewardChest.IsValid()) break;
         Check(Room.RewardCount==1,TEXT("room completion produces exactly one reward"));
-        Place(*Hero,Room.RewardChest->GetActorLocation()+FVector(-130,0,0));
-        if(RoomId==1) Shot(TEXT("chest-prompt"));
-        Next(12,.8); break;
+        const FVector Approach(-134,82,0);
+        Place(*Hero,Room.RewardChest->GetActorLocation()+Approach);
+        Hero->SetActorRotation((-Approach).Rotation());
+        PC->SetControlRotation(FRotator(-19,0,0));
+        if (RoomId==1 && Floor==1) Next(57,.215);
+        else Next(12,.8);
+        break;
     }
+    case 57:
+        Shot(TEXT("chest-rise")); Next(58,.48); break;
+    case 58:
+        Shot(TEXT("chest-prompt")); Next(12,.28); break;
     case 12:
         Key(*PC,EKeys::E,true); Next(13,.12); break;
     case 13:
         Key(*PC,EKeys::E,false);
         Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Choice && PC->IsPaused(),TEXT("reward opens a paused selection before committing"));
-        if(RoomId==1) Shot(TEXT("route-choice"));
-        if(RoomId==2) Shot(TEXT("advance-choice"));
-        if(RoomId==4) Shot(TEXT("guardian-chest"));
+        if(Floor==1 && RoomId==1) Shot(TEXT("route-choice"));
+        if(Floor==1 && RoomId==2) Shot(TEXT("advance-choice"));
+        if(Floor==1 && RoomId==4) Shot(TEXT("guardian-chest"));
+        if(Floor==2 && RoomId==2) Shot(TEXT("circuit-comparison"));
         Next(53,.6); break;
     case 53:
         TapJourney(EKeys::Enter);
         if (PC->GetMenuScreen()==ERogueliteMenuScreen::Choice) TapJourney(EKeys::Enter);
-        Next(14,2); break;
+        if (RoomId==1 && Floor==1) Next(59,.61);
+        else Next(14,2);
+        break;
+    case 59:
+        Shot(TEXT("chest-open")); Next(14,1.39); break;
     case 14:
         Check(Journey->Profile.Saved.Exists() && Journey->Profile.Saved.Record.Room==RoomId && Dungeon->IsRewardClaimed(RoomId),
             TEXT("safe snapshot and lid grant agree on room"));
+        if (Floor>1)
+        {
+            if (RoomId<4) { ++RoomId; Next(10); }
+            else
+            {
+                Check(PC->Page && PC->GetMenuScreen()==ERogueliteMenuScreen::Page &&
+                    Dungeon->GetWedgeCount()==Floor,TEXT("new guardian wedge opens the corresponding chapter"));
+                Shot(Floor==2?TEXT("second-chapter"):TEXT("third-chapter"));
+                Next(80,.41);
+            }
+            break;
+        }
         if(RoomId==1) Check(Hero->GetRoute()==(ChosenRole==ERogueliteRole::Swordfighter ? ERogueRoute::Sweep : ERogueRoute::Precision),TEXT("free first chest grants selected route"));
         if(RoomId==2) Check(Hero->GetAdvance()==1 && Hero->IsWeaponUnlocked(ChosenRole==ERogueliteRole::Swordfighter ? 1 : 4),TEXT("second chest grants advance and weapon access"));
         if (RoomId==1)
@@ -341,12 +368,123 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Check(Hero->GetRoute()!=ERogueRoute::None && Hero->GetAdvance()==1,TEXT("continue retains build"));
         Next(40,1); break;
     case 40:
-        Hero->ReceiveEnemyHit(10000); Next(41,.5); break;
+        if (bEnding) { RoomId=1; Next(10); break; }
+        Hero->ReceiveEnemyHit(10000); Next(41,.45); break;
     case 41:
+        Check(Mode->IsRunOver() && PC->GetMenuScreen()==ERogueliteMenuScreen::Cinematic && PC->IsPaused() &&
+            Journey->Profile.History.Num()==1 && !Journey->Profile.Saved.Exists(),
+            TEXT("rescue starts only after recording defeat once"));
+        Shot(TEXT("last-hit")); Next(43,.96); break;
+    case 43:
+        Shot(TEXT("rescue-hook")); Next(77,.72); break;
+    case 77:
+        Shot(TEXT("rescue-lift")); Next(78,.21); break;
+    case 78:
+        if (ChosenRole==ERogueliteRole::Gunner) TapJourney(EKeys::Gamepad_FaceButton_Right);
+        Next(79,ChosenRole==ERogueliteRole::Gunner?.33:1.6);break;
+    case 79:
         Check(Mode->IsRunOver() && !Mode->DidWin() && PC->GetMenuScreen()==ERogueliteMenuScreen::Result,TEXT("defeat opens actionable result"));
-        Shot(TEXT("defeat")); Next(42,1); break;
+        Check(PC->GetViewTarget()==Hero && Hero->GetActorEnableCollision() && PC->IsPaused() &&
+            Journey->Profile.History.Num()==1,TEXT("rescue restores the pawn and leaves the ledger alone"));
+        Shot(TEXT("defeat")); Next(42,.64); break;
     case 42:
         ReloadStage=2; PC->ReturnToCamp(); Next(98); break;
+    case 80:
+        TapJourney(EKeys::Enter);
+        Place(*Hero,RogueRegion::ServicePoint(Dungeon->GetRooms()[4]));
+        Next(81,.46); break;
+    case 81:
+        Key(*PC,EKeys::E,true);Next(82,.27);break;
+    case 82:
+        Key(*PC,EKeys::E,false);
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Choice,TEXT("reached region exit via E"));
+        TapJourney(EKeys::Enter);
+        Check(Dungeon->GetFloorNumber()==Floor+1,TEXT("exit commits one region transition"));
+        RoomId=1;Next(Floor==2 ? 10:83,1.2); break;
+    case 83:
+        Check(Dungeon->IsFinalArena() && !Mode->GetBoss() && Dungeon->GetWedgeCount()==3,TEXT("axis landing is a safe preparation area"));
+        Place(*Hero,RogueRegion::ServicePoint(Dungeon->GetRooms()[0]));
+        Next(84,.49);break;
+    case 84:
+        Key(*PC,EKeys::E,true);Next(85,.28);break;
+    case 85:
+        Key(*PC,EKeys::E,false);
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Choice,TEXT("activate core prompt"));
+        Shot(TEXT("axis-launch"));Next(86,.42);break;
+    case 86:
+        TapJourney(EKeys::Enter); Next(87,.67);break;
+    case 87:
+    {
+        if (Mode->IsRunOver())
+        {
+            Check(Mode->DidWin() && Locks==3 && PC->GetMenuScreen()==ERogueliteMenuScreen::Cinematic &&
+                Journey->Profile.Wins==1 && !Journey->Profile.Saved.Exists() && Journey->Profile.History.Num()==1 &&
+                Journey->Profile.MaxDepth==1 && (Journey->Profile.Stories&15u)==15u && Journey->Active.Earned==117,
+                TEXT("all three locks, chapters, credit and first victory persist before the film"));
+            FrozenTime=GetWorld()->GetTimeSeconds();
+            Next(90,.16);break;
+        }
+        auto* Core=Mode->GetBoss();
+        if (!IsValid(Core)) break;
+        FVector Pad;
+        if (Core->GetWedgeTarget(Pad))
+        {
+            Pad.Z=0;
+            Place(*Hero,Pad);
+            PC->SetControlRotation(Hero->ViewRotationTo(Core->GetActorLocation()));
+            Next(88,.34);break;
+        }
+        Core->ReceiveDamage(100000,Hero);
+        break;
+    }
+    case 88:
+        Key(*PC,EKeys::E,true);
+        Next(89,1.33);break;
+    case 89:
+        Key(*PC,EKeys::E,false);
+        if (auto* Core=Mode->GetBoss(); IsValid(Core))
+        {
+            Check(Core->GetLockedWedges()==Locks+1,TEXT("actual E hold locks one wedge"));
+            Locks=Core->GetLockedWedges();
+            Shot(*FString::Printf(TEXT("locked-%d"),Locks));
+        }
+        Next(87,.34);break;
+    case 90:
+    {
+        if (!PC->Page || PC->GetMenuScreen()!=ERogueliteMenuScreen::Cinematic)
+        { Check(false,TEXT("ending unexpectedly interrupted"));Next(99);break; }
+        static const float Cue[]={.062f,.191f,.314f,.507f,.766f,.915f};
+        static const TCHAR* Name[]={TEXT("axis"),TEXT("silence"),TEXT("mill"),TEXT("bridges"),TEXT("helm"),TEXT("chart")};
+        if (Locks>=3 && Locks<9 && PC->Page->SceneProgress>=Cue[Locks-3])
+        {
+            Shot(*(FString(TEXT("ending-"))+Name[Locks-3]));
+            ++Locks;
+        }
+        if (Locks==9) Next(91,.23);
+        break;
+    }
+    case 91:
+        if (ChosenRole==ERogueliteRole::Gunner) TapJourney(EKeys::Escape);
+        Next(92,ChosenRole==ERogueliteRole::Gunner?.33:1.75);break;
+    case 92:
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Result && PC->GetViewTarget()==Hero && PC->IsPaused() &&
+            FMath::IsNearlyEqual(FrozenTime,double(GetWorld()->GetTimeSeconds()),.001),TEXT("ending restores frozen result and camera"));
+        Shot(TEXT("victory")); Next(93,.38);break;
+    case 93:
+        TapJourney(EKeys::Enter);
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Credits,TEXT("watch credits"));
+        Next(94,1.04);break;
+    case 94:
+        Shot(TEXT("credits"));Next(95,.4);break;
+    case 95:
+        TapJourney(EKeys::Escape);
+        Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Result && Journey->Profile.History.Num()==1,
+            TEXT("credits close without repeating the award"));
+        PC->FocusPage(3);
+        TapJourney(EKeys::Enter);
+        Check(Journey->Profile.Favorites.Num()==1 && Journey->Profile.Favorites[0].Id==Journey->Active.Id,
+            TEXT("winning loadout saved once to the archive"));
+        Next(42,.6);break;
     case 98: break; // This world is being replaced.
     case 99:
         UE_LOG(LogTemp,Display,TEXT("JOURNEY_P1 COMPLETE cases=%d failures=%d"),Cases,Failures);

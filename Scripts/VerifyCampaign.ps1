@@ -50,7 +50,9 @@ if ($KnifeFixture) {
 $name = "$Suite-$Seed-$role-$display"
 if ($FullInput) { $name += '-Full' }
 if ($AbilityInput) {
-    if (!$FullInput -or $FirstFloor -or $BossOnly -or $Route) {throw 'AbilityInput expects a full campaign with ordinary combat, without a route fixture.'}
+    if ($Suite -ne 'Input' -or !$FullInput -or $FirstFloor -or $BossOnly -or $RestartFixture -or $Route) {
+        throw 'AbilityInput expects a full input campaign with ordinary combat, without a route, boss or restart fixture.'
+    }
     $name += '-Abilities'
 }
 if ($MenuKeys) { $name += '-MenuKeys' }
@@ -99,6 +101,7 @@ $settings = @{
 $log = Join-Path $out "$name.log"
 if (Test-Path -LiteralPath $log) { throw "Existing evidence at $log. Use a new Report directory." }
 $binaryHash = (Get-FileHash -LiteralPath $Executable).Hash
+$scriptHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash
 $moduleHash = if ($EditorProject) { (Get-FileHash -LiteralPath (Join-Path $root 'Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll')).Hash }
 $arguments = @()
 if ($EditorProject) { $arguments += @("`"$EditorProject`"", '-game') }
@@ -153,15 +156,17 @@ $result['Executable']=$Executable
 $result['SHA256']=$binaryHash
 $result['EditorProject']=$EditorProject
 $result['ModuleSHA256']=$moduleHash
-$result['ScriptSHA256']=(Get-FileHash -LiteralPath $PSCommandPath).Hash
+$result['ScriptSHA256']=$scriptHash
 $result['Arguments']=$arguments
 if ($AbilityInput) {
     $ability = [regex]::Match($content,'ABILITY_INPUT TOTAL [^\r\n]*')
     $result['AbilitySummary']=$ability.Value
-    if (!$ability.Success -or $ability.Value -notmatch '\bskill_casts=[1-9]\d*\b' -or $ability.Value -notmatch '\bburst_casts=[1-9]\d*\b') {
+    $expectedRole = [int][bool]$Gunner
+    if (!$ability.Success -or $ability.Value -notmatch "\brole=$expectedRole\b" -or $ability.Value -notmatch '\bvalid=1\b' -or
+            $ability.Value -notmatch '\bskill_casts=[1-9]\d*\b' -or $ability.Value -notmatch '\bburst_casts=[1-9]\d*\b') {
         $passed=$false
         $result.Passed=$false
-        $result.Failures+='Expected successful active skill and burst casts in this run.'
+        $result.Failures+='Expected verified skill and burst casts by the requested role.'
     }
 }
 if ($RegionAudit -or $EventAudit) {

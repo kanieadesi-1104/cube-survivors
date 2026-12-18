@@ -3,17 +3,18 @@
 
 namespace Outpost
 {
-void FBlocks::HorizonRoads()
+void FBlocks::HorizonRoads(bool bRebuilding)
 {
     Layer=Horizon;
     for (int32 Id=0; Id<3; ++Id)
     {
-        const bool bRepaired=!!(Progress.Stories&(1u<<Id));
+        const bool bRepaired=bRebuilding || !!(Progress.Stories&(1u<<Id));
         const uint32 Hue=Id==0?Jade:Id==1?Foam:Fire;
         const uint32 Rock=Id==0?0x355758:Id==1?0x364F70:0x493448;
         Place({1200,490.*(Id-1),0},(Id-1)*31.f);
         for (int32 I=0;I<15;++I)
         {
+            if (bRebuilding && I>=4 && I<=8) continue;
             const bool bBroken=!bRepaired && I>3 && I<9;
             const double X=I*237.+170.;
             if (bBroken)

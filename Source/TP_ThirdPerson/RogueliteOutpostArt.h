@@ -38,7 +38,7 @@ namespace Outpost
         void Basin();
         void Yard();
         void Gate();
-        void HorizonRoads();
+        void HorizonRoads(bool bRebuilding=false);
         void Cabin(int32 Id);
         void Figure(FVector Foot, uint32 Coat, int32 Job);
         void Gear();

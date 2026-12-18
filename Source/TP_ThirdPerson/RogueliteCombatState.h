@@ -125,7 +125,15 @@ struct FRogueCombatState
     int32 QueuedSlot = -1, PistolHeads = 0;
     bool bPistolEcho = false, bPistolRepel = false, bCalibratedShot = false, bManualReload = false;
     float LastBlocked = -100, InterruptedReload = -100, LootGlint = -100;
-    float MantleAngle = 0, MantleVelocity = 0;
+    // Presentation state is independent of attack and save timers.
+    float RouteGlint = -100;
+    float MantleAngle = 10, MantleVelocity = 0;
+    float MantleRoll = 0, MantleRollVelocity = 0;
+    float HemAngle = 10, HemVelocity = 0, HemRoll = 0, HemRollVelocity = 0;
+    float LastMantleYaw = 0;
+    bool bMantleStarted = false;
+    bool bReloadPose = false;
+    FVector LastReloadHand = FVector::ZeroVector;
     float FeedbackUntil = -1;
     FString Feedback;
     int32 TrainingHits = 0, TrainingSpread = 0, Reactions = 0;

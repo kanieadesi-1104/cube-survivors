@@ -218,7 +218,8 @@ namespace RogueUI
         P->Title=bEnd?TEXT("把世界留给活着的人"):bWin?TEXT("挑战达成"):TEXT("救援队已抵达");
         P->Subtitle=R.Summary()+FString::Printf(TEXT("     击败 %d     勘测 +%d     结余 %d 点"),R.Kills,R.Earned,J->Profile.Points);
         if (J->bSaveFailed) P->Subtitle=J->Notice;
-        FString Overview=R.Reason+FString::Printf(TEXT("\n\n等级 %d   ·   获得 %d 金   ·   花费 %d 金\n"),R.Level,R.GoldIn,R.GoldOut)+R.Equipment+TEXT("\n")+R.Build;
+        FString Overview=R.Reason+FString::Printf(TEXT("\n\n等级 %d   ·   获得 %d 金   ·   花费 %d 金\n"),R.Level,R.GoldIn,R.GoldOut)+
+            (R.Build.IsEmpty()?R.Equipment:R.Build);
         if (R.Setup.Goal>0 && R.Setup.Goal<=6) Overview+=TEXT("\n目标    ")+RogueProfile::TrialText(R.Setup.Goal-1)+
             (J->Profile.Trials & (1u<<(R.Setup.Goal-1))?TEXT("    已完成"):TEXT("    未完成"));
         if (J->LatestUnlock>=0) Overview+=TEXT("\n工坊    ")+ARoguelitePlayerCharacter::WeaponLabel(J->LatestUnlock/3,J->LatestUnlock%3);
