@@ -329,7 +329,7 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
         Check(AllParts && Body.IsValid() && Grip.IsValid() && Hand.IsValid(), TEXT("swordfighter has visible head, articulated arms/hands and legs/feet without extra collision"));
         UMaterial* Material = LoadObject<UMaterial>(nullptr, TEXT("/Game/Roguelite/Materials/M_CombatEffect.M_CombatEffect"));
         Check(Material && Material->GetBlendMode() == BLEND_Translucent && Material->GetShadingModels().HasShadingModel(MSM_Unlit), TEXT("runtime-path combat material is translucent and unlit"));
-        Next(1, .2); break;
+        Next(1, .2f); break;
     }
     case 1:
     {
@@ -342,7 +342,7 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
         Check(Audio && Audio->GetSound() == Wave && Audio->IsPlaying() && Audio->bAutoDestroy, Name + TEXT(" audio device allocates an actually playing auto-destroy component"));
         if (Audio) AudioComponents.Add(Audio);
         ++AudioIndex;
-        Next(AudioIndex < UE_ARRAY_COUNT(Cues) ? 1 : 2, .12); break;
+        Next(AudioIndex < UE_ARRAY_COUNT(Cues) ? 1 : 2, .12f); break;
     }
     case 2:
     {
@@ -353,16 +353,16 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
         int32 Count = 0; bool Safe = true;
         for (TActorIterator<ARoguelitePresentation> It(GetWorld()); It; ++It) { ++Count; Safe &= EffectIsSafe(*It); }
         Check(Count >= 5 && Safe, TEXT("telegraph, sweep, lethal burst and pulses own visible collision-free transient mesh instances"));
-        Next(3, .12); break;
+        Next(3, .12f); break;
     }
     case 3:
         Check(Warning.IsValid() && Warning->GetProgress() > 0, TEXT("telegraph progresses in game time"));
         if (Warning.IsValid()) { WarningProgress = Warning->GetProgress(); WarningPose = Warning->GetActorTransform(); }
-        PC->SetPause(true); Next(4, .4); break;
+        PC->SetPause(true); Next(4, .4f); break;
     case 4:
         Check(PC->IsPaused() && Warning.IsValid() && FMath::IsNearlyEqual(Warning->GetProgress(), WarningProgress, .0001f)
             && Warning->GetActorTransform().Equals(WarningPose, .0001f), TEXT("pause freezes actual effect age and transform for real-time interval"));
-        PC->SetPause(false); Next(5, .85); break;
+        PC->SetPause(false); Next(5, .85f); break;
     case 5:
     {
         int32 Remaining = 0; for (TActorIterator<ARoguelitePresentation> It(GetWorld()); It; ++It) if (!It->IsActorBeingDestroyed()) ++Remaining;
@@ -382,7 +382,7 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
                 StartPosition = Player->GetActorLocation(); bSeenMovingAttack = false;
                 PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, EKeys::W,
                     IE_Pressed, 1.f, false, FPlatformTime::Cycles64()));
-                Next(12, .45);
+                Next(12, .45f);
             }
         }
         break;
@@ -416,7 +416,7 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
                 SpawnEnemy(false, FVector(200, 0, 0), true);
                 // Actor remains ticking for visual reaction; fixed movement and distant player prevent a new attack.
                 if (Target.IsValid()) Target->GetCharacterMovement()->DisableMovement();
-                Next(30, .1);
+                Next(30, .1f);
             }
         }
         else if (Now - StageBegan > 2.5)
@@ -431,12 +431,12 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
         RecoilRest = EnemyRoot.IsValid() ? EnemyRoot->GetRelativeTransform() : FTransform::Identity;
         ReadTint(Target.Get(), TEXT("EnemyBlockBody"), TintBefore);
         StartPosition = Target->GetActorLocation(); bSeenReaction = bSeenFlash = false;
-        Target->ReceiveDamage(1, Player); Next(31, .22); break;
+        Target->ReceiveDamage(1, Player); Next(31, .22f); break;
     case 31:
         Check(Target.IsValid() && Target->GetHealth() == Target->GetMaxHealth() - 1 && bSeenReaction && bSeenFlash,
             TEXT("production damage changes health, flashes the actual material and recoils visual components"));
         Check(Target.IsValid() && Target->GetActorLocation().Equals(StartPosition, .2f), TEXT("hit reaction leaves enemy collision root in place"));
-        Next(32, .12); break;
+        Next(32, .12f); break;
     case 32:
     {
         FLinearColor Restored;
@@ -450,15 +450,15 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
         Check(Target.IsValid() && !Target->IsAlive() && !Target->GetActorEnableCollision()
             && Target->GetCapsuleComponent()->GetCollisionEnabled() == ECollisionEnabled::NoCollision
             && Mode->GetKillCount() == KillBefore + 1, TEXT("lethal hit immediately disables collision and notifies exactly once even after duplicate damage"));
-        Next(33, .12); break;
+        Next(33, .12f); break;
     }
     case 33:
         Check(Target.IsValid() && EnemyRoot.IsValid() && EnemyRoot->GetRelativeScale3D().Size() < RecoilRest.GetScale3D().Size() * .98f,
             TEXT("death re-enables presentation on a tick-disabled fixture and visibly shrinks its corpse"));
-        Next(34, .32); break;
+        Next(34, .32f); break;
     case 34:
         Check(!Target.IsValid() && Mode->GetKillCount() == KillBefore + 1, TEXT("corpse is destroyed after 0.32 seconds without a second defeat notification"));
-        Next(40, .2); break;
+        Next(40, .2f); break;
     case 40:
         Finish(); break;
     default:

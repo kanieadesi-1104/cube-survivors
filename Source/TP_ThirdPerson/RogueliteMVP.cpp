@@ -261,7 +261,8 @@ void ARoguelitePlayerCharacter::SetRole(ERogueliteRole NewRole)
 	WideBladeSwings = 0;
 	CompletedSwordCycles = 0;
 	LocomotionPhase = 0;
-	RecentDamageTime = LandingTime = DashStartTime = -100;
+	RecentDamageTime = ShieldBreakTime = LandingTime = DashStartTime = -100;
+	InteractionBlend = InteractionBearing = 0.f;
 	DeathVisualElapsed = 0;
 	TargetSearchTimer = 0;
 	LockedTarget = AutoTarget = nullptr;
@@ -328,7 +329,11 @@ void ARoguelitePlayerCharacter::ApplyIncomingDamage(float Damage, double GameSec
 	Shield -= Absorbed;
 	Health = FMath::Max(0.0f, Health - (Damage - Absorbed));
 	Combat.TidalCheckAt = -1;
-	if (Absorbed > 0 && Shield <= 0) RogueExpedition::Sound(this, TEXT("GuardBreak"), GetActorLocation());
+	if (Absorbed > 0 && Shield <= 0)
+	{
+		ShieldBreakTime = static_cast<float>(GameSeconds);
+		RogueExpedition::Sound(this, TEXT("GuardBreak"), GetActorLocation());
+	}
 	RogueExpedition::Hit(this, Absorbed, PreviousHealth - Health);
 	OnDamageReceived.Broadcast(Absorbed, PreviousHealth - Health);
 	RecentDamageTime = static_cast<float>(GameSeconds);

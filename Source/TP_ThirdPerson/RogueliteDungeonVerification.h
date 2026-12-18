@@ -52,6 +52,8 @@ private:
     TWeakObjectPtr<ARogueliteEnemy> MeleeApproachTarget;
     double NextMeleeApproach = -1;
     int32 LastInputKillCount = -1, LastInputPhase = INDEX_NONE;
+    TWeakObjectPtr<ARogueliteEnemy> InputTrackedBoss;
+    int32 LastInputBossPhase = 1, LastInputLockedWedges = 0;
     double LastInputAdvanceAt = 0;
     void RoomInputTick(double Now);
     void FinishRoomInput(bool Passed, const TCHAR* Reason);

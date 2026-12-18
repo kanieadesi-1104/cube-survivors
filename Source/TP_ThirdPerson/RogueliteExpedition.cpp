@@ -454,6 +454,7 @@ namespace RogueExpedition
                 *RogueJourney::ResourceText(Lost),bShot ? TEXT("下次先借柱子挡住射线，再从侧面接近。") :
                 TEXT("等预警锁定再向侧面闪避，利用收招空隙还击。"));
         }
+        J->LastImpactDirection = (J->LastImpact-Hero->GetActorLocation()).GetSafeNormal2D();
         J->ThreatTime = -100;
         if (auto* PC = RogueSession::Controller(C)) PC->PlayRumble(Lost>0 ? .42f : .19f);
     }

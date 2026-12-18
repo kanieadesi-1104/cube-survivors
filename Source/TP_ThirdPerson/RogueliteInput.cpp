@@ -78,7 +78,10 @@ void ARoguelitePlayerController::OnKeyAction(FKey Key)
             Is(A::Right) || Is(A::Back)) UpdateMapSelection(1);
         else if (Key==EKeys::Enter || Key==EKeys::Gamepad_FaceButton_Bottom || Is(A::Interact))
         {
-            PinnedRoom=PinnedRoom==MapSelection ? INDEX_NONE : MapSelection;
+            auto* MapMode=GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+            const auto* Layout=MapMode ? MapMode->GetDungeon() : nullptr;
+            if (!Layout || !Layout->GetRooms().IsValidIndex(MapSelection)) return;
+            PinnedRoom=PinnedRoom==MapSelection || MapSelection==Layout->GetCurrentRoomId() ? INDEX_NONE : MapSelection;
             RogueExpedition::Sound(this,TEXT("MapPin"));
         }
         return;

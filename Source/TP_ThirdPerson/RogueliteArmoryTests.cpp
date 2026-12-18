@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "RogueliteMVP.h"
 #include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/WorldSettings.h"
@@ -188,6 +189,9 @@ bool FRogueArmoryTest::RunTest(const FString&)
     P->ConfigureStartingLoadout(3, 1, 0, false);
     for (int32 I = 0; I < 3; ++I) P->RifleShot(Front->GetHeadAimPoint());
     TestTrue(TEXT("echo armed by three headshots"), P->Combat.bPistolEcho);
+    TestTrue(TEXT("headshot feedback coexists with the practice tally"),
+        P->GetCombatFeedback().Contains(TEXT("爆头")) && !P->GetTrainingReadout().IsEmpty() &&
+        P->Combat.TrainingHits == 3 && FMath::IsNearlyEqual(P->Combat.TrainingPrimaryDamage, 84.f, .01f));
     P->RifleShot(Front->GetActorLocation());
     TestTrue(TEXT("echo body shot at 140 percent"), FMath::IsNearlyEqual(P->GetLastHitDamage(), 19.6f, .01f));
     P->RifleShot(Front->GetActorLocation());
@@ -225,7 +229,16 @@ bool FRogueArmoryTest::RunTest(const FString&)
     TestTrue(TEXT("second contact retains 65 percent"), FMath::IsNearlyEqual(P->GetLastHitDamage(), 11.7f, .01f));
     TestTrue(TEXT("piercing practice total includes both contacts"),
         P->Combat.TrainingHits == 2 && FMath::IsNearlyEqual(P->Combat.TrainingDamage, 29.7f, .01f));
+    TestTrue(TEXT("piercing separates the primary target from total damage"),
+        FMath::IsNearlyEqual(P->Combat.TrainingPrimaryDamage, 18.f, .01f) &&
+        P->GetTrainingReadout().Contains(TEXT("首靶")) && P->GetTrainingReadout().Contains(TEXT("合计")));
+    W->TimeSeconds += 4.01;
+    TestTrue(TEXT("the practice strip disappears after four idle seconds"), P->GetTrainingReadout().IsEmpty());
+    P->RifleShot(Rear->GetActorLocation());
+    TestTrue(TEXT("a fresh practice series resets old contacts and damage"),
+        P->Combat.TrainingHits == 2 && FMath::IsNearlyEqual(P->Combat.TrainingDamage, 29.7f, .01f));
     P->ConfigureStartingLoadout(5, 2, 0, false);
+    TestTrue(TEXT("a loadout change clears the previous practice strip"), P->GetTrainingReadout().IsEmpty());
     W->TimeSeconds += .34;
     P->TickAbilities(.34f);
     TestFalse(TEXT("calibration not ready before .35s"), P->Combat.bCalibratedShot);
@@ -650,12 +663,21 @@ bool FRogueAdventureRewardsTest::RunTest(const FString&)
     P->AddGold(39);
     TestFalse(TEXT("insufficient gold"), Box->Confirm(P));
     P->AddGold(1);
+    P->UpdateFighterVisuals(0.f);
+    const FTransform RestMuzzle = P->Muzzle->GetComponentTransform();
+    const double RestPitch = P->BodyMesh->GetRelativeRotation().Pitch;
     TestTrue(TEXT("accept quoted option"), Box->Confirm(P));
     TestFalse(TEXT("rapid repeated confirm blocked"), Box->Confirm(P));
+    P->UpdateFighterVisuals(.2f);
+    TestTrue(TEXT("chest reach follows the pending lid without moving the muzzle"),
+        P->BodyMesh->GetRelativeRotation().Pitch < RestPitch - 10. &&
+        RestMuzzle.Equals(P->Muzzle->GetComponentTransform(), .01));
     Box->Tick(.42f);
     TestEqual(TEXT("no money removed before hinge commits"), P->GetGold(), 40);
     P->SpendGold(1); Box->Tick(.04f);
     TestTrue(TEXT("recheck wallet and abort"), Box->CanInteract() && !Box->IsRewardGranted() && P->GetCircuitId(2) == 14);
+    P->UpdateFighterVisuals(.22f);
+    TestTrue(TEXT("aborted opening releases interaction pose"), FMath::IsNearlyZero(P->InteractionBlend));
     P->AddGold(1);
     Box->Preview(P); Box->Preview(P); Box->SelectReplacement(2);
     TestTrue(TEXT("retry after funding"), Box->Confirm(P));
@@ -780,6 +802,8 @@ bool FRogueActiveAbilityTest::RunTest(const FString&)
     TestTrue(TEXT("practice reactions use their own cursor, clock and counters"),
         P->Combat.PracticeReactions == 1 && P->Combat.Reactions == 0 && P->GetBurstCharge() == 1
         && P->Combat.Board.Next == 0 && P->Combat.InfusionAt < 0);
+    TestTrue(TEXT("steam contributes damage without inventing another practice contact"),
+        P->Combat.TrainingHits == 3 && P->GetTrainingReadout().Contains(TEXT("反应 1")));
     P->Combat.Strike = {};
     auto* Victim = Spawn(W, FVector(650,250,0), EFoe::RuinsMite);
     if (!TestNotNull(TEXT("lethal fixture"), Victim)) return false;
@@ -899,6 +923,27 @@ bool FRogueActiveAbilityTest::RunTest(const FString&)
     P->ChargeBurst(115);
     P->ActivateBurst();
     TestEqual(TEXT("later flask activation in same room cannot heal"), P->GetHealth(), 3.f);
+
+    P->SetRole(ERole::Gunner);
+    P->SetRunActive(true);
+    W->TimeSeconds += 1.;
+    P->UpdateFighterVisuals(0.f);
+    const FTransform StableMuzzle = P->Muzzle->GetComponentTransform();
+    P->ApplyIncomingDamage(1.f, W->TimeSeconds, true);
+    TestTrue(TEXT("partial absorption does not use the shield-break pose"), P->GetShieldBreakTime() < 0.f);
+    W->TimeSeconds += .6;
+    P->ApplyIncomingDamage(P->GetShield(), W->TimeSeconds, true);
+    const float FracturedAt = P->GetShieldBreakTime();
+    TestTrue(TEXT("shield break is stamped at depletion"), FMath::IsNearlyEqual(FracturedAt, float(W->TimeSeconds)));
+    W->TimeSeconds += .06;
+    P->UpdateFighterVisuals(.06f);
+    TestTrue(TEXT("shield break recoils the torso only"), P->BodyMesh->GetRelativeRotation().Pitch > 10. &&
+        StableMuzzle.Equals(P->Muzzle->GetComponentTransform(), .01));
+    W->TimeSeconds += .6;
+    P->ApplyIncomingDamage(1.f, W->TimeSeconds, true);
+    TestEqual(TEXT("unshielded health loss does not replay shield break"), P->GetShieldBreakTime(), FracturedAt);
+    P->SetRole(ERole::Swordfighter);
+    TestTrue(TEXT("new run clears shield-break feedback"), P->GetShieldBreakTime() < 0.f);
     return true;
 }
 #endif

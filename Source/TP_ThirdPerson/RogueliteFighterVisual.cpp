@@ -143,7 +143,10 @@ void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
     const float Fall = bDead ? FMath::SmoothStep(.02f, .62f, DeathVisualElapsed) : 0.f;
     const float Bob = Air ? 0 : FMath::Abs(FMath::Cos(LocomotionPhase)) * Run * 3 + FMath::Sin(Now * 2.8f) * (1.f - Run) * 1.1f;
     const float Land = FMath::Max(0.0f, 1 - (Now - LandingTime) / .18f);
-    const float Hurt = FMath::Max(0.0f, 1 - (Now - RecentDamageTime) / .22f);
+    const float Hurt = FMath::Clamp(1.f - (Now - RecentDamageTime) / .22f, 0.f, 1.f);
+    const float BrokenAge = Now - ShieldBreakTime;
+    const float Fracture = bDead ? 0.f : FMath::SmoothStep(0.f, .055f, BrokenAge) *
+        (1.f - FMath::SmoothStep(.055f, .36f, BrokenAge));
     const float Phase = GetSwordCyclePhase();
     const bool Gun = Role == ERogueliteRole::Gunner;
     const float Blend = bSwordSwinging ? (Phase < ActiveStart ? FMath::SmoothStep(0.f, ActiveStart, Phase) : 1 - FMath::SmoothStep(ActiveEnd, 1.f, Phase)) : 0;
@@ -158,31 +161,59 @@ void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
     const float Recoil = Gun ? FMath::Square(FMath::Clamp(1.f - (Now - LastFireTime) / (WeaponIndex == 3 ? .16f : .10f), 0.f, 1.f)) : 0.f;
     const float Fend = Combat.ParryUntil > Now ? 1.f : 0.f;
     const float Slide = Gun && Combat.Skill == 1 ? SkillPose : 0.f;
-    const float Lean = (Gun ? 4.f : 9.f) * Blend + 14.f * SkillPose + 6.f * Ready;
+
+    // The free arm reaches for the moving lid or the live wedge. Keep the
+    // character root, attack direction, weapon pivot and muzzle untouched.
+    const bool bFree = !bDead && !bSwordSwinging && !IsReloading() && !IsDashing() &&
+        !bManualAiming && Fend <= 0.f && Recoil <= 0.f && SkillPose < .01f && !Combat.bBurstPrimed;
+    const auto* Chest = PendingChest.Get();
+    const auto* PC = Cast<ARoguelitePlayerController>(GetController());
+    bool bReach = bFree && Chest && !Chest->IsRewardGranted();
+    FVector Contact = bReach ? Chest->GetActorLocation() : FVector::ZeroVector;
+    if (bFree && !bReach && PC && PC->HoldingInteract())
+    {
+        const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+        const auto* Core = Mode ? Mode->GetBoss() : nullptr;
+        bReach = IsValid(Core) && !Core->RequiresWedgeRelease() && Core->IsWithinWedge() && Core->GetWedgeTarget(Contact);
+    }
+    if (bReach)
+    {
+        const FVector Local = GetActorTransform().InverseTransformPositionNoScale(Contact);
+        InteractionBearing = FMath::Clamp(float(Local.Rotation().Yaw), -50.f, 42.f);
+    }
+    InteractionBlend = bFree ? FMath::FInterpConstantTo(InteractionBlend, bReach ? 1.f : 0.f, DeltaSeconds, bReach ? 6.f : 5.f) : 0.f;
+    const float Reach = FMath::SmoothStep(0.f, 1.f, InteractionBlend) * (1.f - Hurt);
+    const float Lean = (Gun ? 4.f : 9.f) * Blend + 14.f * SkillPose + 6.f * Ready + 17.f * Reach;
     const FRotator TorsoRotation = bDead ? FRotator(-55 * Fall, 0, 22 * Fall) :
-        FRotator(-Run * 5 - (IsDashing() ? 18 : 0) + Hurt * 9 + Recoil * 6 - Lean,
-            GunTwist + Aim * .72f + FMath::Lerp(-16.f, 21.f, Sweep) * Blend + SkillPose * 18 - 16 * Fend,
-            Gait * 2 - Blend * 5 - 14.f * Slide);
-    const FVector TorsoOffset(12 * Fall - Recoil * 3, 0, Bob - Land * 6 - Slide * 21 - Fall * 42 - Blend * 3 - (Gun ? 0 : 3));
+        FRotator(-Run * 5 - (IsDashing() ? 18 : 0) + Hurt * 9 + Fracture * 10 + Recoil * 6 - Lean,
+            FMath::Lerp(GunTwist, InteractionBearing * .65f + 11.f, Reach) + Aim * .72f +
+                FMath::Lerp(-16.f, 21.f, Sweep) * Blend + SkillPose * 18 - 16 * Fend,
+            Gait * 2 - Blend * 5 - 14.f * Slide - 8.f * Fracture);
+    const FVector TorsoOffset(12 * Fall - Recoil * 3 + Reach * 8 - Fracture * 6, 0,
+        Bob - Land * 6 - Slide * 21 - Fall * 42 - Blend * 3 - Reach * 8 - Fracture * 4 - (Gun ? 0 : 3));
     BodyMesh->SetRelativeLocation(TorsoOffset);
     BodyMesh->SetRelativeRotation(TorsoRotation);
     BodyMesh->SetRelativeScale3D(Gun ? FVector(.41f,.36f,.61f) : FVector(.52f,.42f,.65f));
     if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(BodyMesh->GetMaterial(0)))
-        MID->SetVectorParameterValue(TEXT("Tint"), FMath::Lerp(CoatColor(Gun, Combat.Outfit), FLinearColor(1.0f, .8f, .55f), Hurt));
+    {
+        const auto Impact = FMath::Lerp(CoatColor(Gun, Combat.Outfit), FLinearColor(1.0f, .8f, .55f), Hurt);
+        MID->SetVectorParameterValue(TEXT("Tint"), FMath::Lerp(Impact, FLinearColor(.16f, 1.4f, 2.1f), Fracture));
+    }
     auto Place = [&](int32 Index, FVector Location, FVector Scale, FRotator Rotation = FRotator::ZeroRotator)
     {
         FighterParts[Index]->SetRelativeLocation(Location);
         FighterParts[Index]->SetRelativeRotation(Rotation);
         FighterParts[Index]->SetRelativeScale3D(Scale);
     };
-    const FRotator HeadRotation = bDead ? TorsoRotation : FRotator(Recoil * 4, Aim * .85f, Slide * -7);
+    const FRotator HeadRotation = bDead ? TorsoRotation : FRotator(Recoil * 4 - Reach * 21 + Fracture * 8,
+        Aim * .85f + InteractionBearing * Reach, Slide * -7 + Fracture * 6);
     const FVector HeadAt = TorsoOffset + TorsoRotation.RotateVector(FVector(0, 0, 32)) + HeadRotation.RotateVector(FVector(0, 0, 21));
     Place(Head, HeadAt, FVector(.36f, .38f, .35f), HeadRotation);
     Place(Visor, HeadAt + HeadRotation.RotateVector(FVector(19, 0, 2)), FVector(.025f, .31f, .09f), HeadRotation);
     Place(VisorFrame, HeadAt + HeadRotation.RotateVector(FVector(18.2,0,2)), FVector(.022f,.39f,.15f), HeadRotation);
     Place(Crest, HeadAt + HeadRotation.RotateVector(Gun ? FVector(14,0,18) : FVector(-3, 0, 20)),
         Gun ? FVector(.20f,.42f,.035f) : FVector(.32f,.085f,.085f), HeadRotation);
-    const FVector Waist(0, 0, -36 + Bob - Land * 4 - Slide * 16 - Fall * 25);
+    const FVector Waist(0, 0, -36 + Bob - Land * 4 - Slide * 16 - Fall * 25 - Reach * 6 - Fracture * 3);
     Place(Hip, Waist, FVector(.39f, .38f, .16f));
     Place(Buckle, Waist + FVector(20,0,1), FVector(.04f,.125f,.10f));
     Place(Holster, Waist + FVector(0,-20,-3), FVector(.17f,.105f,.18f), FRotator(12,0,0));
@@ -292,6 +323,11 @@ void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
             else LeftHand = FMath::Lerp(Bolt, LeftHand, (ReloadPhase - .82f) / .18f);
             Place(MagazineProp, LeftHand + FVector(2,0,6), FVector(.077,.05,.16), FRotator(13,0,8));
         }
+    }
+    if (Reach > 0.f)
+    {
+        const FVector Toward = FRotator(0, InteractionBearing, 0).RotateVector(FVector(41, 4, -21));
+        LeftHand = FMath::Lerp(LeftHand, ShoulderL + Toward, Reach);
     }
     const FVector ElbowL = (ShoulderL + LeftHand) * .5f + TorsoRotation.RotateVector(FVector(-14, -12, -8));
     Segment(FighterParts[UpperR], ShoulderR, ElbowR, 15, 16);

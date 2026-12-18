@@ -231,7 +231,7 @@ ARoguelitePresentation* ARoguelitePresentation::AirStrikeMark(UWorld* World, con
     const FVector Along = Incoming.GetSafeNormal2D();
     const FVector Side(-Along.Y, Along.X, 0);
     const FVector Up(0,0,5);
-    const FLinearColor Ink = bShot ? FLinearColor(.65,.38,1.85) : FLinearColor(1.9,.70,.15);
+    const FLinearColor Ink = bShot ? FLinearColor(.65f,.38f,1.85f) : FLinearColor(1.9f,.70f,.15f);
     // Converging chevrons show which side the committed attack comes from.
     for (float Distance : { Radius + 42.f, Radius + 85.f })
     {

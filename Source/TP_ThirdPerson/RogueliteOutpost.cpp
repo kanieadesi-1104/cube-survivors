@@ -86,11 +86,11 @@ void ARogueliteOutpost::BeginPlay()
         Post.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
         Post.AutoExposureApplyPhysicalCameraExposure=false;
         Post.bOverride_AutoExposureBias=true;
-        Post.AutoExposureBias=.08f;
+        Post.AutoExposureBias=.42f;
         Post.bOverride_BloomIntensity=true;
         Post.BloomIntensity=.22f;
         Post.bOverride_VignetteIntensity=true;
-        Post.VignetteIntensity=.38f;
+        Post.VignetteIntensity=.25f;
         Post.bOverride_LensFlareIntensity=true;
         Post.LensFlareIntensity=0;
         Atmosphere.Add(Volume);
@@ -100,14 +100,25 @@ void ARogueliteOutpost::BeginPlay()
         auto* Light=Moon->GetLightComponent();
         Light->SetMobility(EComponentMobility::Movable);
         Light->SetLightColor(FLinearColor(FColor(165,197,255)));
-        Light->SetIntensity(1.75f);
+        Light->SetIntensity(3.35f);
         Atmosphere.Add(Moon);
+    }
+    // Cool, shadowless sky bounce keeps the eaves and the heroes readable
+    // when the selected preset doesn't provide indirect illumination.
+    if (auto* Bounce=GetWorld()->SpawnActor<ADirectionalLight>(GetActorLocation()+FVector(0,0,1510),FRotator(-27,145,0)))
+    {
+        auto* Source=Bounce->GetLightComponent();
+        Source->SetMobility(EComponentMobility::Movable);
+        Source->SetCastShadows(false);
+        Source->SetLightColor(FLinearColor(FColor(149,194,247)));
+        Source->SetIntensity(1.58f);
+        Atmosphere.Add(Bounce);
     }
     if (auto* Sky=GetWorld()->SpawnActor<ASkyLight>(GetActorLocation()+FVector(0,0,400),FRotator::ZeroRotator))
     {
         auto* Light=Sky->GetLightComponent();
         Light->SetMobility(EComponentMobility::Movable);
-        Light->SetIntensity(1.05f);
+        Light->SetIntensity(2.30f);
         Light->RecaptureSky();
         Atmosphere.Add(Sky);
     }
@@ -128,6 +139,8 @@ void ARogueliteOutpost::BeginPlay()
         Lights.Add(Glow);
     };
     Light({-1010,298,129},{255,123,47},503,270);
+    Light({-793,84,349},{255,179,107},881,1190);
+    Light({262,-12,440},{165,235,255},720,774);
     Light({868,0,222},{255,192,88},583,385);
     for (int32 I=3;I<=6;++I)
         Light(Station(I)+FVector(0,I%2?97.:-97.,146),I==5?FColor(105,211,255):FColor(255,165,87),436,178);

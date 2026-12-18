@@ -28,22 +28,26 @@ TArray<ARogueliteEnemy*> ARoguelitePlayerCharacter::NearbyTargets(const FVector&
     return Candidates;
 }
 
-void ARoguelitePlayerCharacter::RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger)
+void ARoguelitePlayerCharacter::RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger, bool bDirect)
 {
-    // A sweep, a piercing bullet and its secondary effects share a single
-    // practice total. Only a new primary target starts another series.
-    if (!Combat.TrainingTarget.IsValid() || (Combat.TrainingContacts.IsEmpty() && Combat.TrainingTarget.Get() != Enemy))
+    // Secondary effects contribute damage, not extra direct contacts.
+    // Stray burn ticks after a loadout change cannot begin a new series.
+    const float Now = CombatTime();
+    if (!Combat.TrainingTarget.IsValid() || Now >= Combat.TrainingVisibleUntil ||
+        (bDirect && Combat.TrainingContacts.IsEmpty() && Combat.TrainingTarget.Get() != Enemy))
     {
+        if (!bDirect) return;
         Combat.TrainingTarget = Enemy;
-        Combat.TrainingDamage = Combat.TrainingStagger = 0;
+        Combat.TrainingDamage = Combat.TrainingStagger = Combat.TrainingPrimaryDamage = 0;
         Combat.TrainingHits = Combat.PracticeReactions = 0;
     }
     Combat.TrainingContacts.Add(Enemy);
     Combat.TrainingSpread = Combat.TrainingContacts.Num();
     Combat.TrainingDamage += Damage;
+    if (Combat.TrainingTarget.Get() == Enemy) Combat.TrainingPrimaryDamage += Damage;
     Combat.TrainingStagger += Stagger;
-    ++Combat.TrainingHits;
-    SetCombatFeedback(GetTrainingReadout(), 2.5f);
+    if (bDirect) ++Combat.TrainingHits;
+    Combat.TrainingVisibleUntil = Now + 4.f;
 }
 
 void ARoguelitePlayerCharacter::BeginWeaponStrike(const FVector& Origin)
@@ -58,8 +62,10 @@ void ARoguelitePlayerCharacter::BeginWeaponStrike(const FVector& Origin)
 
 FString ARoguelitePlayerCharacter::GetTrainingReadout() const
 {
-    return FString::Printf(TEXT("练习靶 · %d 击　累计 %.1f　波及 %d　失衡 %.0f　反应 %d"),
-        Combat.TrainingHits, Combat.TrainingDamage, Combat.TrainingSpread, Combat.TrainingStagger, Combat.PracticeReactions);
+    if (!Combat.TrainingTarget.IsValid() || CombatTime() >= Combat.TrainingVisibleUntil) return {};
+    return FString::Printf(TEXT("靶 %d 击　首靶 %.1f　合计 %.1f　波及 %d　失衡 %.0f　反应 %d"),
+        Combat.TrainingHits, Combat.TrainingPrimaryDamage, Combat.TrainingDamage,
+        Combat.TrainingSpread, Combat.TrainingStagger, Combat.PracticeReactions);
 }
 
 void ARoguelitePlayerCharacter::AfterDirectHit(ARogueliteEnemy* Enemy, bool bWeapon)
@@ -92,7 +98,7 @@ void ARoguelitePlayerCharacter::SecondaryHit(ARogueliteEnemy* Enemy, float Damag
 {
     if (!IsValid(Enemy) || !Enemy->IsAlive() || Enemy->IsDevice() || !Enemy->CanTakeCombatHit()) return;
     const float Adjusted = Damage * (Element >= 0 ? Enemy->ElementScale(Element) : 1.f);
-    if (Enemy->IsTrainingDummy()) RecordTraining(Enemy, Adjusted, Stagger);
+    if (Enemy->IsTrainingDummy()) RecordTraining(Enemy, Adjusted, Stagger, false);
     const float Before = Enemy->GetHealth() + Enemy->GetBarrier();
     {
         TGuardValue<bool> NonWeapon(Combat.bSecondary, true);

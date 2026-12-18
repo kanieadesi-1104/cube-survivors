@@ -134,6 +134,7 @@ struct FRogueCombatState
     float SecondaryBySource[int32(ERogueSecondary::Count)] = {};
     FRogueWeaponRecord Weapons[6];
     float TrainingDamage = 0, TrainingStagger = 0, SecondaryDamage = 0, WeaponDamage = 0;
+    float TrainingPrimaryDamage = 0, TrainingVisibleUntil = -1;
     TWeakObjectPtr<ARogueliteEnemy> TrainingTarget;
     TSet<TWeakObjectPtr<ARogueliteEnemy>> TrainingContacts;
 };

@@ -253,6 +253,7 @@ public:
 	ARogueliteEnemy* GetLockedTarget() const { return LockedTarget; }
 	float GetDashCooldownDuration() const { return DashCooldownSeconds; }
 	float GetRecentDamageTime() const { return RecentDamageTime; }
+	float GetShieldBreakTime() const { return ShieldBreakTime; }
 	float GetSwordRange() const { return WeaponRange * AttackRangeMultiplier; }
 	bool IsDashing() const;
 	float GetDashDistance() const { return DashDistanceCm; }
@@ -320,7 +321,7 @@ private:
 	void ResolveElements(ARogueliteEnemy* Enemy);
 	TArray<ARogueliteEnemy*> NearbyTargets(const FVector& From, const ARogueliteEnemy* Ignore, float Range) const;
 	int32 MissingWeapon(int32 Preferred) const;
-	void RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger);
+	void RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger, bool bDirect = true);
 	void OnKnifeContact(ARogueliteEnemy* Enemy);
 	void OnSwingFinished();
 	void OnDirectShot(ARogueliteEnemy* Enemy, bool bHeadshot, float Distance);
@@ -473,6 +474,9 @@ private:
 	int32 CompletedSwordCycles = 0;
 	float LocomotionPhase = 0;
 	float RecentDamageTime = -100.0f;
+	float ShieldBreakTime = -100.0f;
+	float InteractionBlend = 0.f;
+	float InteractionBearing = 0.f;
 	float LandingTime = -100.0f;
 	float DashStartTime = -100.0f;
 	float DeathVisualElapsed = 0;
@@ -952,6 +956,7 @@ public:
 	void RequestQuitToTitle();
 	void RequestRetreat();
 	void PlayRumble(float Amount);
+	void FrameTreasure(const ARogueliteChest& Chest);
 	FString Binding(ESurveyAction Action) const { return Controls.Label(Action,bUsingPad); }
 	bool UsingPad() const { return bUsingPad; }
 	bool HoldingInteract() const { return bHoldInteract && IsGameplayInputAllowed(); }
@@ -995,6 +1000,8 @@ private:
 	void LoadControlSettings();
 	void SaveControlSettings();
 	TSharedPtr<SWidget> MenuWidget;
+	TWeakObjectPtr<AActor> InspectCamera, BeforeInspect;
+	void RestoreGameView();
 	ERogueliteMenuScreen MenuScreen = ERogueliteMenuScreen::None;
 	ERogueliteMenuScreen SettingsReturnMenu = ERogueliteMenuScreen::Main;
 	ERogueliteRole SelectedMenuRole = ERogueliteRole::Swordfighter;
@@ -1053,12 +1060,21 @@ private:
 	void DrawEnemyIndicators(const ARoguelitePlayerCharacter* PawnCharacter) const;
 	void DrawObjectiveGuidance(const ARoguelitePlayerCharacter* PawnCharacter, const ARogueliteGameMode* Mode);
 	void DrawRoomProgress(const ARogueliteGameMode* Mode);
-	void DrawRoomMap(const ARogueliteGameMode* Mode) const;
+	void DrawRoomMap(const ARogueliteGameMode* Mode, bool bExpanded) const;
+	void DrawCamp(const ARoguelitePlayerCharacter* Hero) const;
+	void DrawVitals(const ARoguelitePlayerCharacter* Hero, bool bCamp) const;
+	void DrawAwareness(const ARoguelitePlayerCharacter* Hero, const ARogueliteGameMode* Mode) const;
+	void DrawBoss(const ARogueliteEnemy& Boss) const;
+	void DrawMessages(const ARoguelitePlayerCharacter* Hero, const ARogueliteGameMode* Mode) const;
+	float TextSpan(const FString& Text, float Size, bool bBold = false) const;
+	void FitText(const FString& Text, FVector2D Pos, float Width, float Size, const FLinearColor& Color, bool Center = false, bool bBold = false) const;
+	void Caption(const FString& Text, float Y, float Width, float Size, const FLinearColor& Color) const;
+	void ChevronHUD(FVector2D At, FVector2D Direction, float Size, FLinearColor Color, float Thickness = 2.f) const;
+	FLinearColor ShieldColor, HealthColor, WarningColor, RewardColor;
+	bool bReduceFlash = false;
 	void DrawResultPanel(const ARoguelitePlayerCharacter* PawnCharacter, const ARogueliteGameMode* Mode) const;
 	float UIScale = 1.0f;
 	FVector2D LayoutSize = FVector2D(1280, 720);
 	TWeakObjectPtr<ARogueliteAltar> ObjectiveAltar;
-	TSet<int32> AnnouncedClearedRooms;
-	float RoomClearMessageUntil = -1.0f;
 };
 

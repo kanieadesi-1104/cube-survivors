@@ -92,7 +92,7 @@ FString ARogueliteChest::Describe(const ARoguelitePlayerCharacter* Player) const
     if (!Player || bOpened) return FString();
     RefreshQuote(Player);
     static const TCHAR* Metals[] = {TEXT("铜"), TEXT("银"), TEXT("金")};
-    static const TCHAR* Kinds[] = {TEXT("构筑补给"), TEXT("选择路线"), TEXT("选择进阶"), TEXT("通关"), TEXT("地区遗物")};
+    static const TCHAR* Kinds[] = {TEXT("构筑补给"), TEXT("选择路线"), TEXT("选择进阶"), TEXT("守卫奖励"), TEXT("地区遗物")};
     if (!Quote.Count) return TEXT("等待奖励");
     const int32 Cost = Quote.Prices[Selected];
     const FString Price = Cost ? FString::Printf(TEXT("%d 金"), Cost) : TEXT("免费");

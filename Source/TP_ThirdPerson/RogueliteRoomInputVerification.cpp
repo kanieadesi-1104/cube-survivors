@@ -227,7 +227,28 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     const bool DefensiveInput = FParse::Param(FCommandLine::Get(), TEXT("v8defense"));
     if (DefensiveInput && Mode->IsRunStarted() && !Mode->IsRunOver())
     {
-        if (LastInputKillCount != Mode->GetKillCount() || LastInputPhase != Phase)
+        // Crossing a phase threshold or locking a wedge is objective progress.
+        // Damage, repeated input and partial or interrupted holds never reset the watch.
+        bool bBossAdvanced = false;
+        auto* Boss = Mode->GetBoss();
+        if (IsValid(Boss))
+        {
+            if (InputTrackedBoss.Get() != Boss)
+            {
+                InputTrackedBoss = Boss;
+                LastInputBossPhase = 1;
+                LastInputLockedWedges = 0;
+            }
+            if (Boss->GetBossPhase() > LastInputBossPhase || Boss->GetLockedWedges() > LastInputLockedWedges)
+            {
+                LastInputBossPhase = FMath::Max(LastInputBossPhase, Boss->GetBossPhase());
+                LastInputLockedWedges = FMath::Max(LastInputLockedWedges, Boss->GetLockedWedges());
+                bBossAdvanced = true;
+                UE_LOG(LogTemp, Display, TEXT("ROOMINPUT_OBJECTIVE floor=%d boss_phase=%d locked_wedges=%d"),
+                    Dungeon->GetFloorNumber(), LastInputBossPhase, LastInputLockedWedges);
+            }
+        }
+        if (LastInputKillCount != Mode->GetKillCount() || LastInputPhase != Phase || bBossAdvanced)
         {
             LastInputKillCount = Mode->GetKillCount();
             LastInputPhase = Phase;
@@ -447,7 +468,11 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
                     if (Mode->GetBoss()->IsWithinWedge())
                     {
                         Move(FVector::ZeroVector);
-                        Key(EKeys::E,true);
+                        const bool bRelease = Mode->GetBoss()->RequiresWedgeRelease();
+                        if (bRelease && Held.Contains(EKeys::E))
+                            UE_LOG(LogTemp, Display, TEXT("ROOMINPUT_WEDGE release_after_hit index=%d"),
+                                Mode->GetBoss()->GetLockedWedges() + 1);
+                        Key(EKeys::E, !bRelease);
                     }
                     else { Key(EKeys::E,false);WalkTo(Wedge,75); }
                     return;

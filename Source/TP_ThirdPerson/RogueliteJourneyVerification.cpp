@@ -2,6 +2,7 @@
 #include "RogueliteRecoveryAudit.h"
 #include "RogueliteJourney.h"
 #include "RogueliteDungeon.h"
+#include "RogueliteRegionPlans.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -277,7 +278,12 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             TEXT("safe snapshot and lid grant agree on room"));
         if(RoomId==1) Check(Hero->GetRoute()==(ChosenRole==ERogueliteRole::Swordfighter ? ERogueRoute::Sweep : ERogueRoute::Precision),TEXT("free first chest grants selected route"));
         if(RoomId==2) Check(Hero->GetAdvance()==1 && Hero->IsWeaponUnlocked(ChosenRole==ERogueliteRole::Swordfighter ? 1 : 4),TEXT("second chest grants advance and weapon access"));
-        if(RoomId<4) { ++RoomId; Next(10); }
+        if (RoomId==1)
+        {
+            Key(*PC,EKeys::Tab,true);
+            Next(30,.23);
+        }
+        else if(RoomId<4) { ++RoomId; Next(10); }
         else
         {
             Check(Dungeon->IsAwaitingRegionChoice() && PC->GetMenuScreen()==ERogueliteMenuScreen::RegionComplete,TEXT("first guardian opens region summary after loot commits"));
@@ -285,17 +291,55 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             Shot(TEXT("first-region-complete")); Next(20,1);
         }
         break;
+    case 30:
+        Key(*PC,EKeys::Tab,false);
+        Check(PC->IsRoomMapVisible() && PC->IsPaused() && PC->MapSelection==RoomId,TEXT("map opens at current room and pauses the simulation"));
+        FrozenTime=GetWorld()->GetTimeSeconds();
+        Key(*PC,EKeys::Right,true);
+        Next(31,.22); break;
+    case 31:
+        Key(*PC,EKeys::Right,false);
+        Check(PC->MapSelection!=RoomId && Dungeon->GetRooms().IsValidIndex(PC->MapSelection),TEXT("map keyboard selects an accessible revealed neighbor"));
+        Key(*PC,EKeys::Gamepad_FaceButton_Bottom,true);
+        Next(32,.24); break;
+    case 32:
+        Key(*PC,EKeys::Gamepad_FaceButton_Bottom,false);
+        Check(PC->PinnedRoom==PC->MapSelection && PC->UsingPad() && PC->IsPaused(),TEXT("virtual gamepad accepts the keyboard selection and pins a route"));
+        Check(FMath::IsNearlyEqual(double(GetWorld()->GetTimeSeconds()),FrozenTime,.001),TEXT("switching devices on map does not advance combat time"));
+        Shot(TEXT("map-pin"));
+        Key(*PC,EKeys::Gamepad_FaceButton_Right,true);
+        Next(33,.22); break;
+    case 33:
+        Key(*PC,EKeys::Gamepad_FaceButton_Right,false);
+        Check(!PC->IsRoomMapVisible() && PC->IsGameplayInputAllowed() && PC->PinnedRoom!=INDEX_NONE,TEXT("gamepad close retains pin and releases movement"));
+        Shot(TEXT("map-trail"));
+        ++RoomId; Next(10); break;
     case 20:
         if (FParse::Param(FCommandLine::Get(),TEXT("p1return")))
         { ReloadStage=1; PC->ReturnToCamp(); Next(98); }
         else
         {
-            PC->ContinueAdventure(); PC->ContinueAdventure();
-            Check(Dungeon->GetFloorNumber()==2 && !Dungeon->IsAwaitingRegionChoice() && PC->IsGameplayInputAllowed(),TEXT("continue is idempotent and enters second region"));
-            Check(Hero->GetRoute()!=ERogueRoute::None && Hero->GetAdvance()==1,TEXT("continue retains build"));
-            Next(40,1);
+            TapJourney(EKeys::Escape);
+            Next(21,.28);
         }
         break;
+    case 21:
+        Check(!Dungeon->IsAwaitingRegionChoice() && Dungeon->GetFloorNumber()==1 && PC->IsGameplayInputAllowed(),
+            TEXT("cancel stays in first region and restores gameplay"));
+        Place(*Hero,RogueRegion::ServicePoint(Dungeon->GetRooms()[4]));
+        Next(22,.34); break;
+    case 22:
+        Key(*PC,EKeys::E,true);
+        Next(23,.25); break;
+    case 23:
+        Key(*PC,EKeys::E,false);
+        Check(Dungeon->IsAwaitingRegionChoice() && PC->GetMenuScreen()==ERogueliteMenuScreen::RegionComplete &&
+            Dungeon->GetRooms()[4].RewardCount==1 && Dungeon->GetWedgeCount()==1,
+            TEXT("golden exit reopens first region summary without a second grant"));
+        PC->ContinueAdventure(); PC->ContinueAdventure();
+        Check(Dungeon->GetFloorNumber()==2 && !Dungeon->IsAwaitingRegionChoice() && PC->IsGameplayInputAllowed(),TEXT("continue is idempotent and enters second region"));
+        Check(Hero->GetRoute()!=ERogueRoute::None && Hero->GetAdvance()==1,TEXT("continue retains build"));
+        Next(40,1); break;
     case 40:
         Hero->ReceiveEnemyHit(10000); Next(41,.5); break;
     case 41:

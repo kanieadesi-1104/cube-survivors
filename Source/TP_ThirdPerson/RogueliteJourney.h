@@ -37,6 +37,7 @@ public:
     bool bDirty = false, bReadOnly = false, bSaveFailed = false;
     FString Notice, Discovery, LastDamage, LastAttack, ThreatLabel;
     FVector LastImpact = FVector::ZeroVector, ThreatOrigin = FVector::ZeroVector;
+    FVector LastImpactDirection = FVector::ZeroVector;
     float ImpactTime = -100, DiscoveryUntil = -100, ThreatTime = -100;
     int32 TrialProgress[6] = {};
     int32 TrialFloor = -1, TrialRoom = -1, LatestUnlock = -1, StoryPending = -1;

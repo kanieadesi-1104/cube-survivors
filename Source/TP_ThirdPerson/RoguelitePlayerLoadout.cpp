@@ -355,7 +355,8 @@ void ARoguelitePlayerCharacter::EquipWeapon(int32 NewIndex)
 	WeaponIndex = NewIndex;
 	Combat.TrainingTarget.Reset();
 	Combat.TrainingContacts.Reset();
-	Combat.TrainingDamage = Combat.TrainingStagger = 0;
+	Combat.TrainingDamage = Combat.TrainingStagger = Combat.TrainingPrimaryDamage = 0;
+	Combat.TrainingVisibleUntil = -1;
 	Combat.TrainingHits = Combat.TrainingSpread = Combat.PracticeReactions = 0;
 	KnifeChainTarget.Reset();
 	KnifeChainHits = 0;

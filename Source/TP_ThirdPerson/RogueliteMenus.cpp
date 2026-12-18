@@ -1,5 +1,8 @@
 #include "RogueliteJourney.h"
 #include "RogueliteDungeon.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -88,6 +91,7 @@ bool ARoguelitePlayerController::IsGameplayInputAllowed() const
 void ARoguelitePlayerController::SetMenuScreen(ERogueliteMenuScreen Screen)
 {
     using E=ERogueliteMenuScreen;
+    if (Screen!=E::Choice) RestoreGameView();
     if (Screen==E::None) Page.Reset();
     else if (Screen==E::RegionComplete) Page=RogueUI::Region(*this);
     else if (Screen==E::Result) Page=RogueUI::Result(*this);
@@ -333,6 +337,56 @@ void ARoguelitePlayerController::SetFullscreen(bool Value)
     }
 }
 
+void ARoguelitePlayerController::FrameTreasure(const ARogueliteChest& Chest)
+{
+    const auto* Hero=GetRoguelitePawn();
+    if (!Hero || !PlayerCameraManager || !GetViewTarget() || InspectCamera.IsValid()) return;
+    const FVector Body=Hero->GetActorLocation(), Loot=Chest.GetActorLocation()+FVector(0,0,41);
+    const FVector Focus=FMath::Lerp(Body,Loot,.43f);
+    // Both pieces belong in the left third. Prefer a three-quarter view with
+    // the player's face visible. A solid pillar always wins over composition.
+    FVector Axis=(Loot-Body).GetSafeNormal2D();
+    if (Axis.IsNearlyZero()) Axis=Hero->GetActorForwardVector();
+    const float Reach=FMath::Clamp(527.f+float(FVector::Dist2D(Body,Loot))*.53f,560.f,720.f);
+    FCollisionQueryParams Trace(SCENE_QUERY_STAT(TreasureCamera),false,Hero);
+    Trace.AddIgnoredActor(&Chest);
+    for (float Angle:{57.f, -57.f, 81.f, -81.f, 121.f, -121.f})
+    {
+        const FVector Eye=Focus+Axis.RotateAngleAxis(Angle,FVector::UpVector)*Reach+FVector(0,0,140);
+        FHitResult Hit;
+        if (GetWorld()->SweepSingleByChannel(Hit,Body,Eye,FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(15.f),Trace) ||
+            GetWorld()->LineTraceTestByChannel(Loot,Eye,ECC_Camera,Trace)) continue;
+        const FRotator Facing=(Focus-Eye).Rotation()+FRotator(0,21.5,0);
+        auto* Lens=GetWorld()->SpawnActor<ACameraActor>(Eye,Facing);
+        if (!Lens) return;
+        Lens->GetCameraComponent()->bConstrainAspectRatio=false;
+        Lens->GetCameraComponent()->FieldOfView=61;
+        BeforeInspect=GetViewTarget();
+        InspectCamera=Lens;
+        SetViewTarget(Lens);
+        PlayerCameraManager->SetGameCameraCutThisFrame();
+        PlayerCameraManager->UpdateCamera(0);
+        return;
+    }
+}
+
+void ARoguelitePlayerController::RestoreGameView()
+{
+    if (!InspectCamera.IsValid()) return;
+    if (GetViewTarget()==InspectCamera.Get())
+    {
+        SetViewTarget(BeforeInspect.IsValid()?BeforeInspect.Get():GetPawn());
+        if (PlayerCameraManager)
+        {
+            PlayerCameraManager->SetGameCameraCutThisFrame();
+            PlayerCameraManager->UpdateCamera(0);
+        }
+    }
+    InspectCamera->Destroy();
+    InspectCamera.Reset();
+    BeforeInspect.Reset();
+}
+
 void RogueExpedition::Choose(const UObject* C,FString Title,FString Subtitle,TArray<FExpeditionOption> Options,
     TFunction<void(int32)> OnConfirm,TFunction<void()> OnCancel,int32 InitialIndex)
 {
@@ -356,4 +410,6 @@ void RogueExpedition::Choose(const UObject* C,FString Title,FString Subtitle,TAr
         if (PC->IsGameplayInputAllowed() && Cancel) Cancel();
     };
     PC->ShowPage(Model,ERogueliteMenuScreen::Choice);
+    if (Model->Items.Num()==2)
+        if (const auto* Box=Cast<ARogueliteChest>(C)) PC->FrameTreasure(*Box);
 }

@@ -114,7 +114,7 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         if (ReloadAudit)
         {
             Check(Player->GetAcceptedAttackCount() == 0 && !Player->IsManualAiming() && Player->GetLevel() == 1 && Player->GetGold() == 0, TEXT("A09/G04 main-menu reload owns fresh combat input and run state"));
-            PC->StartGame(ERogueliteRole::Swordfighter); Next(90, 1.2); break;
+            PC->StartGame(ERogueliteRole::Swordfighter); Next(90, 1.2f); break;
         }
         Floor = Box(FVector(0, 0, GroundZ - 50), FVector(35, 35, 1));
         Check(Floor.IsValid() && Floor->GetStaticMeshComponent()->GetStaticMesh(), TEXT("fixture owns a real collision floor"));
@@ -127,76 +127,76 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
     case 2:
         Check(Player->GetAcceptedAttackCount() == CountBefore + 1 && Player->GetCompletedSwordCycles() == 1 && Changes == 1 && !bEarlyHit,
             TEXT("A02/A08 sword: holding LMB three seconds gives one complete sweep and one active-phase hit"));
-        Key(EKeys::LeftMouseButton, false); Next(3, .15); break;
+        Key(EKeys::LeftMouseButton, false); Next(3, .15f); break;
     case 3:
-        CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(4, .04); break;
+        CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(4, .04f); break;
     case 4:
-        Key(EKeys::LeftMouseButton, false); Next(5, .04); break;
+        Key(EKeys::LeftMouseButton, false); Next(5, .04f); break;
     case 5:
-        Click(); Next(6, .04); break;
+        Click(); Next(6, .04f); break;
     case 6:
-        Key(EKeys::LeftMouseButton, false); Next(7, 1.6); break;
+        Key(EKeys::LeftMouseButton, false); Next(7, 1.6f); break;
     case 7:
         Check(Player->GetAcceptedAttackCount() == CountBefore + 1 && !Player->IsSwordSwinging(), TEXT("A03 busy click is rejected and never replayed after cooldown"));
-        ClearEnemies(); CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(8, 1.1); break;
+        ClearEnemies(); CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(8, 1.1f); break;
     case 8:
         Key(EKeys::LeftMouseButton, false);
         Check(Player->GetAcceptedAttackCount() == CountBefore + 1 && Player->GetSwordRelativeTransform().Equals(Player->GetSwordRestTransform(), .001f), TEXT("A04 no-target click completes an empty swing and exact return"));
-        NearEnemy = Enemy(FVector(200, 0, 0)); FarEnemy = Enemy(FVector(0, 350, 0)); Next(9, .5); break;
+        NearEnemy = Enemy(FVector(200, 0, 0)); FarEnemy = Enemy(FVector(0, 350, 0)); Next(9, .5f); break;
     case 9:
         Check(Player->GetCombatTarget() == NearEnemy.Get(), TEXT("A05 nearest valid enemy is selected"));
-        FarEnemy->SetActorLocation(FVector(0, 150, GroundZ + 62.15f)); Next(10, .4); break;
+        FarEnemy->SetActorLocation(FVector(0, 150, GroundZ + 62.15f)); Next(10, .4f); break;
     case 10:
         Check(Player->GetCombatTarget() == FarEnemy.Get(), TEXT("A05 a clearly closer replacement wins without sticky lock"));
-        NearEnemy->SetActorLocation(FVector(150, 0, GroundZ + 62.15f)); Next(11, .4); break;
+        NearEnemy->SetActorLocation(FVector(150, 0, GroundZ + 62.15f)); Next(11, .4f); break;
     case 11:
         Check(Player->GetCombatTarget() == FarEnemy.Get(), TEXT("A05 tied horizontal distances retain stable current target"));
-        PC->SetControlRotation(FRotator(0, 180, 0)); Key(EKeys::RightMouseButton, true); Next(12, .5); break;
+        PC->SetControlRotation(FRotator(0, 180, 0)); Key(EKeys::RightMouseButton, true); Next(12, .5f); break;
     case 12:
         Check(!Player->IsManualAiming() && Player->GetCombatTarget() == FarEnemy.Get() && FVector::DotProduct(Player->GetActorForwardVector(), FVector::RightVector) > .95f, TEXT("A06 sword ignores RMB while facing nearest visible foe"));
-        CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(13, .12); break;
+        CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(13, .12f); break;
     case 13:
         Check(Player->GetAcceptedAttackCount() == CountBefore + 1 && FVector::DotProduct(Player->GetSwordAttackDirection(), FVector::RightVector) > .95f, TEXT("A06 sword commits toward assisted foe with camera facing away"));
-        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); Next(14, 1.1); break;
+        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); Next(14, 1.1f); break;
     case 14:
         Check(!Player->IsManualAiming() && Player->GetCombatTarget() == FarEnemy.Get(), TEXT("A06 releasing RMB preserves sword assistance"));
-        ClearEnemies(); NearEnemy = Enemy(FVector(-180, 0, 0)); FarEnemy = Enemy(FVector(0, 100, 400)); Next(15, .5); break;
+        ClearEnemies(); NearEnemy = Enemy(FVector(-180, 0, 0)); FarEnemy = Enemy(FVector(0, 100, 400)); Next(15, .5f); break;
     case 15:
         Check(Player->GetCombatTarget() == NearEnemy.Get() && FVector::DotProduct(Player->GetActorForwardVector(), FVector::BackwardVector) > .95f, TEXT("A07 rear enemy can be acquired while an enemy on another floor is excluded"));
-        Wall = Box(FVector(-90, 0, GroundZ + 150), FVector(.2f, 3, 4)); Next(16, .4); break;
+        Wall = Box(FVector(-90, 0, GroundZ + 150), FVector(.2f, 3, 4)); Next(16, .4f); break;
     case 16:
         Check(Player->GetCombatTarget() == nullptr, TEXT("A07 opaque wall rejects enemy from nearest-target assistance"));
-        HPBefore = NearEnemy->GetHealth(); Click(); Next(165, 1.1); break;
+        HPBefore = NearEnemy->GetHealth(); Click(); Next(165, 1.1f); break;
     case 165:
         Key(EKeys::LeftMouseButton, false);
         Check(NearEnemy.IsValid() && NearEnemy->GetHealth() == HPBefore && FarEnemy.IsValid() && FarEnemy->GetHealth() == FarEnemy->GetMaxHealth(), TEXT("A07 real attack does not damage an enemy behind a wall or on another floor"));
-        ClearEnemies(); NearEnemy = Enemy(FVector(200, 0, 0)); Next(160, .4); break;
+        ClearEnemies(); NearEnemy = Enemy(FVector(200, 0, 0)); Next(160, .4f); break;
     case 160:
-        Click(); Next(161, .12); break;
+        Click(); Next(161, .12f); break;
     case 161:
         CommittedDirection = Player->GetSwordAttackDirection(); bDirectionDrift = false;
         NearEnemy->SetActorLocation(FVector(-200, 0, GroundZ + 62.15f));
         NearEnemy->ReceiveDamage(100000, Player); FarEnemy = Enemy(FVector(0, 150, 0));
-        Key(EKeys::LeftMouseButton, false); Next(17, 1.1); break;
+        Key(EKeys::LeftMouseButton, false); Next(17, 1.1f); break;
     case 17:
         Check(!bDirectionDrift && Player->GetSwordRelativeTransform().Equals(Player->GetSwordRestTransform(), .001f), TEXT("A08 moving/dead target and new candidate do not retarget a committed swing"));
-        CountBefore = Player->GetAcceptedAttackCount(); Key(EKeys::RightMouseButton, true); Next(18, .2); break;
+        CountBefore = Player->GetAcceptedAttackCount(); Key(EKeys::RightMouseButton, true); Next(18, .2f); break;
     case 18:
-        PC->ShowPauseMenu(); Click(); Next(19, .3); break;
+        PC->ShowPauseMenu(); Click(); Next(19, .3f); break;
     case 19:
         Check(PC->IsPaused() && !Player->IsManualAiming() && Player->GetAcceptedAttackCount() == CountBefore, TEXT("A09 pause clears aim and rejects combat click"));
-        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); PC->ResumeGame(); Next(20, 1.1); break;
+        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); PC->ResumeGame(); Next(20, 1.1f); break;
     case 20:
         Check(Player->GetAcceptedAttackCount() == CountBefore && !Player->IsManualAiming(), TEXT("A09 resume has no buffered attack/aim"));
-        Player->AddExperience(Player->GetNextLevelExperience() - Player->GetExperience()); Click(); Key(EKeys::RightMouseButton, true); Next(21, .25); break;
+        Player->AddExperience(Player->GetNextLevelExperience() - Player->GetExperience()); Click(); Key(EKeys::RightMouseButton, true); Next(21, .25f); break;
     case 21:
         Check(Player->HasPendingUpgrade() && Player->GetAcceptedAttackCount() == CountBefore && !Player->IsManualAiming(), TEXT("A09 upgrade overlay rejects combat input"));
-        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); Key(EKeys::One, true); Next(22, .2); break;
+        Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false); Key(EKeys::One, true); Next(22, .2f); break;
     case 22:
-        Key(EKeys::One, false); Key(EKeys::RightMouseButton, true); Next(23, .2); break;
+        Key(EKeys::One, false); Key(EKeys::RightMouseButton, true); Next(23, .2f); break;
     case 23:
         FCoreDelegates::ApplicationWillDeactivateDelegate.Broadcast();
-        PC->PlayerInput->FlushPressedKeys(); Held.Reset(); Next(24, .3); break;
+        PC->PlayerInput->FlushPressedKeys(); Held.Reset(); Next(24, .3f); break;
     case 24:
         Check(!Player->IsManualAiming() && Player->GetAcceptedAttackCount() == CountBefore, TEXT("A09 real application-deactivate delegate clears aim without deferred attack"));
         ResetPlayer(true); NearEnemy = Enemy(FVector(300, 0, 0)); HPBefore = NearEnemy->GetHealth(); CountBefore = 0; Next(25, 10); break;
@@ -205,21 +205,21 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         Click(); Next(26, 3); break;
     case 26:
         Check(Player->GetAcceptedAttackCount() == 1 && NearEnemy->GetHealth() < HPBefore, TEXT("A02 gunner: held LMB fires exactly one damaging shot"));
-        Key(EKeys::LeftMouseButton, false); ClearEnemies(); Next(27, .3); break;
+        Key(EKeys::LeftMouseButton, false); ClearEnemies(); Next(27, .3f); break;
     case 27:
-        Click(); Next(28, .3); break;
+        Click(); Next(28, .3f); break;
     case 28:
         Check(Player->GetAcceptedAttackCount() == 2, TEXT("A04 gunner supports an empty-space shot"));
         Key(EKeys::LeftMouseButton, false);
         NearEnemy = Enemy(FVector(200, 200, 0)); FarEnemy = Enemy(FVector(800, 0, 0));
         // Aim through the third-person spring-arm pivot, so the actual center camera ray intersects the distant capsule.
         PC->SetControlRotation((FarEnemy->GetActorLocation() + FVector(0, 0, 35) - Player->GetActorLocation() - FVector(0, 0, 65)).Rotation());
-        Key(EKeys::RightMouseButton, true); Next(29, .65); break;
+        Key(EKeys::RightMouseButton, true); Next(29, .65f); break;
     case 29:
         Check(Player->IsManualAiming() && FVector::Dist(Player->GetManualAimPoint(), FarEnemy->GetActorLocation()) < 80,
             TEXT("A06 gunner center camera ray selects farther enemy while closer candidate remains off-axis"));
         CountBefore = Player->GetAcceptedAttackCount(); HPBefore = FarEnemy->GetHealth(); LastHP = NearEnemy->GetHealth();
-        Click(); Next(30, .3); break;
+        Click(); Next(30, .3f); break;
     case 30:
     {
         Key(EKeys::LeftMouseButton, false);
@@ -230,7 +230,7 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         if (!Muzzle) { Finish(); break; }
         const FVector CoverPoint = FMath::Lerp(Muzzle->GetComponentLocation(), Player->GetManualAimPoint(), .18);
         Wall = Box(CoverPoint, FVector(.06f, .5f, .25f));
-        Next(31, .3); break;
+        Next(31, .3f); break;
     }
     case 31:
     {
@@ -240,7 +240,7 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         const bool Obstructed = Muzzle && GetWorld()->LineTraceSingleByChannel(Hit, Muzzle->GetComponentLocation(), FarEnemy->GetActorLocation() + FVector(0, 0, 35), ECC_Visibility, Query);
         Check(FVector::Dist(Aim, FarEnemy->GetActorLocation()) < 80 && Obstructed && Hit.GetActor() == Wall.Get(),
             TEXT("A07 fixture proves camera sees enemy while the independent muzzle ray hits low cover"));
-        CountBefore = Player->GetAcceptedAttackCount(); HPBefore = FarEnemy->GetHealth(); Click(); Next(32, .3); break;
+        CountBefore = Player->GetAcceptedAttackCount(); HPBefore = FarEnemy->GetHealth(); Click(); Next(32, .3f); break;
     }
     case 32:
     {
@@ -252,7 +252,7 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         const FVector Chest = Player->GetActorLocation() + FVector(0, 0, 25);
         // This low, 2 cm wall sits behind the muzzle but ahead of the character capsule.
         Wall = Box(FMath::Lerp(Chest, Muzzle->GetComponentLocation(), .85), FVector(.02f, .8f, .24f));
-        Next(33, .3); break;
+        Next(33, .3f); break;
     }
     case 33:
     {
@@ -263,15 +263,15 @@ void ARogueliteManualVerification::Tick(float DeltaSeconds)
         Check(FVector::Dist(Player->GetManualAimPoint(), FarEnemy->GetActorLocation()) < 80 && BodyBlocked && BodyHit.GetActor() == Wall.Get()
             && MuzzleRayHit && BulletHit.GetActor() == FarEnemy.Get(),
             TEXT("A07 thin-wall fixture proves camera and muzzle see enemy but body-to-muzzle segment crosses wall"));
-        CountBefore = Player->GetAcceptedAttackCount(); HPBefore = FarEnemy->GetHealth(); Click(); Next(34, .3); break;
+        CountBefore = Player->GetAcceptedAttackCount(); HPBefore = FarEnemy->GetHealth(); Click(); Next(34, .3f); break;
     }
     case 34:
         Key(EKeys::LeftMouseButton, false);
         Check(Player->GetAcceptedAttackCount() == CountBefore + 1 && FarEnemy->GetHealth() == HPBefore,
             TEXT("A07 real RMB/LMB cannot shoot through thin cover with protruding muzzle"));
-        if (Wall.IsValid()) Wall->Destroy(); Next(35, .3); break;
+        if (Wall.IsValid()) Wall->Destroy(); Next(35, .3f); break;
     case 35:
-        CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(36, .3); break;
+        CountBefore = Player->GetAcceptedAttackCount(); Click(); Next(36, .3f); break;
     case 36:
         Key(EKeys::LeftMouseButton, false); Key(EKeys::RightMouseButton, false);
         Check(Player->GetAcceptedAttackCount() == CountBefore + 1 && FarEnemy->GetHealth() < HPBefore,

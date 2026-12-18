@@ -240,22 +240,22 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 			Check(FMath::IsNearlyEqual(PC->GetMouseSensitivity(), 1.65f) && PC->IsInvertLookY(), TEXT("settings persist across return-to-main level reload"));
 			Check(Player->GetLevel() == 1 && !Player->IsDead() && !Player->IsSwordSwinging(), TEXT("returned main menu owns fresh alive pawn without stale attack"));
 			if (ReloadPhase == 2) { Finish(); return; }
-			PC->StartGame(ERogueliteRole::Gunner); Advance(91, 0.25); return;
+			PC->StartGame(ERogueliteRole::Gunner); Advance(91, 0.25f); return;
 		}
 		PositionBefore = Player->GetActorLocation(); ClockBefore = Mode->GetRunTime();
 		Key(EKeys::W, true); Key(EKeys::SpaceBar, true); Key(EKeys::LeftShift, true);
-		Advance(1, 0.35); break;
+		Advance(1, 0.35f); break;
 	}
 	case 1:
 		Key(EKeys::W, false); Key(EKeys::SpaceBar, false); Key(EKeys::LeftShift, false);
 		Check(Player->GetActorLocation().Equals(PositionBefore, 0.01f) && FMath::IsNearlyEqual(ClockBefore, Mode->GetRunTime()), TEXT("main menu blocks movement, jump, dash and run clock"));
-		PC->ShowSettings(); Advance(2, 0.15); break;
+		PC->ShowSettings(); Advance(2, 0.15f); break;
 	case 2:
 		Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Settings && PC->IsPaused(), TEXT("main menu opens settings without starting game"));
-		PC->SetMouseSensitivity(1.65f); PC->SetInvertLookY(true); PC->BackFromSettings(); Advance(3, 0.15); break;
+		PC->SetMouseSensitivity(1.65f); PC->SetInvertLookY(true); PC->BackFromSettings(); Advance(3, 0.15f); break;
 	case 3:
 		Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Main && !Mode->IsRunStarted(), TEXT("settings Back returns to main menu"));
-		PC->StartGame(ERogueliteRole::Swordfighter); Advance(4, 0.5); break;
+		PC->StartGame(ERogueliteRole::Swordfighter); Advance(4, 0.5f); break;
 	case 4:
 		Check(Mode->IsRunStarted() && Player->GetRole() == ERogueliteRole::Swordfighter && !PC->IsPaused() && PC->GetMenuScreen() == ERogueliteMenuScreen::None && PC->IsGameplayInputAllowed(), TEXT("Start selects swordfighter and enters active gameplay"));
 		Player->GetCharacterMovement()->StopMovementImmediately(); Player->SetActorRotation(FRotator::ZeroRotator); PC->SetControlRotation(FRotator(-25, 0, 0));
@@ -280,7 +280,7 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 		Advance(10); break;
 	case 10:
 		Player->SetActorLocation(FVector(0, 0, 90.15f)); Player->GetCharacterMovement()->StopMovementImmediately();
-		PositionBefore = Player->GetActorLocation(); Key(MovementKeys[MoveIndex], true); Advance(11, 0.45); break;
+		PositionBefore = Player->GetActorLocation(); Key(MovementKeys[MoveIndex], true); Advance(11, 0.45f); break;
 	case 11:
 	{
 		Key(MovementKeys[MoveIndex], false);
@@ -289,7 +289,7 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 		Check(Correct, *FString::Printf(TEXT("%s moves and turns character toward travel direction"), *MovementKeys[MoveIndex].ToString()));
 		Check(FMath::Abs(PC->GetControlRotation().Yaw) < 0.1f, TEXT("movement-facing rotation does not rotate camera"));
 		Player->GetCharacterMovement()->StopMovementImmediately();
-		if (++MoveIndex < 4) Advance(10, 0.05); else Advance(20, 0.1);
+		if (++MoveIndex < 4) Advance(10, 0.05f); else Advance(20, 0.1f);
 		break;
 	}
 	case 20:
@@ -297,7 +297,7 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 	case 21:
 		if (!bPausedCycle && Player->IsSwordSwinging() && Player->GetSwordCyclePhase() > 0.08f && Player->GetSwordCyclePhase() < 0.20f)
 		{
-			Key(EKeys::Escape, true); Advance(22, 0.08); break;
+			Key(EKeys::Escape, true); Advance(22, 0.08f); break;
 		}
 		if (ClosedCycles >= 3) { CheckSwing(TEXT("rear enemy takes repeated automatic sword hits without player turning")); ResetCombat(FVector(0, 220, 90.15f)); Advance(25); }
 		break;
@@ -305,15 +305,15 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 		Key(EKeys::Escape, false);
 		Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Pause && PC->IsPaused(), TEXT("Esc opens actual pause menu during sword windup"));
 		PoseBefore = Player->GetSwordRelativeTransform(); PhaseBefore = Player->GetSwordCyclePhase(); ClockBefore = Mode->GetRunTime(); PreviousHP = Target->GetHealth();
-		Advance(23, 0.4); break;
+		Advance(23, 0.4f); break;
 	case 23:
 		Check(PoseBefore.Equals(Player->GetSwordRelativeTransform(), 0.0001f) && FMath::IsNearlyEqual(PhaseBefore, Player->GetSwordCyclePhase()) && FMath::IsNearlyEqual(ClockBefore, Mode->GetRunTime()) && Target->GetHealth() == PreviousHP,
 			TEXT("pause freezes swing pose, animation phase, damage and game clock"));
-		PC->ShowSettings(); Advance(24, 0.25); break;
+		PC->ShowSettings(); Advance(24, 0.25f); break;
 	case 24:
 		Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Settings && PC->IsPaused(), TEXT("pause settings preserve the paused run"));
 		PC->BackFromSettings(); Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Pause, TEXT("settings Back returns to pause menu"));
-		Key(EKeys::Escape, true); bPausedCycle = true; Advance(26, 0.1); break;
+		Key(EKeys::Escape, true); bPausedCycle = true; Advance(26, 0.1f); break;
 	case 26:
 		Key(EKeys::Escape, false); Check(!PC->IsPaused() && PC->GetMenuScreen() == ERogueliteMenuScreen::None, TEXT("Esc resumes paused gameplay"));
 		Advance(21); break;
@@ -326,12 +326,12 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 		break;
 	case 30:
 		if (Player->IsSwordSwinging() && Player->GetSwordCyclePhase() < 0.1f)
-		{ PositionBefore = Player->GetActorLocation(); Key(EKeys::W, true); Advance(31, 0.22); }
+		{ PositionBefore = Player->GetActorLocation(); Key(EKeys::W, true); Advance(31, 0.22f); }
 		break;
 	case 31:
 		Key(EKeys::W, false);
 		Check(Player->GetActorLocation().X > PositionBefore.X + 25 && Player->GetActorForwardVector().X > 0.9f && FMath::Abs(PC->GetControlRotation().Yaw) < 0.1f, TEXT("moving during sword attack follows WASD without attack dragging movement or camera"));
-		Player->GetCharacterMovement()->StopMovementImmediately(); Advance(32, 0.6); break;
+		Player->GetCharacterMovement()->StopMovementImmediately(); Advance(32, 0.6f); break;
 	case 32:
 		Check(Target.IsValid() && Target->GetHealth() < 520, TEXT("automatic side strike still lands while player moves forward"));
 		BeginWrapFixture(); break;
@@ -342,7 +342,7 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 			PreviousWorldRotation = ObservedWeapon->GetComponentQuat(); PreviousGripLocation = ObservedGrip->GetComponentLocation();
 			PreviousRootLocation = PositionBefore = Player->GetActorLocation();
 			PreviousWrappedOffset = FMath::FindDeltaAngleDegrees(Player->GetActorRotation().Yaw, Player->GetSwordAttackDirection().Rotation().Yaw);
-			Key(EKeys::W, true); Advance(37, 0.15);
+			Key(EKeys::W, true); Advance(37, 0.15f);
 		}
 		break;
 	case 37:
@@ -368,13 +368,13 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 			Box->GetStaticMeshComponent()->SetCollisionProfileName(TEXT("BlockAll"));
 			Box->SetActorScale3D(FVector(0.15f, 4, 4)); Wall = Box;
 		}
-		Advance(33, 2.5); break;
+		Advance(33, 2.5f); break;
 	case 33:
 		Check(Target.IsValid() && Target->GetHealth() == 520, TEXT("rear acquisition never damages through wall"));
 		Wall->Destroy(); Advance(34); break;
 	case 34:
 		if (Player->IsSwordSwinging() && Player->GetSwordCyclePhase() > 0.08f)
-		{ Player->ReceiveEnemyHit(10000); Advance(35, 0.2); }
+		{ Player->ReceiveEnemyHit(10000); Advance(35, 0.2f); }
 		break;
 	case 35:
 		Check(Player->IsDead() && !Player->IsSwordSwinging() && Player->GetSwordRelativeTransform().Equals(Player->GetSwordRestTransform(), 0.001f), TEXT("death cancels swing and restores exact rest pose"));
@@ -382,7 +382,7 @@ void ARogueliteExperienceVerification::Tick(float DeltaSeconds)
 	case 91:
 		Check(Mode->IsRunStarted() && !Mode->IsRunOver() && Player->GetRole() == ERogueliteRole::Gunner && Player->GetLevel() == 1 && Player->GetGold() == 0 && Mode->GetKillCount() == 0,
 			TEXT("new run after returning main starts chosen role with clean progress"));
-		Player->AddGold(17); PC->ShowPauseMenu(); Advance(92, 0.1); break;
+		Player->AddGold(17); PC->ShowPauseMenu(); Advance(92, 0.1f); break;
 	case 92:
 		Check(PC->GetMenuScreen() == ERogueliteMenuScreen::Pause && Player->GetGold() == 17, TEXT("pause menu preserves existing progress"));
 		ReloadPhase = 2; Stage = 998; PC->ShowMainMenu(); break;
