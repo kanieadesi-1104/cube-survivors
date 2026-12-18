@@ -18,6 +18,7 @@ param(
     [switch]$RegionAudit,
     [switch]$EventAudit,
     [switch]$Detour,
+    [switch]$BranchInput,
     [switch]$Rendered,
     [ValidateRange(0,240)][int]$Fps = 0,
     [string]$Report = 'CampaignV3',
@@ -42,6 +43,9 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
 $role = if ($Gunner) { 'Gunner' } else { 'Sword' }
 $display = if ($Rendered) { 'Rendered' } else { 'Headless' }
 if ($PadInput) { $JourneyInput = $true }
+if ($BranchInput -and (!$JourneyInput -or $Seed -ne 441)) {
+    throw 'BranchInput exercises the seed 441 archive and service route with JourneyInput or PadInput.'
+}
 if ($JourneyInput) {
     if ($Route -or $FirstFloor -or $BossOnly -or $Baseline -or $BodyRange -or $Paid -or $RoomMedia -or
         $RestartFixture -or $KnifeFixture -or $RankB -or $Profile -in @('Legacy','A')) {
@@ -61,6 +65,7 @@ $name = "$Suite-$Seed-$role-$display"
 if ($FullInput) { $name += '-Full' }
 if ($PadInput) { $name += '-PadInput' }
 elseif ($JourneyInput) { $name += '-JourneyInput' }
+if ($BranchInput) { $name += '-Branch' }
 if ($AbilityInput) {
     if ($Suite -ne 'Input' -or !$FullInput -or $FirstFloor -or $BossOnly -or $RestartFixture -or $Route) {
         throw 'AbilityInput expects a full input campaign with ordinary combat, without a route, boss or restart fixture.'
@@ -132,6 +137,7 @@ if ($DefensiveInput) { $arguments += '-v8defense' }
 if ($AbilityInput) { $arguments += '-abilityinput' }
 if ($JourneyInput) { $arguments += '-journeyinput' }
 if ($PadInput) { $arguments += '-padinput' }
+if ($BranchInput) { $arguments += '-branchinput' }
 if ($FirstFloor) { $arguments += '-v8firstfloor' }
 if ($BalanceFixture) { $arguments += '-v8foechecks' }
 if ($FlightFurnace) { $arguments += '-v8flightfurnace' }
@@ -160,7 +166,7 @@ if ($Rendered) {
 if ($EventAudit -and $Rendered) { $eventLaunchUtc = [DateTime]::UtcNow }
 $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$timeout = if ($JourneyInput) { 2170 } elseif ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
+$timeout = if ($BranchInput) { 2540 } elseif ($JourneyInput) { 2170 } elseif ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
 $timedOut = !$process.WaitForExit(1000 * $timeout)
 if ($timedOut) { $process.Kill(); $process.WaitForExit() }
 $content = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw -Encoding UTF8 } else { '' }
@@ -186,6 +192,16 @@ if ($AbilityInput) {
         $result.Failures+='Expected verified skill and burst casts by the requested role.'
     }
 }
+$expectedChests = 12 + [int][bool]$Detour + [int][bool]$BranchInput
+if ($BranchInput) {
+    $branch = [regex]::Matches($content,'BRANCH_INPUT COMPLETE elite=1 event=1 service=1 revisit=1 device=(?:keyboard|pad) rooms=2,6,9,7,9,7 relic=\d+ marked_gold=20 healed=[01] circuit=\d+ rank=[1-9]\d* price=(?:60|100) wallet=\d+\b[^\r\n]*')
+    $result['BranchInput'] = $true
+    $result['BranchSummary'] = @($branch | ForEach-Object Value)
+    if ($branch.Count -ne 1 -or $content -match 'BRANCH_INPUT FAIL') {
+        $passed=$false; $result.Passed=$false; $result.Failures += 'Expected one elite, event and service traversal with revisits.'
+        $result.Failures += @([regex]::Matches($content,'BRANCH_INPUT FAIL [^\r\n]*') | ForEach-Object Value)
+    }
+}
 if ($JourneyInput) {
     $journey = [regex]::Match($content,'JOURNEY_INPUT TOTAL [^\r\n]*')
     $returned = [regex]::Match($content,'JOURNEY_INPUT RETURN new_world=1 clean_camp=1 cold_read=1 history=1 depth=1 wins=1 record=\S+')
@@ -201,7 +217,6 @@ if ($JourneyInput) {
     if ($PadInput) { $counts += 'pad_axes'; $unused = 'mouse_axes' }
     else { $counts += 'mouse_axes'; $unused = 'pad_axes' }
     $missing += @($counts | Where-Object { $journey.Value -notmatch "\b$_=[1-9]\d*\b" })
-    $expectedChests = 12 + [int][bool]$Detour
     if (!$journey.Success -or !$returned.Success -or $missing.Count -or $content -match 'JOURNEY_INPUT FAIL' -or
         $journey.Value -notmatch "\bdevice=$device role=$expectedRole\b" -or $journey.Value -notmatch "\b$unused=0\b" -or
         $done.Value -notmatch "\bchests=$expectedChests\b" -or $done.Value -notmatch '\bfloors_finished=3\b' -or
@@ -262,12 +277,12 @@ if ($EventAudit) {
 if ($Detour) {
     $events = [regex]::Matches($content, 'V7_DETOUR [^\r\n]+')
     $sequence = @('start=', 'entered branch=', 'branch_looted ', 'traversed quiet_room=', 'rejoined main_room=')
-    $confirmed = $events.Count -eq $sequence.Count -and $done.Value -match '\bchests=13\b' -and $done.Value -match '\bfloors_finished=3\b'
+    $confirmed = $events.Count -eq $sequence.Count -and $done.Value -match "\bchests=$expectedChests\b" -and $done.Value -match '\bfloors_finished=3\b'
     for ($i=0; $confirmed -and $i -lt $sequence.Count; $i++) {
         $confirmed = $events[$i].Value.StartsWith('V7_DETOUR ' + $sequence[$i])
     }
     $result['DetourEvents'] = @($events | ForEach-Object Value)
-    if (!$confirmed) { $passed=$false; $result.Passed=$false; $result.Failures += 'Missing detour sequence, three floors or 13 opened chests.' }
+    if (!$confirmed) { $passed=$false; $result.Passed=$false; $result.Failures += "Missing detour sequence, three floors or $expectedChests opened chests." }
 }
 $measurement = [regex]::Match($content, 'ROOMINPUT_V4 METRICS weapon=(\d+) game_seconds=([\d.]+) shield_damage=([\d.]+) health_damage=([\d.]+) attacks=(\d+) kills=(\d+)')
 if ($measurement.Success) {

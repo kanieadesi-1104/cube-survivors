@@ -53,6 +53,7 @@ private:
     void JourneyEndCombat();
     void JourneyAdvance(FRogueJourneyInput::EStep Next, double Delay = .12);
     bool JourneyChoice(double Now);
+    bool JourneyBranch(double Now);
     FRogueJourneyInput JourneyInput;
     bool WalkTo(const FVector& Destination, float Radius = 70, float CornerRadius = 65);
     void Combat();
@@ -61,7 +62,7 @@ private:
     void LogUnreachedEnemies() const;
     bool bRecoveringShield = false;
     FVector EvasionDirection = FVector::ZeroVector;
-    double EvadeThrough = -1;
+    double EvadeThrough = -1, NextGuardLog = -1;
     FVector MeleeApproach = FVector::ZeroVector;
     TWeakObjectPtr<ARogueliteEnemy> MeleeApproachTarget;
     double NextMeleeApproach = -1;

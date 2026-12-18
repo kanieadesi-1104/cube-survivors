@@ -183,6 +183,11 @@ bool ARogueliteDungeonVerification::PlanInputDetour(int32 SourceRoom)
 void ARogueliteDungeonVerification::RoomInputTick(double Now)
 {
     if (Now - Started < .8) return;
+    if (JourneyInput.Branch.bEnabled && !JourneyInput.bEnabled)
+    {
+        FinishRoomInput(false, TEXT("branchinput requires journeyinput or padinput"));
+        return;
+    }
     AbilityInput.bEnabled = JourneyInput.bEnabled || FParse::Param(FCommandLine::Get(), TEXT("abilityinput"));
     if (AbilityInput.bEnabled)
     {
@@ -271,6 +276,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     {
         FinishRoomInput(false, Player->IsDead() ? TEXT("defeat") : TEXT("deadline")); return;
     }
+    if (JourneyInput.Branch.bEnabled && JourneyBranch(Now)) return;
     auto SlateKey=[this](FKey Code)
     {
         if (JourneyInput.bEnabled) { JourneyTap(Code); return; }
@@ -351,9 +357,11 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     // The boss chest broadcasts on completion and the director can replace the room array
     // before this post-physics observer runs. Check the transition before touching old room IDs.
     const int32 Floor = Dungeon->GetFloorNumber();
+    const int32 ExtraChests = int32(Detour) + int32(JourneyInput.Branch.bEnabled);
     if (FullRun && Floor==4 && InputFloor==4 && Mode->IsRunOver())
     {
-        const bool Won=Mode->DidWin() && !Player->IsDead() && InputBosses==3 && Bought==(BossOnly?1:4)*3+int32(Detour) &&
+        const bool Won=Mode->DidWin() && !Player->IsDead() && InputBosses==3 && Bought==(BossOnly?1:4)*3+ExtraChests &&
+            (!JourneyInput.Branch.bEnabled || JourneyInput.Branch.Stage==FRogueJourneyInput::FBranch::EStage::Complete) &&
             (!Detour || DetourStep==EDetour::Finished) &&
             (!WantedRoute || (int32(Player->GetRoute())==WantedRoute && Player->GetAdvance()==(RankB?2:1))) && (!BossOnly || !Player->GetGoldSpent());
         FinishRoomInput(Won,Won?TEXT("three-regions-three-wedges-core-victory"):TEXT("incomplete core victory"));
@@ -361,7 +369,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     }
     if (FullRun && InputFloor != 0 && (Floor != InputFloor || Mode->IsRunOver()))
     {
-        if (!bInputBossChest || Phase != 4 || Bought != (BossOnly ? InputFloor - 1 : (InputFloor - 1) * 4 + 3 + int32(Detour)))
+        if (!bInputBossChest || Phase != 4 || Bought != (BossOnly ? InputFloor - 1 : (InputFloor - 1) * 4 + 3 + ExtraChests))
         {
             FinishRoomInput(false, TEXT("unexpected floor transition")); return;
         }
@@ -401,6 +409,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
             if (Room.bMainRoute && Room.Type == ERogueliteRoomType::Combat && Room.State == ERogueliteRoomState::Unvisited) { Destination = Room.Id; break; }
         if (Detour && DetourStep == EDetour::ToBattle) Destination = DetourBattle;
         if (Detour && DetourStep == EDetour::ToMain) Destination = DetourMain;
+        if (JourneyInput.Branch.Stage == FRogueJourneyInput::FBranch::EStage::Elite) Destination = 6;
         if (FullRun && Destination == INDEX_NONE && Dungeon->IsBossUnlocked())
             for (const auto& Room : Dungeon->GetRooms())
                 if (Room.Type == ERogueliteRoomType::Boss && !Room.bRewardGranted) { Destination = Room.Id; break; }

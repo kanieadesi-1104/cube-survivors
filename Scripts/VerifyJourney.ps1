@@ -77,9 +77,9 @@ if ($Rendered) {
     $result['RequestedResolution']="${Width}x$Height"
     $result['LowQuality']=[bool]$LowQuality
     $result['Images']=@(Get-ChildItem -LiteralPath (Join-Path $out ($name+'-Images')) -Filter '*.png' -File -ErrorAction SilentlyContinue | ForEach-Object Name)
-    $required=@('title','camp','chest-rise','chest-prompt','chest-open','route-choice','advance-choice','guardian-chest','map-pin','map-trail','first-region-complete','returned-camp')
+    $required=@('title','camp','chest-rise','chest-prompt','chest-open','route-choice','advance-choice','guardian-chest','map-pin','map-trail','first-region-complete','returned-camp','practice-index','practice-boss','practice-reset')
     if ($Ending) {
-        $required+=@('second-chapter','third-chapter','axis-launch','locked-1','locked-2','locked-3','ending-axis','ending-silence','ending-mill','ending-bridges','ending-helm','ending-chart','victory','credits','route-book')
+        $required+=@('second-chapter','third-chapter','axis-launch','locked-1','locked-2','locked-3','ending-axis','ending-silence','ending-mill','ending-bridges','ending-helm','ending-chart','victory','credits','route-book','practice-wedge','practice-response','practice-ring')
     } else { $required+=@('last-hit','rescue-hook','rescue-lift','defeat') }
     $missing=@($required | Where-Object { "$_.png" -notin $result.Images })
     if ($missing.Count) {

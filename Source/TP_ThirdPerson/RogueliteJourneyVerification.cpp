@@ -163,7 +163,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             Check((Journey->Profile.Stories&1u)!=0 && Journey->Profile.Blueprints!=0 && !Journey->Profile.Saved.Exists(),
                 TEXT("return preserves stone wedge and free blueprint without a stale checkpoint"));
             if (ReloadStage==1) { PC->DepartCamp(); Next(40,1); }
-            else { Shot(TEXT("returned-camp")); Next(99,1); }
+            else { Shot(TEXT("returned-camp")); Next(101,.72); }
             break;
         }
         Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Main,TEXT("normal title entry"));
@@ -415,7 +415,119 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
             DefeatLoggedOnce(*Journey),TEXT("rescue restores the pawn and leaves the ledger alone"));
         Shot(TEXT("defeat")); Next(42,.64); break;
     case 42:
-        ReloadStage=2; PC->ReturnToCamp(); Next(98); break;
+    {
+        PC->FocusPage(4);
+        TapJourney(EKeys::Enter);
+        Check(PC->Page && PC->Page->Title==TEXT("档案馆"),TEXT("the result opens this profile's archive"));
+        TapJourney(EKeys::Enter);
+        const int32 Index=int32(bEnding?ERogueliteEnemyType::ZeroCore:ERogueliteEnemyType::Guard);
+        Check(PC->Page && PC->Page->Title==TEXT("生物与机关") && PC->Page->Items.IsValidIndex(Index) &&
+            PC->Page->Items[Index].bEnabled,TEXT("a previously fought guardian unlocks its practice entry"));
+        if (!PC->Page || !PC->Page->Items.IsValidIndex(Index) || !PC->Page->Items[Index].bEnabled)
+        { Next(99); break; }
+        PC->FocusPage(Index);
+        Shot(TEXT("practice-index")); Next(104,.37);break;
+    }
+    case 104:
+        ReloadStage=2; TapJourney(EKeys::Enter); Next(98); break;
+    case 101:
+    {
+        auto* Partner=Journey->PracticeTarget.Get();
+        Check(Mode->IsInCamp() && PC->IsGameplayInputAllowed() && Partner && Partner->IsSpeciesPreview() &&
+            Partner->IsTrainingDummy() && Partner->GetEnemyType()==(bEnding?ERogueliteEnemyType::ZeroCore:ERogueliteEnemyType::Guard) &&
+            !Partner->GetPracticePrompt().IsEmpty(),TEXT("archive choice survives travel and shows a safe boss rehearsal"));
+        if (!Partner) { Next(99); break; }
+        FrozenTime=Hero->GetHealth()+Hero->GetShield();
+        RoomId=Journey->Profile.Points;
+        Locks=Journey->Profile.History.Num();
+        Shot(TEXT("practice-boss"));
+        Next(102,2.32); break;
+    }
+    case 102:
+    {
+        Check(FMath::IsNearlyEqual(FrozenTime,double(Hero->GetHealth()+Hero->GetShield()),.001) &&
+            Hero->GetGold()==0 && Hero->GetExperience()==0 && Mode->GetKillCount()==0 &&
+            Journey->Profile.History.Num()==Locks && Journey->Profile.Points==RoomId,
+            TEXT("a complete boss telegraph costs no shield or health and awards no progression"));
+        Next(bEnding?105:110); break;
+    }
+    case 105:
+    {
+        ARogueliteEnemy* Mark=nullptr;
+        for (TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It)
+            if (It->IsDevice() && It->IsTrainingDummy() && It->CanTakeCombatHit() &&
+                It->GetOwner()==Journey->PracticeTarget.Get()) { Mark=*It;break; }
+        if (!Mark && Now-ReadyAt<14.) break;
+        Check(Mark && Journey->PracticeTarget.IsValid() && Journey->PracticeTarget->GetPracticePrompt().Contains(TEXT("楔")),
+            TEXT("practice core generates a hittable wedge and describes the live difference"));
+        if (!Mark) { Next(110);break; }
+        Shot(TEXT("practice-wedge"));
+        Before=Mark->GetActorLocation();
+        Next(106,.45); break;
+    }
+    case 106:
+    {
+        Place(*Hero,FVector(Before.X-163,Before.Y,0));
+        Hero->SetActorRotation(FRotator::ZeroRotator);
+        PC->SetControlRotation(Hero->ViewRotationTo(Before));
+        Next(107,.33);break;
+    }
+    case 107:
+        PC->SetControlRotation(Hero->ViewRotationTo(Before));
+        Key(*PC,EKeys::LeftMouseButton,true);
+        Next(108,.45);break;
+    case 108:
+    {
+        Key(*PC,EKeys::LeftMouseButton,false);
+        auto* Partner=Journey->PracticeTarget.Get();
+        Check(Partner && Partner->GetLockedWedges()==1 && Partner->GetBossPhase()==2 && Partner->HasPracticeSuccess() &&
+            !Journey->Profile.Saved.Exists() && Journey->Profile.Wins==1 && Hero->GetExperience()==0,
+            TEXT("one weapon input advances the rehearsal to phase two without advancing the campaign"));
+        Shot(TEXT("practice-response")); Next(109,.64);break;
+    }
+    case 109:
+    {
+        RogueUI::Archive(*PC,false,0);
+        TapJourney(EKeys::Enter);
+        const int32 Index=int32(ERogueliteEnemyType::Stormcaller);
+        if (!PC->Page || !PC->Page->Items.IsValidIndex(Index) || !PC->Page->Items[Index].bEnabled)
+        { Check(false,TEXT("second guardian is available after victory")); Next(99); break; }
+        PC->FocusPage(Index);TapJourney(EKeys::Enter); Next(111,.64);break;
+    }
+    case 111:
+    {
+        const auto* Partner=Journey->PracticeTarget.Get();
+        const bool Ring=Partner && Partner->GetEnemyType()==ERogueliteEnemyType::Stormcaller &&
+            Partner->HasVisibleWarning() && Partner->GetPracticePrompt().Contains(TEXT("环弹"));
+        if (!Ring && Now-ReadyAt<15.) break;
+        Check(Ring,TEXT("the second guardian demonstrates a ring attack in the camp"));
+        if (Ring) Shot(TEXT("practice-ring"));
+        Next(110,1.8);break;
+    }
+    case 110:
+    {
+        Check(FMath::IsNearlyEqual(FrozenTime,double(Hero->GetHealth()+Hero->GetShield()),.001) &&
+            Journey->Profile.Points==RoomId && Mode->GetKillCount()==0,TEXT("rehearsal effects do not harm or reward the player"));
+        RogueUI::Archive(*PC,false,0);
+        TapJourney(EKeys::Enter);
+        PC->FocusPage(int32(ERogueliteEnemyType::Device));
+        TapJourney(EKeys::Enter);
+        Next(103,.45);break;
+    }
+    case 103:
+    {
+        int32 Dummies=0,Leftovers=0;
+        for(TActorIterator<ARogueliteEnemy> It(GetWorld());It;++It)
+        {
+            if (!It->IsTrainingDummy() || FVector::Dist2D(It->GetActorLocation(),ARogueliteCamp::Origin())>1800) continue;
+            if (It->IsSpeciesPreview() || It->IsDevice()) ++Leftovers;
+            else if (FMath::IsNearlyEqual(FMath::Abs(It->GetActorLocation().Y-ARogueliteCamp::Origin().Y),85.,1.)) ++Dummies;
+        }
+        Check(PC->IsGameplayInputAllowed() && !Journey->PracticeTarget.IsValid() && !Leftovers && Dummies==2 &&
+            Journey->Profile.History.Num()==Locks && Journey->Profile.Points==RoomId,
+            TEXT("restoring wooden targets removes the rehearsal and its devices without another transaction"));
+        Shot(TEXT("practice-reset"));Next(99,.57);break;
+    }
     case 80:
         TapJourney(EKeys::Enter);
         Place(*Hero,RogueRegion::ServicePoint(Dungeon->GetRooms()[4]));
@@ -487,7 +599,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     {
         if (!PC->Page || PC->GetMenuScreen()!=ERogueliteMenuScreen::Cinematic)
         { Check(false,TEXT("ending unexpectedly interrupted"));Next(99);break; }
-        static const float Cue[]={.062f,.191f,.314f,.507f,.766f,.915f};
+        static const float Cue[]={.062f,.191f,.314f,.507f,.766f,.948f};
         static const TCHAR* Name[]={TEXT("axis"),TEXT("silence"),TEXT("mill"),TEXT("bridges"),TEXT("helm"),TEXT("chart")};
         if (Locks>=3 && Locks<9 && PC->Page->SceneProgress>=Cue[Locks-3])
         {

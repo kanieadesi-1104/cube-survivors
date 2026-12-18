@@ -419,6 +419,8 @@ void ARogueliteDungeonVerification::Combat()
         };
         auto InWarning = [&](const FVector& At)
         {
+            if (DefensiveInput && Target->IsGuard() && PC->LineOfSightTo(Target))
+                return Target->IsVisibleHazardAt(At);
             if (!Target->IsTelegraphing()) return false;
             const FVector Delta = At - EnemyAt;
             if (Target->IsGuard() && Target->IsCleaveTelegraph())
@@ -962,6 +964,7 @@ void ARogueliteDungeonVerification::Tick(float DeltaSeconds)
         JourneyInput.bPad = FParse::Param(FCommandLine::Get(), TEXT("padinput"));
         JourneyInput.bEnabled = JourneyInput.bPad || FParse::Param(FCommandLine::Get(), TEXT("journeyinput"));
         JourneyInput.bGunner = FParse::Param(FCommandLine::Get(), TEXT("gunner"));
+        JourneyInput.Branch.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("branchinput"));
     }
     PC = Cast<ARoguelitePlayerController>(UGameplayStatics::GetPlayerController(this, 0));
     Player = PC ? Cast<ARoguelitePlayerCharacter>(PC->GetPawn()) : nullptr;

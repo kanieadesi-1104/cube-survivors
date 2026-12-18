@@ -79,12 +79,55 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
         bRecoveringShield = true;
     if (Player->GetShield() >= FMath::Min(3.f, Player->GetMaxShield())) bRecoveringShield = false;
     FVector Escape = FVector::ZeroVector;
-    bool Urgent = false;
+    bool Urgent = false, Inside = false, Approaching = false, HoldEdge = false;
+    const ARogueliteEnemy* Guard = nullptr;
     TArray<FVector, TInlineAllocator<16>> VisibleFoes;
     for (const auto& Foe : Room.Enemies)
     {
-        if (!Foe.IsValid() || !Foe->IsAlive() || !PC->LineOfSightTo(Foe.Get())) continue;
-        VisibleFoes.Add(Foe->GetActorLocation());
+        if (!Foe.IsValid() || !Foe->IsAlive()) continue;
+        const bool Visible = PC->LineOfSightTo(Foe.Get());
+        const bool GuardSignal = Foe->IsGuard() && (Foe->HasVisibleWarning() || Foe->HasActiveHazard());
+        if (!Visible)
+        {
+            // A marked landing can be at the player's feet while the boss
+            // itself is behind cover. Follow only an unobstructed marker.
+            if (!GuardSignal || FVector::DistSquared2D(Here, Foe->GetWarningLocation()) > FMath::Square(420.)) continue;
+            const FCollisionObjectQueryParams Geometry(ECC_WorldStatic);
+            const FCollisionQueryParams Sight(SCENE_QUERY_STAT(BossWarningSight), false, Player);
+            if (GetWorld()->LineTraceTestByObjectType(Here, Foe->GetWarningLocation(), Geometry, Sight)) continue;
+        }
+        else VisibleFoes.Add(Foe->GetActorLocation());
+        if (GuardSignal)
+        {
+            // Guards mix targeted circles, lanes, moving fronts, fans and
+            // volleys. Their species' ranged flag cannot describe the area.
+            Guard = Foe.Get();
+            Inside = Guard->IsVisibleHazardAt(Here);
+            const FVector Next = Here + Player->GetVelocity().GetClampedToMaxSize2D(690.) * .18;
+            Approaching = !Inside && Guard->IsVisibleHazardAt(Next);
+            const FVector Toward = (Target.GetActorLocation() - Here).GetSafeNormal2D();
+            const bool Closing = !Gunner && Distance > Player->GetSwordRange() - 6.f && !bRecoveringShield;
+            HoldEdge = !Inside && !Approaching && Closing && Guard->IsVisibleHazardAt(Here + Toward * 110.);
+            if (Inside || Approaching)
+            {
+                FVector Away = (Here - Guard->GetWarningLocation()).GetSafeNormal2D();
+                if (Away.IsNearlyZero()) Away = Player->GetVelocity().GetSafeNormal2D();
+                if (Away.IsNearlyZero()) Away = (Here - Guard->GetActorLocation()).GetSafeNormal2D();
+                if (Away.IsNearlyZero()) Away = Player->GetActorRightVector();
+                Escape += Away * 2.;
+                Urgent |= Inside && (Guard->HasActiveHazard() || Guard->GetAttackProgress() >= .62f);
+            }
+            if (Now >= NextGuardLog && (Inside || Approaching || HoldEdge || bRecoveringShield))
+            {
+                NextGuardLog = Now + .55;
+                UE_LOG(LogTemp, Display, TEXT("ROOMINPUT_BOSS_EVADE floor=%d phase=%d label=%s windup=%.2f active=%d inside=%d approaching=%d edge=%d urgent=%d distance=%.0f marker=%s player=%s stamina=%.1f dashing=%d dash_keys=%d dashes=%d"),
+                    Dungeon->GetFloorNumber(), Guard->GetBossPhase(), *Guard->GetAttackWarning(), Guard->GetAttackProgress(),
+                    Guard->HasActiveHazard(), Inside, Approaching, HoldEdge, Urgent,
+                    FVector::Dist2D(Here, Guard->GetWarningLocation()), *Guard->GetWarningLocation().ToCompactString(),
+                    *Here.ToCompactString(), Player->GetStamina(), Player->IsDashing(), DashKeys, Player->GetCompletedDashCount());
+            }
+            continue;
+        }
         if (!Foe->IsTelegraphing()) continue;
         // A lone shooter's visible windup is an opportunity to close the gap.
         // Its fired projectile still requests a sidestep below when it approaches.
@@ -152,13 +195,23 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
             Escape += (Target.GetActorLocation() - Here).GetSafeNormal2D() * 1.25;
         Urgent |= Arrival <= .23;
     }
-    if (bRecoveringShield && !CounterCharge && Distance < 780 && PC->LineOfSightTo(&Target))
+    if (bRecoveringShield && !CounterCharge && !Inside && !Approaching &&
+        Distance < 780 && PC->LineOfSightTo(&Target))
         Escape += (Here - Target.GetActorLocation()).GetSafeNormal2D();
+    if (HoldEdge && Escape.IsNearlyZero())
+    {
+        // Already out of danger. Do not turn and walk back across the
+        // boundary while the warning or travelling impact is still live.
+        Key(EKeys::LeftMouseButton, false);
+        Move(FVector::ZeroVector);
+        EvadeThrough = Now;
+        return true;
+    }
     if (Escape.IsNearlyZero() && (CounterCharge || Now >= EvadeThrough)) return false;
     if (!Escape.IsNearlyZero())
     {
         const FVector Desired = Escape.GetSafeNormal2D();
-        float BestScore = -MAX_flt;
+        double BestScore = -MAX_dbl;
         FVector Best = FVector::ZeroVector;
         FCollisionObjectQueryParams Geometry(ECC_WorldStatic);
         FCollisionQueryParams Query(SCENE_QUERY_STAT(DefenseWalk), false, Player);
@@ -171,7 +224,16 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
                 FMath::Abs(End.Y - Room.Center.Y) > Room.HalfExtent.Y - 80) continue;
             FHitResult Wall;
             if (GetWorld()->SweepSingleByObjectType(Wall, Start, End, FQuat::Identity, Geometry, FCollisionShape::MakeSphere(32), Query)) continue;
-            float Score = FVector::DotProduct(Dir, Desired) + .3f * FVector::DotProduct(Dir, EvasionDirection);
+            double Score = FVector::DotProduct(Dir, Desired) + .3 * FVector::DotProduct(Dir, EvasionDirection);
+            if (Guard)
+            {
+                // Prefer the earliest exit, and make sure the next walk
+                // step and a complete dodge both land outside the marker.
+                if (Guard->IsVisibleHazardAt(Here + Dir * 90.)) Score -= 1.3;
+                if (Guard->IsVisibleHazardAt(Here + Dir * 175.)) Score -= 2.2;
+                if (Guard->IsVisibleHazardAt(Here + Dir * 270.)) Score -= 4.0;
+                if (Guard->IsVisibleHazardAt(Here + Dir * 340.)) Score -= 2.0;
+            }
             for (const FVector& Foe : VisibleFoes)
                 if (FVector::DistSquared2D(End, Foe) < FMath::Square(130.f))
                     Score -= 1;
@@ -185,9 +247,16 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
     Move(EvasionDirection);
     // A dash uses the previous movement input. Turn first and spend stamina
     // once facing the chosen escape direction near the end of the warning.
-    if (Urgent && !Player->IsDashing() && Player->GetStamina() >= 50 &&
+    const bool CanCancel = !Player->IsSwordSwinging() || (Player->GetSwordCyclePhase() >= Player->ActiveEnd &&
+        (!Player->IsForm(0, 1) || Player->Combat.Strike.bReturn));
+    if (Urgent && CanCancel && !Player->IsDashing() && Player->GetStamina() >= Player->GetRouteDashCost() &&
         FVector::DotProduct(Player->GetLastMovementInputVector().GetSafeNormal2D(), EvasionDirection) > .80)
         Pulse(EKeys::LeftShift);
+    if ((Inside || Approaching) && (!Gunner || Urgent))
+    {
+        Key(EKeys::LeftMouseButton, false);
+        return true;
+    }
     const float Windup = Player->GetWeaponIndex() == 1 ? .02f : .2f;
     const FVector StrikeAt = Here + Player->GetVelocity() * Windup;
     const bool InReach = Distance < (Gunner ? 740.f : Player->GetSwordRange() - 4) &&

@@ -15,6 +15,23 @@ struct FRogueJourneyInput
         Finale, Credits, Results, ReturnToCamp
     };
 
+    // Optional second loop. Keep observations separate from the existing
+    // detour through the first branch and all ordinary campaign counters.
+    struct FBranch
+    {
+        enum class EStage : uint8
+        {
+            Before, Elite, Mark, VerifyMark, Station, VerifyHeal, Shop, Receipt,
+            ReturnToEvent, ReturnToStation, VerifyStock, Leave, Complete
+        };
+        EStage Stage = EStage::Before;
+        bool bEnabled = false, bFought = false, bHeal = false;
+        int32 InitialChests = 0, Relic = INDEX_NONE, Circuit = INDEX_NONE, Rank = 0;
+        int32 BeforeEvent = 0, Spent = 0, Price = 0;
+        float Health = 0;
+        double Since = 0;
+    } Branch;
+
     EStep Step = EStep::FirstRun;
     bool bEnabled = false, bPad = false, bGunner = false, bInvalid = false;
     bool bSetup = false, bSettings = false, bCamp = false, bPractice = false, bDeparted = false;
