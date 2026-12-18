@@ -1,4 +1,5 @@
 #include "RoguelitePresentation.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteMVP.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -32,6 +33,51 @@ namespace
     }
 }
 
+// Keep the same instanced groups when the player changes accessibility settings
+// mid-attack. The outline must stay dark even at the end of the wind-up.
+namespace RogueWarningArt
+{
+    const FLinearColor Border(.043f,.004f,.012f);
+    const FLinearColor Fill(1.f,.10f,.025f,.14f);
+    const FLinearColor Edge(1.f,.27f,.04f);
+    const FLinearColor Guide(1.f,.66f,.24f);
+    const FLinearColor Spawn(.79f,.05f,1.f);
+    const FLinearColor Pillar(1.f,.67f,1.f);
+    const FLinearColor Ward(1.f,.85f,.08f);
+    const FLinearColor Repair(.1f,1.f,.8f);
+    const FLinearColor Advance(.7f,.8f,1.f);
+
+    int32 Priority(const FLinearColor& Key)
+    {
+        if (Key == Fill) return 12;
+        if (Key == Border) return 13;
+        if (Key == Edge || Key == Spawn) return 14;
+        return 15;
+    }
+
+    void Paint(UMaterialInstanceDynamic* Material, const FLinearColor& Key,
+        const RogueEnemySignals::FStyle& Style, float Progress)
+    {
+        const float Finish = Style.bLowFlash ? 0.f : FMath::SmoothStep(.35f, 1.f, Progress);
+        FLinearColor Color;
+        if (Key == Border) Color = Style.Border();
+        else if (Key == Guide) Color = Style.Direction();
+        else if (Key == Ward) Color = Style.Ward();
+        else if (Key == Repair) Color = Style.Repair();
+        else if (Key == Advance) Color = Style.Direction();
+        else if (Key == Spawn) Color = Style.Palette == 0 ? Spawn : Style.Ward();
+        else if (Key == Pillar) Color = Style.Palette == 0 ? Pillar : Style.Direction();
+        else if (Key == Fill)
+        {
+            Color = Style.Threat();
+            Color.A = (Style.HighContrast() ? .16f : .105f) + .055f * Finish;
+        }
+        else Color = FMath::Lerp(Style.Threat(),Style.Direction(),.21f * Finish);
+        Material->SetVectorParameterValue(TEXT("Tint"), Color);
+        Material->SetScalarParameterValue(TEXT("Opacity"), Color.A);
+    }
+}
+
 ARoguelitePresentation::ARoguelitePresentation()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -45,6 +91,31 @@ float ARoguelitePresentation::GetProgress() const
 {
     return FMath::Clamp(Age / FMath::Max(Lifetime, 0.001f), 0.0f, 1.0f);
 }
+
+#if !UE_BUILD_SHIPPING
+void ARoguelitePresentation::AppendDangerEdgeSamples(TArray<FVector>& Points) const
+{
+    // Observe the actual outer ink in actor space, including a tracking
+    // warning's latest yaw. Do not count support symbols and spawn rings.
+    if (!bTelegraph || IsHidden() || IsActorBeingDestroyed()) return;
+    const int32 Group = Palette.IndexOfByKey(RogueWarningArt::Edge);
+    if (!Pieces.IsValidIndex(Group) || !Pieces[Group]->IsVisible()) return;
+    auto* Rail = Pieces[Group].Get();
+    const int32 Count = Rail->GetInstanceCount();
+    const int32 Step = FMath::Max(1,FMath::DivideAndRoundUp(Count,16));
+    for (int32 I=0; I<Count; ++I)
+    {
+        FTransform Segment;
+        if (!Rail->GetInstanceTransform(I,Segment,true)) continue;
+        if (I%Step == 0) Points.Add(Segment.GetLocation());
+        if (Segment.GetScale3D().X >= 2.5)
+        {
+            Points.Add(Segment.TransformPosition({-33,0,0}));
+            Points.Add(Segment.TransformPosition({33,0,0}));
+        }
+    }
+}
+#endif
 
 int32 ARoguelitePresentation::GetVisiblePieceCount() const
 {
@@ -86,8 +157,16 @@ void ARoguelitePresentation::AddPiece(const FVector& Location, const FVector& Sc
         Group->SetCastShadow(false);
         Group->SetReceivesDecals(false);
         UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(Material, this);
-        Dynamic->SetVectorParameterValue(TEXT("Tint"), Color);
-        Dynamic->SetScalarParameterValue(TEXT("Opacity"), Color.A);
+        if (bTelegraph)
+        {
+            Group->SetTranslucentSortPriority(RogueWarningArt::Priority(Color));
+            RogueWarningArt::Paint(Dynamic,Color,RogueEnemySignals::Read(GetWorld()),0.f);
+        }
+        else
+        {
+            Dynamic->SetVectorParameterValue(TEXT("Tint"), Color);
+            Dynamic->SetScalarParameterValue(TEXT("Opacity"), Color.A);
+        }
         Group->SetMaterial(0, Dynamic);
         Group->RegisterComponent();
         GroupIndex = Pieces.Add(Group);
@@ -133,21 +212,35 @@ void ARoguelitePresentation::AddArc(float Radius, float FromAngle, float ToAngle
 }
 
 ARoguelitePresentation* ARoguelitePresentation::ChargeLane(UWorld* World, const FVector& Ground, const FVector& Direction,
-    float Travel, float ContactRadius, float ForwardLimit, float Duration)
+    float Travel, float ContactRadius, float ForwardLimit, float Duration, bool bProjectile)
 {
     ARoguelitePresentation* Effect = NewEffect(World, Ground + FVector(0, 0, 3));
     if (!Effect) return nullptr;
     Effect->SetActorRotation(Direction.Rotation());
     Effect->Lifetime = Duration;
     Effect->bTelegraph = true;
-    const FLinearColor Edge(1.f, .27f, .04f, 1.f);
-    const FLinearColor Fill(1.f, .10f, .025f, .16f);
-    const FLinearColor Border(.052f, .003f, .009f, 1.f);
-    auto Rail = [&](const FVector& A, const FVector& B)
+    using namespace RogueWarningArt;
+    const bool bStrong = RogueEnemySignals::Read(World).HighContrast();
+    auto Rail = [&](const FVector& A, const FVector& B, bool bArrow = false)
     {
-        Effect->AddLine(A - FVector::UpVector, B - FVector::UpVector, 12, Border);
-        Effect->AddLine(A, B, 4, Edge);
+        Effect->AddLine(A - FVector::UpVector, B - FVector::UpVector, bStrong ? 18.f : 13.f, Border);
+        Effect->AddLine(A, B, bStrong ? 7.f : 5.f, bArrow ? Guide : Edge);
     };
+    if (bProjectile)
+    {
+        // A line is a future projectile path. It leaves the gaps between
+        // volley rays clear, unlike the filled footprint of a charging body.
+        const float Distance = FMath::Min(Travel,ForwardLimit);
+        Rail(FVector(0,0,1),FVector(Distance,0,1));
+        if (Distance > 145.f)
+            for (float Fraction : {.45f,.83f})
+            {
+                const FVector Tip(Distance*Fraction,0,1);
+                Rail(Tip-FVector(29,ContactRadius,0),Tip,true);
+                Rail(Tip-FVector(29,-ContactRadius,0),Tip,true);
+            }
+        return Effect;
+    }
     // Horizontal strips make the two round caps and stop on the near side of a wall.
     const int32 Strips = 24;
     const float Width = 2 * ContactRadius / Strips;
@@ -167,25 +260,21 @@ ARoguelitePresentation* ARoguelitePresentation::ChargeLane(UWorld* World, const 
         PriorA = A; PriorB = B;
     }
     // Keep directional marks wholly inside the clipped contact capsule.
-    if (Travel >= 145 && ContactRadius >= 76 && Travel <= ForwardLimit)
+    if (Travel >= 145 && ContactRadius >= 22 && Travel <= ForwardLimit)
     {
+        const float HalfWidth = FMath::Min(43.f,ContactRadius*.56f);
         for (float Fraction : {.39f, .75f})
         {
             const FVector Tip(Travel * Fraction,0,1);
-            Rail(Tip - FVector(34,43,0),Tip);
-            Rail(Tip - FVector(34,-43,0),Tip);
+            Rail(Tip - FVector(34,HalfWidth,0),Tip,true);
+            Rail(Tip - FVector(34,-HalfWidth,0),Tip,true);
         }
-    }
-    if (Effect->Pieces.Num() >= 2)
-    {
-        Effect->Pieces[0]->SetTranslucentSortPriority(1);
-        Effect->Pieces[1]->SetTranslucentSortPriority(2);
     }
     return Effect;
 }
 
 ARoguelitePresentation* ARoguelitePresentation::Telegraph(UWorld* World, const FVector& Ground, const FVector& Direction,
-    float Radius, float HalfAngle, float Duration)
+    float Radius, float HalfAngle, float Duration, RogueEnemySignals::EMarker Marker)
 {
     ARoguelitePresentation* Effect = NewEffect(World, Ground + FVector(0, 0, 3));
     if (!Effect) return nullptr;
@@ -195,19 +284,51 @@ ARoguelitePresentation* ARoguelitePresentation::Telegraph(UWorld* World, const F
     const bool Circle = HalfAngle >= 179;
     HalfAngle = Circle ? 180.0f : FMath::Clamp(HalfAngle, 5.0f, 178.0f);
     const float Heading = Direction.IsNearlyZero() ? 0.0f : Direction.Rotation().Yaw;
-    const FLinearColor Edge(1.0f, 0.24f, 0.07f, 1.f);
-    const FLinearColor Border(.052f, .003f, .009f, 1.f);
-    const FLinearColor Fill(1.0f, 0.07f, 0.025f, 0.13f);
-    const FLinearColor Core(1.0f, 0.66f, 0.24f, 0.80f);
+    using namespace RogueWarningArt;
+    const bool bStrong = RogueEnemySignals::Read(World).HighContrast();
     const float Start = Heading - HalfAngle, End = Heading + HalfAngle;
-    // Separate the bright line from sunlit ground without moving its center.
-    Effect->AddArc(Radius, Start, End, 12.f, Border, 0);
-    Effect->AddArc(Radius, Start, End, 4.5f, Edge, 1);
-    if (Effect->Pieces.Num() >= 2)
+    using EMarker = RogueEnemySignals::EMarker;
+    if (Marker != EMarker::Strike)
     {
-        Effect->Pieces[0]->SetTranslucentSortPriority(1);
-        Effect->Pieces[1]->SetTranslucentSortPriority(2);
+        // No damaging footprint. Leave the ground empty under a broken ring.
+        const FLinearColor Ink = Marker == EMarker::Repair ? Repair : Marker == EMarker::Advance ? Advance : Ward;
+        for (int32 I=0; I<8; ++I)
+        {
+            const float Angle = 45.f * I;
+            Effect->AddArc(Radius,Angle,Angle+27.f,bStrong ? 17.f : 13.f,Border,0.f);
+            Effect->AddArc(Radius,Angle,Angle+27.f,bStrong ? 7.f : 5.f,Ink,1.f);
+        }
+        const FVector D = Radial(Heading) * Radius;
+        const FVector R(-D.Y,D.X,0);
+        auto Draw = [&](FVector A, FVector B)
+        {
+            Effect->AddLine(A,B,bStrong ? 19.f : 15.f,Border);
+            Effect->AddLine(A+FVector::UpVector,B+FVector::UpVector,bStrong ? 9.f : 6.f,Ink);
+        };
+        if (Marker == EMarker::Repair)
+        {
+            Draw(FVector(-.53f*Radius,0,0),FVector(.53f*Radius,0,0));
+            Draw(FVector(0,-.53f*Radius,0),FVector(0,.53f*Radius,0));
+        }
+        else if (Marker == EMarker::Advance)
+        {
+            for (float Offset : {-.03f,.48f})
+                for (float Sign : {-1.f,1.f})
+                    Draw(D*(Offset-.37f)+R*(.45f*Sign),D*Offset);
+        }
+        else
+        {
+            for (float Sign : {-1.f,1.f})
+            {
+                Draw(D*.46f,R*(Sign*.44f));
+                Draw(R*(Sign*.44f),-D*.46f);
+            }
+        }
+        return Effect;
     }
+    // Separate the bright line from sunlit ground without moving its center.
+    Effect->AddArc(Radius, Start, End, bStrong ? 18.f : 13.f, Border, 0);
+    Effect->AddArc(Radius, Start, End, bStrong ? 7.f : 5.f, Edge, 1);
     for (int32 Ring = 1; Ring <= 5; ++Ring)
         Effect->AddArc(Radius * (Ring - 0.5f) / 5, Start, End, Radius / 5.1f, Fill, 0);
     if (!Circle)
@@ -215,11 +336,24 @@ ARoguelitePresentation* ARoguelitePresentation::Telegraph(UWorld* World, const F
         for (float Angle : {Start, End})
         {
             const FVector Tip = Radial(Angle) * Radius;
-            Effect->AddLine(FVector::ZeroVector, Tip, 12.f, Border);
-            Effect->AddLine(FVector::UpVector, Tip + FVector::UpVector, 4.f, Edge);
+            Effect->AddLine(FVector::ZeroVector, Tip, bStrong ? 18.f : 13.f, Border);
+            Effect->AddLine(FVector::UpVector, Tip + FVector::UpVector, bStrong ? 7.f : 5.f, Edge);
         }
     }
-    Effect->AddArc(20, 0, 360, 3.5f, Core, 2);
+    if (Radius >= 85.f)
+    {
+        // Short inward ticks distinguish the dangerous side of the arc even
+        // with the target hidden behind another character.
+        const int32 Ticks = Circle ? 8 : HalfAngle >= 45 ? 3 : 1;
+        for (int32 I=0; I<Ticks; ++I)
+        {
+            const FVector D = Radial(Start + 2.f*HalfAngle*(I+.5f)/Ticks);
+            const FVector A = D*(Radius-30.f), B = D*(Radius-8.f);
+            Effect->AddLine(A,B,bStrong ? 16.f : 12.f,Border);
+            Effect->AddLine(A+FVector::UpVector,B+FVector::UpVector,bStrong ? 6.f : 4.f,Guide);
+        }
+    }
+    Effect->AddArc(20, 0, 360, 3.5f, Guide, 2);
     return Effect;
 }
 
@@ -231,28 +365,43 @@ ARoguelitePresentation* ARoguelitePresentation::AirStrikeMark(UWorld* World, con
     const FVector Along = Incoming.GetSafeNormal2D();
     const FVector Side(-Along.Y, Along.X, 0);
     const FVector Up(0,0,5);
-    const FLinearColor Ink = bShot ? FLinearColor(.65f,.38f,1.85f) : FLinearColor(1.9f,.70f,.15f);
+    const bool bStrong = RogueEnemySignals::Read(World).HighContrast();
+    auto Arrow = [&](const FVector& A, const FVector& B)
+    {
+        Effect->AddLine(A-FVector::UpVector,B-FVector::UpVector,bStrong ? 16.f : 12.f,RogueWarningArt::Border,2.f);
+        Effect->AddLine(A,B,bStrong ? 7.f : 5.f,RogueWarningArt::Guide,2.f);
+    };
     // Converging chevrons show which side the committed attack comes from.
     for (float Distance : { Radius + 42.f, Radius + 85.f })
     {
         const FVector Tip = Up - Along * Distance;
         for (int32 Sign : {-1,1})
-            Effect->AddLine(Tip - Along*22.f + Side*(18.f*Sign),Tip,5.f,Ink,2.f);
+            Arrow(Tip - Along*22.f + Side*(18.f*Sign),Tip);
     }
     if (bShot)
         for (int32 Sign : {-1,1})
-            Effect->AddLine(Up + Side*(Radius*.45f*Sign),Up + Side*(Radius*1.2f*Sign),4.5f,Ink,2.f);
+            Arrow(Up + Side*(Radius*.45f*Sign),Up + Side*(Radius*1.2f*Sign));
     return Effect;
 }
 
 void ARoguelitePresentation::SweepTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Radius,
-    float FromAngle, float ToAngle, bool Empowered)
+    float FromAngle, float ToAngle, bool Empowered, bool bHostile)
 {
     ARoguelitePresentation* Effect = NewEffect(World, Center);
     if (!Effect) return;
     Effect->Lifetime = Empowered ? 0.24f : 0.16f;
     Radius = FMath::Clamp(Radius, 20.0f, 1000.0f);
     const float Heading = Direction.IsNearlyZero() ? 0.0f : Direction.Rotation().Yaw;
+    if (bHostile)
+    {
+        const auto Style = RogueEnemySignals::Read(World);
+        auto Body = Style.Threat();
+        Body.A = Style.bLowFlash ? .13f : .26f;
+        Effect->AddArc(Radius, Heading+FromAngle, Heading+ToAngle, 15.f, Body);
+        Effect->AddArc(Radius, Heading+FromAngle, Heading+ToAngle, Style.HighContrast() ? 6.f : 4.f,
+            Style.Flash(Style.Threat()),.8f);
+        return;
+    }
     const FLinearColor Glow = Empowered ? FLinearColor(0.25f, 0.85f, 1.0f, 0.24f) : FLinearColor(0.25f, 0.78f, 1.0f, 0.19f);
     const FLinearColor Edge = Empowered ? FLinearColor(0.80f, 1.0f, 1.0f, 0.90f) : FLinearColor(0.67f, 0.93f, 1.0f, 0.78f);
     Effect->AddArc(Radius, Heading + FromAngle, Heading + ToAngle, Empowered ? 13.0f : 8.0f, Glow);
@@ -272,13 +421,15 @@ void ARoguelitePresentation::Impact(UWorld* World, const FVector& Location, cons
 {
     ARoguelitePresentation* Effect = NewEffect(World, Location);
     if (!Effect) return;
-    Effect->Lifetime = Lethal ? 0.42f : 0.24f;
+    const bool bLowFlash = RogueEnemySignals::Read(World).bLowFlash;
+    Effect->Lifetime = Lethal ? .32f : .18f;
     Effect->bBurst = true;
     FRandomStream Random(Effect->GetUniqueID());
     const FVector Facing = Direction.IsNearlyZero() ? FVector::ForwardVector : Direction.GetSafeNormal();
-    const int32 Count = Lethal ? 12 : 7;
-    const FLinearColor Spark = Lethal ? FLinearColor(0.48f, 1.0f, 0.75f, 0.9f) : FLinearColor(1.0f, 0.72f, 0.32f, 0.9f);
-    const FLinearColor Highlight(1.0f, 0.96f, 0.76f, 0.94f);
+    const int32 Count = bLowFlash ? (Lethal ? 6 : 3) : (Lethal ? 12 : 7);
+    const float Strength = bLowFlash ? .32f : .9f;
+    const FLinearColor Spark = Lethal ? FLinearColor(.48f,1.f,.75f,Strength) : FLinearColor(1.f,.72f,.32f,Strength);
+    const FLinearColor Highlight(1.f,.96f,.76f,Strength);
     for (int32 Index = 0; Index < Count; ++Index)
     {
         const FVector Outward = (Random.VRand() + Facing * 0.6f + FVector(0, 0, 0.35f)).GetSafeNormal();
@@ -286,7 +437,7 @@ void ARoguelitePresentation::Impact(UWorld* World, const FVector& Location, cons
         Effect->AddPiece(Outward * 5, FVector(Random.FRandRange(0.07f, 0.14f), 0.022f, 0.022f), Velocity.Rotation(),
             Index % 3 == 0 ? Highlight : Spark, Velocity, FVector(0, Random.FRandRange(-90, 90), 0));
     }
-    if (Lethal) Pulse(World, Location, 80, FLinearColor(0.25f, 0.95f, 0.68f, 0.45f));
+    if (Lethal && !bLowFlash) Pulse(World, Location, 80, FLinearColor(0.25f, 0.95f, 0.68f, 0.45f));
 }
 
 void ARoguelitePresentation::SpawnWarning(UWorld* World, const FVector& Ground, float Duration)
@@ -295,8 +446,9 @@ void ARoguelitePresentation::SpawnWarning(UWorld* World, const FVector& Ground, 
     if (!Effect) return;
     Effect->Lifetime = Duration;
     Effect->bTelegraph = true;
-    const FLinearColor Violet(.79f, .05f, 1.f, .98f);
-    const FLinearColor Light(1.f, .67f, 1.f, .96f);
+    const FLinearColor Violet = RogueWarningArt::Spawn;
+    const FLinearColor Light = RogueWarningArt::Pillar;
+    Effect->AddArc(108.f,0.f,360.f,23.f,RogueWarningArt::Border,0.f);
     Effect->AddArc(108.f, 0.f, 360.f, 14.f, Violet, 1.f);
     Effect->AddPiece(FVector(0,0,80), FVector(.14f,.14f,1.60f), FRotator::ZeroRotator, Light);
     for (int32 Corner = 0; Corner < 4; ++Corner)
@@ -323,15 +475,17 @@ void ARoguelitePresentation::Tick(float DeltaSeconds)
     Age += DeltaSeconds;
     if (Age >= Lifetime) { Destroy(); return; }
     const float Progress = GetProgress();
-    const float Fade = bTelegraph ? 0.65f + 0.35f * FMath::Square(FMath::Sin(Progress * PI * 2)) : FMath::Square(1 - Progress);
-    for (int32 Index = 0; Index < Materials.Num(); ++Index)
+    if (bTelegraph)
     {
-        Materials[Index]->SetScalarParameterValue(TEXT("Opacity"), Palette[Index].A * Fade);
-        if (bTelegraph)
-        {
-            const FLinearColor Hot = FMath::Lerp(Palette[Index], FLinearColor(1, 0.50f, 0.14f, Palette[Index].A), FMath::SmoothStep(0.55f, 1.0f, Progress) * 0.4f);
-            Materials[Index]->SetVectorParameterValue(TEXT("Tint"), Hot);
-        }
+        const auto Style = RogueEnemySignals::Read(GetWorld());
+        for (int32 Index = 0; Index < Materials.Num(); ++Index)
+            RogueWarningArt::Paint(Materials[Index],Palette[Index],Style,Progress);
+    }
+    else
+    {
+        const float Fade = FMath::Square(1 - Progress);
+        for (int32 Index = 0; Index < Materials.Num(); ++Index)
+            Materials[Index]->SetScalarParameterValue(TEXT("Opacity"), Palette[Index].A * Fade);
     }
     if (bPulse)
     {

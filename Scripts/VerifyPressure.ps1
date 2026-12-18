@@ -9,6 +9,8 @@ param(
     [ValidateRange(-1,15)][int]$Adapter = -1,
     [switch]$Capture,
     [switch]$LowQuality,
+    [Alias('PressurePalette')][ValidateRange(0,2)][int]$Palette,
+    [Alias('PressureLowFlash')][switch]$LowFlash,
     [ValidateSet('Project','Epic','High','Medium','Low','AA','Cascade','NoGI','NoIndirect',
         'NoReflections','NoShadows','NoPostFX','Full','Balanced')]
     [string]$RenderProfile = 'Project',
@@ -75,6 +77,15 @@ function Test-PressureRenderPlan($Plan,$Markers) {
             }
         }
     }
+    if ($null -ne $Plan.Signals) {
+        foreach ($signal in $Plan.Signals.GetEnumerator()) {
+            if ($null -eq $applied -or !$applied.Contains($signal.Key)) {
+                $differences += "$($signal.Key) not measured"
+            } elseif ($applied[$signal.Key] -ne $signal.Value) {
+                $differences += "$($signal.Key) expected $($signal.Value), measured $($applied[$signal.Key])"
+            }
+        }
+    }
     return [ordered]@{
         Valid=($differences.Count -eq 0)
         Coverage=if ($null -eq $applied) { 'LegacyCapture' } else { 'EffectiveCVars' }
@@ -87,6 +98,9 @@ if ($LowQuality) {
     $RenderProfile = 'Low'
 }
 $renderPlan = Get-PressureRenderPlan $RenderProfile
+$renderPlan['Signals'] = [ordered]@{}
+if ($PSBoundParameters.ContainsKey('Palette')) { $renderPlan.Signals['palette'] = $Palette }
+if ($LowFlash) { $renderPlan.Signals['lowflash'] = 1 }
 
 $root = Split-Path -Parent $PSScriptRoot
 if (!$Executable) {
@@ -268,7 +282,7 @@ $reportData = [ordered]@{
     Scheduling='Only grants and releases after CAPTURE, including attacks queued during warmup. Wait times use game seconds. Gate totals sum across enemies. The synthetic pool is excluded from authored attack points, but participates in damage and reachable projectile checks.'
     Trend='Time-matched first and last quarters capped at 20s each. UE GetActorCount includes level actor array slots awaiting collection. Growth alone does not prove a leak. Working set is polled twice a second. Screenshots only precede timing.'
     Actors='ActorDelta counts all level array slots. When present, live and stale entries, effects and hostile projectiles are sampled every 0.5s. The latter four CSV fields use -1 for unsampled frames. Null trends indicate no paired counts.'
-    Images='Three pre-timing viewport captures, at least 540 ms apart. Projected centres and static cover rays are logged with each image. Image completeness covers PNG count and size only. Judge readability from the frames.'
+    Images='Three pre-timing viewport captures, at least 540 ms apart. Projected centres and static cover rays are logged with each image. edge_samples, edge_screen and edge_clear count physical danger rail samples, projected ones and those with clear static terrain rays. Counts are diagnostic, not pixel visibility. Image completeness checks PNG count, size and any requested palette or low-flash telemetry. Judge readability from the frames.'
     Scenes=@()
 }
 $summary = Join-Path $folder 'Summary.json'
@@ -287,6 +301,8 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     )
     if ($Adapter -ge 0) { $arguments += "-graphicsadapter=$Adapter" }
     if ($Capture) { $arguments += '-pressurecapture' }
+    if ($renderPlan.Signals.Contains('palette')) { $arguments += "-pressurepalette=$Palette" }
+    if ($LowFlash) { $arguments += '-pressurelowflash' }
     if ($RenderProfile -eq 'Low') { $arguments += '-pressurelow' }
     if ($renderPlan.ExecCmds) { $arguments += ('-ExecCmds="' + $renderPlan.ExecCmds + '"') }
     Write-Host "Capturing $name with $RenderProfile"
@@ -330,7 +346,15 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     if ($Capture) {
         $imageComplete = $images.Count -eq 3 -and $telemetry.Images.Count -eq 3 -and
             !@($images | Where-Object { !(Test-PressureImage $_) }).Count
-        if (!$imageComplete) { Write-Warning "Incomplete 1080p PNG sequence for $name" }
+        foreach ($signal in $renderPlan.Signals.GetEnumerator()) {
+            foreach ($imageData in $telemetry.Images) {
+                if (!$imageData.Contains($signal.Key) -or $imageData[$signal.Key] -ne $signal.Value) {
+                    $imageComplete = $false
+                    Write-Warning "$name image $($imageData.index) did not report requested $($signal.Key)=$($signal.Value)"
+                }
+            }
+        }
+        if (!$imageComplete) { Write-Warning "Incomplete or inconsistent 1080p PNG sequence for $name" }
         $captured = $captured -and $imageComplete
     }
     $entry = [ordered]@{
@@ -351,6 +375,7 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
         ImagesComplete=$imageComplete
         ImageContents=$telemetry.Images
         UncoveredWarningFrames=@($telemetry.Images | Where-Object { $_.warnings_screen -gt $_.warnings_covered }).Count
+        UncoveredDangerEdgeFrames=@($telemetry.Images | Where-Object { $_.edge_clear -gt 0 }).Count
         FlyerInViewFrames=@($telemetry.Images | Where-Object { $_.flying_screen -gt 0 }).Count
         Mean60FPS=($captured -and $result.fps -ge 60)
         P95UnderFrameBudget=($captured -and $metrics.wall_ms.p95 -le (1000.0/60.0))

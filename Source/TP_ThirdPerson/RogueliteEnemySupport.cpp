@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteExpedition.h"
@@ -119,16 +120,18 @@ void ARogueliteEnemy::UpdateBarriers()
 	const FVector Start = bBanner && Mechanism.IsValid() ? Mechanism->GetActorLocation() + FVector(0,0,81)
 		: GetActorLocation() + FVector(0,0,29);
 	const FVector End = AllyTarget->GetActorLocation() + FVector(0,0,24);
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	const FLinearColor Color = bBanner || Pattern == EPattern::Ward ? Style.Ward() : Style.Repair();
 	if (!LinkVisual)
 	{
-		const FLinearColor Color = bBanner || Pattern == EPattern::Ward ? FLinearColor(2.1f, 1.16f, .17f)
-			: FLinearColor(.16f, 2.2f, 1.58f);
 		LinkVisual = AddModelBlock(RootComponent, FVector::ZeroVector, FVector(1), Color, FRotator::ZeroRotator, true);
 		LinkVisual->SetAbsolute(true, true, true);
 	}
+	if (auto* Material = Cast<UMaterialInstanceDynamic>(LinkVisual->GetMaterial(0)))
+		Material->SetVectorParameterValue(TEXT("Tint"),Color);
 	LinkVisual->SetVisibility(true);
 	LinkVisual->SetWorldLocationAndRotation((Start + End) * .5, (End - Start).Rotation());
-	const float Width = bBanner ? .033f : IsTelegraphing() ? .029f : .074f;
+	const float Width = (bBanner ? .033f : IsTelegraphing() ? .029f : .074f) * (Style.HighContrast() ? 1.35f : 1.f);
 	LinkVisual->SetWorldScale3D(FVector(FVector::Dist(Start,End)*.01, Width, Width));
 }
 
@@ -163,11 +166,14 @@ void ARogueliteEnemy::ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind)
 	for (auto& Part : VisualParts) Part->SetVisibility(false);
 	Health = MaxHealth = Kind == EDevice::Spikes ? 10.f : Kind == EDevice::Lamp ? 25.f : 36.f;
 	const FLinearColor Metal(.12f,.16f,.19f), Brass(.73f,.43f,.12f);
-	const FLinearColor Glow = Kind == EDevice::Spikes ? FLinearColor(2.6f,.26f,.04f) :
-		Kind == EDevice::Lamp ? FLinearColor(.12f,1.85f,2.1f) : FLinearColor(2.15f,1.23f,.19f);
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	const FLinearColor Glow = Kind == EDevice::Spikes ? Style.Threat() :
+		Kind == EDevice::Lamp && Style.Palette == 0 ? FLinearColor(.12f,1.85f,2.1f) : Style.Ward();
 	auto Part = [&](FVector At, FVector Size, FLinearColor Color, FRotator Rotation = FRotator::ZeroRotator, bool bGlow = false)
 	{
-		return AddModelBlock(EnemyVisualRoot, At, Size, Color, Rotation, bGlow);
+		auto* Model = AddModelBlock(EnemyVisualRoot, At, Size, Color, Rotation, bGlow);
+		if (bGlow) Model->ComponentTags.Add(TEXT("DeviceLight"));
+		return Model;
 	};
 	Part({0,0,-51},{83,83,17},Metal,FRotator(0,45,0));
 	Part({0,0,-41},{63,63,7},Brass);
@@ -230,7 +236,18 @@ void ARogueliteEnemy::UpdateDevice(float Now)
 		return;
 	}
 	if (!ActionVisual) return;
-	const float Pulse = .5f + .5f * FMath::Sin(Now * 8.f);
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	const float Pulse = Style.bLowFlash ? .55f : .5f + .5f * FMath::Sin(Now * 8.f);
+	const FLinearColor Glow = DeviceKind == EDevice::Spikes ? Style.Threat() :
+		DeviceKind == EDevice::Lamp && Style.Palette == 0 ? FLinearColor(.12f,1.85f,2.1f) : Style.Ward();
+	if (Glow != LastSignalTint)
+	{
+		for (const auto& Part : Decorations)
+			if (Part && Part->ComponentHasTag(TEXT("DeviceLight")))
+				if (auto* Material = Cast<UMaterialInstanceDynamic>(Part->GetMaterial(0)))
+					Material->SetVectorParameterValue(TEXT("Tint"),Glow);
+		LastSignalTint = Glow;
+	}
 	if (DeviceKind == EDevice::Flag)
 		ActionVisual->SetRelativeRotation(FRotator(0, 6.f * FMath::Sin(Now*4.f), 0));
 	else if (DeviceKind == EDevice::Spikes)
@@ -324,8 +341,10 @@ void ARogueliteEnemy::TickSpecials(ARoguelitePlayerCharacter& Hero, float Dt)
 		bSubmerged = bCanHide && FMath::Fmod(Now - AlertUntil, 3.15f) < 1.92f;
 		if (bSubmerged && Now >= NextPulse)
 		{
-			NextPulse = Now + .24f;
-			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0,0,49), 78, FLinearColor(.19f,1.24f,1.86f), .38f);
+			const auto Style = RogueEnemySignals::Read(GetWorld());
+			NextPulse = Now + (Style.bLowFlash ? .46f : .24f);
+			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0,0,49), 78,
+				Style.bLowFlash ? FLinearColor(.19f,1.24f,1.86f,.57f) : FLinearColor(.19f,1.24f,1.86f), .38f);
 		}
 		if (Pattern == EPattern::Emerge && Now >= NextPulse)
 		{

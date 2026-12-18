@@ -1,9 +1,17 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
+
+RogueEnemySignals::FStyle RogueEnemySignals::Read(const UWorld* World)
+{
+    const auto* PC = World ? Cast<ARoguelitePlayerController>(World->GetFirstPlayerController()) : nullptr;
+    if (!PC) return {};
+    return { FMath::Clamp(PC->Controls.Palette,0,2), PC->Controls.bLowFlash };
+}
 
 namespace RogueArmor
 {
@@ -54,6 +62,7 @@ void ARogueliteEnemy::ResetModel()
 	{
 		for (auto& Part : Decorations) if (IsValid(Part)) Part->DestroyComponent();
 		Decorations.Reset();
+		CounterFins.Reset();
 		StatusVisual = nullptr;
 		ActionVisual = nullptr;
 		LinkVisual = nullptr;
@@ -76,6 +85,8 @@ void ARogueliteEnemy::ResetModel()
 	}
 	EnemyVisualRoot->SetRelativeRotation(FRotator::ZeroRotator);
 	LastPaint = -1.f;
+	CoreOpening = .34f;
+	CoreSeals = CoreSpin = 0.f;
 }
 
 void ARogueliteEnemy::MakeSpeciesModel()
@@ -275,6 +286,17 @@ void ARogueliteEnemy::MakeSpeciesModel()
 		}
 		Block({0,0,-40},{92,93,16},Alloy,FRotator(0,45,0));
 		Block({0,0,-54},{57,57,9},Water,FRotator(0,45,0),true);
+		// The two locking strips slide with their plates. The luminous
+		// spindle and its four toothed claws sit around the real head hitbox.
+		for (int32 S : {-1,1})
+			Block({33,S*19.,36},{6,7,54},Water,FRotator::ZeroRotator,true);
+		Block({0,0,37},{48,48,48},Amber,FRotator(0,0,45),true);
+		for (int32 N=0; N<4; ++N)
+		{
+			const FRotator Angle(0,0,N*90.f);
+			Block(FVector(0,0,37)+Angle.RotateVector({0,0,32}),{54,24,8},Gold,Angle);
+		}
+		VisualParts[6]->SetVisibility(false);
 		PartTints[1] = Amber;
 		GetCapsuleComponent()->SetCapsuleSize(73,93);
 		break;
@@ -286,6 +308,14 @@ void ARogueliteEnemy::MakeSpeciesModel()
 		// Use the authored V7 mesh pieces and articulated wings.
 		break;
 	default: break;
+	}
+	if (!IsAirborneFoe() && EnemyType != E::ZeroCore)
+	{
+		// A dark socket behind the wide sight line reads from above as well
+		// as head-on. Keep it outside the species-specific animation indices.
+		Block({21,0,40},{6,42,16},Black);
+		VisualParts[6]->SetRelativeLocation({25,0,40});
+		VisualParts[6]->SetRelativeScale3D({.038,.355,.092});
 	}
 	if (IsElite())
 	{

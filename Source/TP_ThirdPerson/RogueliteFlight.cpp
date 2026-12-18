@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteBalanceV8.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteHostileProjectile.h"
@@ -246,7 +247,8 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 		const float LowWindow = bArcher || bDiveContact ? Row.HitRecovery : Row.MissRecovery;
 		RecoveryUntil = AirPhaseEnd = Now + (bV8 ? LowWindow : bArcher ? 2.15f : 1.60f);
 		if (bLeader) NextAttackTime = RecoveryUntil + (DiveNumber % 2 ? .52f : 1.65f);
-		ARoguelitePresentation::Pulse(GetWorld(),GetActorLocation(),42,FLinearColor(.20f,.85f,.76f));
+		const auto Style = RogueEnemySignals::Read(GetWorld());
+		ARoguelitePresentation::Pulse(GetWorld(),GetActorLocation(),42,Style.Flash(Style.Counter()));
 		return;
 	}
 	if (AirPhase == EAirPhase::Warning)

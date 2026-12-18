@@ -2,6 +2,7 @@
 
 #if !UE_BUILD_SHIPPING
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteHostileProjectile.h"
 #include "RoguelitePresentation.h"
@@ -49,6 +50,32 @@ namespace RoguePressure
     struct FImageCoverage
     {
         int32 Foes = 0, Flying = 0, Warnings = 0, Covered = 0;
+        int32 Edges = 0, Projected = 0, Clear = 0;
+
+        // Only the three screenshot frames collect edge rays. The timed
+        // window and selection of frames are independent of these values.
+        void ObserveEdges(const APlayerController& PC)
+        {
+            TArray<FVector> Points;
+            for (TActorIterator<ARoguelitePresentation> It(PC.GetWorld()); It; ++It)
+                It->AppendDangerEdgeSamples(Points);
+            Edges = Points.Num();
+            int32 W = 0, H = 0;
+            PC.GetViewportSize(W,H);
+            FVector Camera;
+            FRotator Facing;
+            PC.GetPlayerViewPoint(Camera,Facing);
+            const FCollisionObjectQueryParams Terrain(ECC_WorldStatic);
+            const FCollisionQueryParams Query(SCENE_QUERY_STAT(PressureEdgeCover),false);
+            for (const FVector& Point : Points)
+            {
+                FVector2D Pixel;
+                if (!PC.ProjectWorldLocationToScreen(Point,Pixel,true) || Pixel.X < 0 || Pixel.Y < 0 ||
+                    Pixel.X >= W || Pixel.Y >= H) continue;
+                ++Projected;
+                if (!PC.GetWorld()->LineTraceTestByObjectType(Camera,Point,Terrain,Query)) ++Clear;
+            }
+        }
 
         // Warmup only. Record projected centres and line of sight through
         // static geometry; these diagnostics cannot judge pixel legibility.
@@ -253,12 +280,15 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
             if (const auto* PC = Cast<APlayerController>(Player->GetController())) Coverage.Observe(*PC,Room);
             if (!Captures && Now - ReadyAt < Warmup &&
                 (Coverage.Warnings <= Coverage.Covered || (bStress && !Coverage.Flying))) return;
+            if (const auto* PC = Cast<APlayerController>(Player->GetController())) Coverage.ObserveEdges(*PC);
             const FString Path = FPaths::ChangeExtension(Output, FString::Printf(TEXT("%02d.png"), Captures + 1));
             if (FPaths::FileExists(Path)) { Finish(TEXT("ExistingScreenshot")); return; }
-            UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT IMAGE scene=%s index=%d age=%.3f warnings=%d alive=%d flying=%d rounds=%d reactions=%d on_screen=%d flying_screen=%d warnings_screen=%d warnings_covered=%d"),
+            const auto Style = RogueEnemySignals::Read(GetWorld());
+            UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT IMAGE scene=%s index=%d age=%.3f warnings=%d alive=%d flying=%d rounds=%d reactions=%d on_screen=%d flying_screen=%d warnings_screen=%d warnings_covered=%d palette=%d lowflash=%d edge_samples=%d edge_screen=%d edge_clear=%d"),
                 *Scene, Captures + 1, Now - ReadyAt, Frame.Telegraphs, Frame.Alive, Frame.Flying,
                 Frame.EnemyRounds + Frame.PlayerRounds, Frame.Reactions, Coverage.Foes, Coverage.Flying,
-                Coverage.Warnings, Coverage.Covered);
+                Coverage.Warnings, Coverage.Covered, Style.Palette, int32(Style.bLowFlash),
+                Coverage.Edges, Coverage.Projected, Coverage.Clear);
             FScreenshotRequest::RequestScreenshot(Path, true, false, false, FIntRect(), true);
             ++Captures;
             LastCapture = Now;
@@ -292,7 +322,9 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
             Key.ReplaceInline(TEXT("."),TEXT("_"));
             RenderSettings += FString::Printf(TEXT(" %s=%d"), *Key, RoguePressure::Read(Var));
         }
-        UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT SETTINGS scene=%s%s"), *Scene, *RenderSettings);
+        const auto Style = RogueEnemySignals::Read(GetWorld());
+        UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT SETTINGS scene=%s%s palette=%d lowflash=%d"), *Scene,
+            *RenderSettings, Style.Palette, int32(Style.bLowFlash));
         if (Size != FIntPoint(1920, 1080) || GEngine->GetMaxFPS() > 0 || RoguePressure::Read(TEXT("r.VSync")) != 0 ||
             RoguePressure::Read(TEXT("r.ScreenPercentage")) != 100 || RoguePressure::Read(TEXT("r.DynamicRes.OperationMode")) != 0)
         { Finish(TEXT("WrongRenderSettings")); return; }
@@ -332,6 +364,23 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
 #if !UE_BUILD_SHIPPING
 void ARoguelitePressureVerification::SetUpFloor(ARogueliteDungeon& Dungeon, ARoguelitePlayerCharacter& Player)
 {
+    // Process-local controls, after setup has finished loading the test user's
+    // settings. Never persist the capture's palette or flash preference.
+    FString PaletteText;
+    const bool bPalette = FParse::Value(FCommandLine::Get(),TEXT("pressurepalette="),PaletteText);
+    const bool bReduce = FParse::Param(FCommandLine::Get(),TEXT("pressurelowflash"));
+    if (bPalette || bReduce)
+    {
+        auto* PC = Cast<ARoguelitePlayerController>(Player.GetController());
+        if (!PC) { Finish(TEXT("MissingSignalController")); return; }
+        if (bPalette)
+        {
+            if (PaletteText != TEXT("0") && PaletteText != TEXT("1") && PaletteText != TEXT("2"))
+            { Finish(TEXT("InvalidPalette")); return; }
+            PC->Controls.Palette = FCString::Atoi(*PaletteText);
+        }
+        if (bReduce) PC->Controls.bLowFlash = true;
+    }
     const bool bFinal = Scene == TEXT("final");
     RoomId = bFinal ? 0 : Scene == TEXT("elite") ? 6 : 3;
     Player.SetRole(ERogueliteRole::Gunner);

@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteExpedition.h"
 #include "RoguelitePresentation.h"
@@ -34,13 +35,13 @@ namespace RogueSpecies
 		{EType::WindDiver, TEXT("风剪翼兽"), TEXT("阴影是当前位置，箭纹圆环是落点。离开圆环后有 1.6 秒低位窗口。")},
 		{EType::HoverArcher, TEXT("悬翼射手"), TEXT("高空瞄准，收翼射击。躲开射线，追到低处有 1.8 秒反击。")},
 		{EType::RootWhip, TEXT("根鞭守丛"), TEXT("地面根刺成列爆开。穿过分段空隙，沿根茎侧面接近。"), 1, 0},
-		{EType::BellKeeper, TEXT("响铃祭工"), TEXT("铃声后为一名同伴加盾。追着金线打断施法，或击碎薄盾。")},
+		{EType::BellKeeper, TEXT("响铃祭工"), TEXT("铃声后为菱形圈内的同伴加盾。沿连线打断施法，或击碎薄盾。")},
 		{EType::SeedLobber, TEXT("石籽投手"), TEXT("石籽沿弧线飞往固定圆心。离开落点，或借高墙拦住投石。")},
 		{EType::GateRoller, TEXT("闸轮滚卫"), TEXT("滚轮直行，转向需要停顿。跳上侧台，或让它撞堤再近身。")},
 		{EType::MistMage, TEXT("雾灯术士"), TEXT("灯区内远处轮廓变暗，危险标记依旧可见。走出雾圈或打碎灯体。"), 1, 2},
 		{EType::WaterAmbusher, TEXT("水路潜袭者"), TEXT("跟随水纹判断位置。连响后跃出水面，侧移避开落点再反击。")},
 		{EType::Riveter, TEXT("铆钉工兵"), TEXT("钉阵延时弹出。用武器先拆中央铆钉，或离开齿形圈。")},
-		{EType::CoreMender, TEXT("炉芯修补者"), TEXT("沿青色修补线转火。遮挡、击败或使它失衡都会立即断开。"), 0, 2},
+		{EType::CoreMender, TEXT("炉芯修补者"), TEXT("十字圈标出修补目标。沿连线转火，遮挡、击败或使它失衡都能断开。"), 0, 2},
 		{EType::ChainWarden, TEXT("链锤监工"), TEXT("蓄力 0.95 秒后横扫。绕过持锤侧，收链时贴近攻击。")},
 		{EType::BannerBulwark, TEXT("持旗重盾"), TEXT("旗帜连接的护卫轮流替主将承伤。先砍旗杆，或绕背避开盾甲与护卫。")},
 		{EType::WindAlpha, TEXT("风剪领翼"), TEXT("两次俯冲各有独立落点和低位窗口。第一次反击后留出闪避体力。")},
@@ -230,7 +231,8 @@ void ARogueliteEnemy::Stagger()
 		AirPhaseEnd = RecoveryUntil = FMath::Max(RecoveryUntil, Now + 1.6f);
 		AirEndpoint = GetFlightLootOrigin() + FVector(0, 0, 37);
 	}
-	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 86.f, FLinearColor(1.8f, 1.25f, .38f), .24f);
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 86.f, Style.Flash(Style.Counter()), .24f);
 	RogueExpedition::Sound(this, TEXT("Hammer"), GetActorLocation());
 }
 

@@ -28,6 +28,8 @@ private:
     TSharedPtr<bool> VolleyDamageApplied;
     FString SourceName, AttackName;
     bool bRay = false;
+    int32 PaintedPalette = INDEX_NONE;
+    void RefreshPigments();
     int32 FiringRoom = INDEX_NONE;
     int32 FiringFloor = INDEX_NONE;
 };

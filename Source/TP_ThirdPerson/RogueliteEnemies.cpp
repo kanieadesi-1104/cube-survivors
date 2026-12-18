@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteJourney.h"
 #include "RogueliteBalanceV8.h"
 #include "RogueliteEnemyTuningV8.h"
@@ -73,8 +74,17 @@ namespace
 			|| FParse::Param(CommandLine, TEXT("fullverify"));
 	}
 
-	UMaterialInterface* EnemyTintMaterial()
+	UMaterialInterface* EnemyTintMaterial(bool bVisor)
 	{
+		// The face strip must still read when the enemy is backlit, on low
+		// shadow settings or in a dark corner. Armor keeps its scene lighting.
+		if (bVisor)
+		{
+			static TWeakObjectPtr<UMaterialInterface> Sight;
+			if (!Sight.IsValid()) Sight = LoadObject<UMaterialInterface>(nullptr,
+				TEXT("/Game/Roguelite/Materials/M_CombatEffect.M_CombatEffect"));
+			return Sight.Get();
+		}
 		static TWeakObjectPtr<UMaterialInterface> Cached;
 		if (!Cached.IsValid())
 		{
@@ -500,7 +510,7 @@ void ARogueliteEnemy::MakeVolleyWarning(int32 Count, bool bRing)
 		const float Offset = bRing ? I * Spacing : (I - (Count - 1) * .5f) * Spacing;
 		const FVector Direction = AttackDirection.RotateAngleAxis(Offset, FVector::UpVector);
 		auto* Warning = ARoguelitePresentation::ChargeLane(GetWorld(), GroundTelegraphLocation,
-			Direction, Length, Count == 1 ? 18.f : 11.f, Length, WindupDuration);
+			Direction, Length, Count == 1 ? 18.f : 11.f, Length, WindupDuration, true);
 		if (!I) ActiveTelegraph = Warning;
 		else AddWarning(Warning);
 	}
@@ -683,7 +693,7 @@ void ARogueliteEnemy::PerformMeleeAttack()
 	const FChargeMove* Move = ChargeMove(EnemyType);
 	const float Range = Move ? Move->ContactRadius : bBroadStrike ? WindupRadius : 145.f;
 	if (bBroadStrike)
-		ARoguelitePresentation::SweepTrail(GetWorld(), GroundTelegraphLocation + FVector(0,0,35), AttackDirection, Range, -WindupAngle, WindupAngle, true);
+		ARoguelitePresentation::SweepTrail(GetWorld(), GroundTelegraphLocation + FVector(0,0,35), AttackDirection, Range, -WindupAngle, WindupAngle, true, true);
 	TryHitEscort(GetActorLocation(), Range, Move ? 180.f : WindupAngle);
 	if (bDead || bAttackHitPlayer || !CanHitPlayer(Range)) return;
 	if (Move)
@@ -753,7 +763,8 @@ void ARogueliteEnemy::ResolveChargeImpact()
 	if (EnemyType == ERogueliteEnemyType::MoltenRam) ArmorOpenUntil = RecoveryUntil;
 	if (bFollowThrough) NextAttackTime = RecoveryUntil;
 	RogueExpedition::Sound(this, TEXT("Hammer"), GetActorLocation());
-	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0, 0, 45), 165.f, FLinearColor(2.1f, .65f, .1f));
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0, 0, 45), 165.f, Style.Flash(Style.Counter()));
 }
 
 void ARogueliteEnemy::Configure(ERogueliteEnemyType NewType, float WorldPressure, int32 FloorNumber)
@@ -870,11 +881,19 @@ void ARogueliteEnemy::Configure(ERogueliteEnemyType NewType, float WorldPressure
 			: Tint * ((Index == 2 || Index == 3) ? 0.72f : ((Index == 4 || Index == 5) ? 0.44f : 1.0f));
 		PartTints.Add(Color);
 		if (bFlightMesh && Index < 4) continue;
-		if (UMaterialInterface* Material = EnemyTintMaterial())
+		if (UMaterialInterface* Material = EnemyTintMaterial(Index==6))
 		{
 			UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(VisualParts[Index]->GetMaterial(0));
 			if (!MID) MID = VisualParts[Index]->CreateDynamicMaterialInstance(0, Material);
-			if (MID) MID->SetVectorParameterValue(TEXT("Tint"), Color);
+			if (MID)
+			{
+				MID->SetVectorParameterValue(TEXT("Tint"), Color);
+				if (Index == 6)
+				{
+					VisualParts[Index]->SetCastShadow(false);
+					MID->SetScalarParameterValue(TEXT("Opacity"),.91f);
+				}
+			}
 		}
 	}
 	MakeSpeciesModel();
@@ -900,7 +919,11 @@ void ARogueliteEnemy::ReceiveDamage(float Damage, AActor* DamageCauser)
 		const float Absorbed = FMath::Min(Damage, Barrier);
 		Barrier -= Absorbed;
 		Damage -= Absorbed;
-		if (Barrier <= 0.f) ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 80, FLinearColor(1.6f, .95f, .22f));
+		if (Barrier <= 0.f)
+		{
+			const auto Style = RogueEnemySignals::Read(GetWorld());
+			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 80, Style.Flash(Style.Ward()));
+		}
 	}
 	if (auto* Hero = Cast<ARoguelitePlayerCharacter>(DamageCauser))
 	{
@@ -1063,8 +1086,12 @@ void ARogueliteEnemy::PerformGuardSlam()
 	FVector Ground;
 	if (FindGround(SlamOrigin, Ground))
 	{
-		if (bGuardCleave) ARoguelitePresentation::SweepTrail(GetWorld(), Ground + FVector(0, 0, 8), AttackDirection, Range, -WindupAngle, WindupAngle, true);
-		else ARoguelitePresentation::Pulse(GetWorld(), Ground, Range, FLinearColor(1.0f, 0.32f, 0.06f));
+		if (bGuardCleave) ARoguelitePresentation::SweepTrail(GetWorld(), Ground + FVector(0, 0, 8), AttackDirection, Range, -WindupAngle, WindupAngle, true, true);
+		else
+		{
+			const auto Style = RogueEnemySignals::Read(GetWorld());
+			ARoguelitePresentation::Pulse(GetWorld(), Ground, Range, Style.Flash(Style.Threat()));
+		}
 	}
 	ARoguelitePresentation::Sound(GetWorld(), TEXT("Hit"), GetActorLocation(), 0.8f);
 	if (VerifyEnemyCombat()) UE_LOG(LogTemp, Display, TEXT("[EnemyCombat] GUARD_STRIKE cleave=%d hit=%d"), bGuardCleave, bAttackHitPlayer);
@@ -1082,9 +1109,13 @@ void ARogueliteEnemy::UpdateVisuals(float DeltaSeconds)
 		if (!bPaused || bVictoryDeath) DeathAge += bPaused ? float(RealNow - DeathRealTime) : DeltaSeconds;
 		DeathRealTime = RealNow;
 		const float T = FMath::Clamp(DeathAge / EnemyDeathDuration, 0.0f, 1.0f);
-		EnemyVisualRoot->SetRelativeLocation(VisualBaseLocation + FVector(0, 0, -48.0f * T));
-		EnemyVisualRoot->SetRelativeRotation(FRotator(0, 0, 65.0f * T));
-		EnemyVisualRoot->SetRelativeScale3D(VisualBaseScale * FMath::Lerp(1.0f, 0.06f, T * T));
+		if (EnemyType == ERogueliteEnemyType::ZeroCore) AnimateCoreShutdown(T);
+		else
+		{
+			EnemyVisualRoot->SetRelativeLocation(VisualBaseLocation + FVector(0, 0, -48.0f * T));
+			EnemyVisualRoot->SetRelativeRotation(FRotator(0, 0, 65.0f * T));
+			EnemyVisualRoot->SetRelativeScale3D(VisualBaseScale * FMath::Lerp(1.0f, 0.06f, T * T));
+		}
 		if (T >= 1.0f) Destroy();
 		return;
 	}
@@ -1124,15 +1155,40 @@ void ARogueliteEnemy::UpdateVisuals(float DeltaSeconds)
 		RightFistMesh->SetRelativeLocation(FVector(8 - Pullback * 30 + Strike * 58, 39 - Strike * 18, -6 + Pullback * 23 + Strike * 13));
 	}
 	if (IsAirborneFoe()) UpdateFlightPose(Now);
-	AnimateSpecies(Now, Windup, Strike, Hit);
+	const auto Style = RogueEnemySignals::Read(GetWorld());
 	const float Visibility = Now < FoggedUntil && !IsTelegraphing() && !IsElite() && !IsGuard() ? .18f : 1.f;
-	if (FMath::IsNearlyEqual(LastPaint, Hit + Visibility * 2.f)) return;
-	LastPaint = Hit + Visibility * 2.f;
+	const bool bCounter = Visibility >= 1.f && HasCounterOpening();
+	AnimateSpecies(Now, DeltaSeconds, Windup, Strike, Hit, bCounter);
+	// Signal changes are independent of recoil. Keep the physical hit pose
+	// intact when reduced flashing suppresses the white material response.
+	const bool bCore = EnemyType == ERogueliteEnemyType::ZeroCore;
+	const int32 SignalPart = bCore ? 1 : 6;
+	if (!PartTints.IsValidIndex(SignalPart)) return;
+	FLinearColor Signal = PartTints[SignalPart];
+	if (bCore)
+	{
+		if (IsDamageLocked()) Signal = FLinearColor(.055f,.079f,.095f);
+		else if (IsArmorExposed()) Signal = Style.Counter();
+	}
+	else if (bCounter) Signal = Style.Counter();
+	else if (IsTelegraphing() || HasActiveHazard())
+	{
+		if (Pattern == EPattern::Repair) Signal = Style.Repair();
+		else if (Pattern == EPattern::Ward || Pattern == EPattern::Banner || Pattern == EPattern::Fog) Signal = Style.Ward();
+		else if (Pattern != EPattern::Step) Signal = Style.Threat();
+	}
+	const float Brightness = Style.HitStrength(Hit);
+	if (FMath::IsNearlyEqual(LastPaint, Brightness + Visibility * 2.f) && Signal == LastSignalTint) return;
+	LastPaint = Brightness + Visibility * 2.f;
+	LastSignalTint = Signal;
 	for (int32 Index = 0; Index < VisualParts.Num() && Index < PartTints.Num(); ++Index)
 	{
 		if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(VisualParts[Index]->GetMaterial(0)))
 		{
-			MID->SetVectorParameterValue(TEXT("Tint"), FMath::Lerp(PartTints[Index] * Visibility, FLinearColor::White, Hit));
+			const auto& Pigment = Index == SignalPart ? Signal : PartTints[Index];
+			const float Flash = Index == SignalPart && (IsDamageLocked() || bCounter) ? 0.f : Brightness;
+			MID->SetVectorParameterValue(TEXT("Tint"), FMath::Lerp(Pigment * Visibility, FLinearColor::White, Flash));
+			if (Index == 6) MID->SetScalarParameterValue(TEXT("Opacity"),Visibility*.91f);
 		}
 	}
 }
@@ -1157,6 +1213,9 @@ void ARogueliteEnemy::Die()
 	GetCharacterMovement()->ClearAccumulatedForces();
 	DeathAge = 0.0f;
 	DeathRealTime = FPlatformTime::Seconds();
+	if (StatusVisual) StatusVisual->SetVisibility(false);
+	for (auto& Fin : CounterFins) Fin->SetVisibility(false);
+	if (EnemyType == ERogueliteEnemyType::ZeroCore) AnimateCoreShutdown(0.f);
 	// Test fixtures disable live AI ticks. Re-enable presentation; lifespan also guarantees ordinary cleanup.
 	PrimaryActorTick.bTickEvenWhenPaused = true;
 	SetActorTickEnabled(true);

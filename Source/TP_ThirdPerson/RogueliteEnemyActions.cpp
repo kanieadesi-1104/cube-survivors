@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteExpedition.h"
@@ -10,6 +11,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 namespace RogueDanger
 {
@@ -190,7 +192,12 @@ void ARogueliteEnemy::BuildPatternWarning()
 	}
 	else
 	{
-		ActiveTelegraph = ARoguelitePresentation::Telegraph(GetWorld(), PatternEnd, AttackDirection, PatternRadius, 180, WindupDuration);
+		using EMarker = RogueEnemySignals::EMarker;
+		const EMarker Marker = Pattern == EPattern::Repair ? EMarker::Repair :
+			(Pattern == EPattern::Ward || Pattern == EPattern::Banner || Pattern == EPattern::Fog) ? EMarker::Ward :
+			(Pattern == EPattern::Step && !bCore) ? EMarker::Advance : EMarker::Strike;
+		ActiveTelegraph = ARoguelitePresentation::Telegraph(GetWorld(), PatternEnd, AttackDirection,
+			PatternRadius, 180, WindupDuration, Marker);
 		if (Pattern == EPattern::Spikes)
 			for (int32 I = 0; I < 6; ++I)
 			{
@@ -298,7 +305,10 @@ void ARogueliteEnemy::ReleasePattern()
 	case EPattern::Ward:
 		AllyTarget->Barrier = FMath::Max(AllyTarget->GetBarrier(), 17.f);
 		AllyTarget->BarrierUntil = StrikeStarted + 4.f;
-		ARoguelitePresentation::Pulse(GetWorld(), AllyTarget->GetActorLocation(), 90.f, FLinearColor(2.1f,1.55f,.18f));
+		{
+			const auto Style = RogueEnemySignals::Read(GetWorld());
+			ARoguelitePresentation::Pulse(GetWorld(), AllyTarget->GetActorLocation(), 90.f, Style.Flash(Style.Ward()));
+		}
 		NextSupport = StrikeStarted + 4.25f;
 		LastAlly = AllyTarget;
 		StopSupport();
@@ -345,6 +355,8 @@ void ARogueliteEnemy::ReleasePattern()
 
 void ARogueliteEnemy::TriggerPattern(ARoguelitePlayerCharacter& Hero)
 {
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	const FLinearColor ImpactColor = Style.Flash(Style.Threat());
 	const FVector Here = Hero.GetActorLocation();
 	const bool bRolling = Pattern == EPattern::Roll || Pattern == EPattern::Leg;
 	const bool bStrip = Pattern == EPattern::Beam || Pattern == EPattern::Arc || Pattern == EPattern::Vent;
@@ -355,8 +367,8 @@ void ARogueliteEnemy::TriggerPattern(ARoguelitePlayerCharacter& Hero)
 	{
 		for (const auto& Mark : RootMarks)
 		{
-			ARoguelitePresentation::Pulse(GetWorld(), Mark, RogueDanger::RootRadius, FLinearColor(1.3f,.51f,.1f), .2f);
-			ARoguelitePresentation::Tracer(GetWorld(), Mark, Mark + FVector(0,0,114), FLinearColor(2.f,.67f,.12f), .21f);
+			ARoguelitePresentation::Pulse(GetWorld(), Mark, RogueDanger::RootRadius, ImpactColor, .2f);
+			ARoguelitePresentation::Tracer(GetWorld(), Mark, Mark + FVector(0,0,114), ImpactColor, .21f);
 			if (FVector::DistSquared2D(Mark, Here) < FVector::DistSquared2D(ImpactOrigin, Here)) ImpactOrigin = Mark;
 		}
 	}
@@ -364,7 +376,7 @@ void ARogueliteEnemy::TriggerPattern(ARoguelitePlayerCharacter& Hero)
 	{
 		for (int32 I = -1; I <= 1; ++I)
 			ARoguelitePresentation::Tracer(GetWorld(), PatternStart + FVector(0,0,70 + I*22),
-				PatternEnd + FVector(0,0,70 + I*22), FLinearColor(2.65f,.26f,.065f), .27f);
+				PatternEnd + FVector(0,0,70 + I*22), ImpactColor, .27f);
 	}
 	else if (bRolling)
 	{
@@ -376,12 +388,12 @@ void ARogueliteEnemy::TriggerPattern(ARoguelitePlayerCharacter& Hero)
 	}
 	else if (!bStrip)
 	{
-		ARoguelitePresentation::Pulse(GetWorld(), PatternEnd + FVector(0,0,8), PatternRadius, FLinearColor(2.f,.44f,.08f), .29f);
+		ARoguelitePresentation::Pulse(GetWorld(), PatternEnd + FVector(0,0,8), PatternRadius, ImpactColor, .29f);
 		if (Pattern == EPattern::Spikes)
 			for (int32 I=0; I<8; ++I)
 			{
 				const FVector Base = PatternEnd + FRotator(0,I*45,0).Vector()*108.f;
-				ARoguelitePresentation::Tracer(GetWorld(), Base, Base + FVector(0,0,134), FLinearColor(2.4f,.5f,.11f), .23f);
+				ARoguelitePresentation::Tracer(GetWorld(), Base, Base + FVector(0,0,134), ImpactColor, .23f);
 			}
 		if (Pattern == EPattern::Seed) TryHitEscort(ImpactOrigin + FVector(0,0,35), PatternRadius, 180.f);
 	}
@@ -414,13 +426,15 @@ void ARogueliteEnemy::UpdatePatternVisuals(float Now)
 	const bool bArea = Pattern == EPattern::Arc || Pattern == EPattern::Vent;
 	if (!bSeed && !bRolling && !bArea) return;
 	if (bSeed != IsTelegraphing()) return;
+	const auto Style = RogueEnemySignals::Read(GetWorld());
 	if (!ActionVisual)
 	{
-		ActionVisual = AddModelBlock(RootComponent, FVector::ZeroVector, FVector(25), FLinearColor(1.f,.42f,.12f), FRotator::ZeroRotator, true);
+		ActionVisual = AddModelBlock(RootComponent, FVector::ZeroVector, FVector(25), Style.Threat(), FRotator::ZeroRotator, true);
 		ActionVisual->SetAbsolute(true,true,true);
 	}
 	if (!ActionVisual->IsVisible()) ActionVisual->SetVisibility(true, true);
 	auto* Mat = Cast<UMaterialInstanceDynamic>(ActionVisual->GetMaterial(0));
+	if (Mat && (bSeed || bRolling)) Mat->SetVectorParameterValue(TEXT("Tint"),Style.Threat());
 	if (bSeed)
 	{
 		const float T = GetAttackProgress();
@@ -449,7 +463,6 @@ void ARogueliteEnemy::UpdatePatternVisuals(float Now)
 		const float Pitch = bWheel ? -FMath::RadiansToDegrees(PatternTravel * T / 85.f) : 0.f;
 		ActionVisual->SetWorldLocationAndRotation(At, FRotator(Pitch, AttackDirection.Rotation().Yaw, 0));
 		ActionVisual->SetWorldScale3D(FVector(1.31f, PatternRadius * .017f, 1.31f));
-		if (Mat) Mat->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.12f,.23f,.06f));
 		if (ActionVisual->GetNumChildrenComponents() == 0)
 		{
 			// The luminous core sits inside a toothed drum or a piston claw. Bind
@@ -502,14 +515,15 @@ void ARogueliteEnemy::UpdatePatternVisuals(float Now)
 	{
 		ActionVisual->SetWorldLocationAndRotation((PatternStart + PatternEnd) * .5 + FVector(0,0,8), AttackDirection.Rotation());
 		ActionVisual->SetWorldScale3D(FVector(PatternTravel * .01f, PatternRadius * .02f, .08f));
+		const bool bArc = Pattern == EPattern::Arc;
+		const FLinearColor Color = bArc && Style.Palette == 0 ? FLinearColor(.35f,1.5f,2.7f) : Style.Threat();
 		if (Mat)
 		{
-			Mat->SetVectorParameterValue(TEXT("Tint"), Pattern == EPattern::Arc ? FLinearColor(.35f,.6f,2.2f) : FLinearColor(2.f,.42f,.06f));
-			Mat->SetScalarParameterValue(TEXT("Opacity"), .23f);
+			Mat->SetVectorParameterValue(TEXT("Tint"), Color);
+			Mat->SetScalarParameterValue(TEXT("Opacity"), Style.HighContrast() ? .29f : .21f);
 		}
 		if (ActionVisual->GetNumChildrenComponents() == 0)
 		{
-			const FLinearColor Color = Pattern == EPattern::Arc ? FLinearColor(.35f,1.5f,2.7f) : FLinearColor(2.f,.63f,.12f);
 			for (int32 I=0; I<14; ++I)
 			{
 				auto* Jet = AddModelBlock(ActionVisual, FVector::ZeroVector, FVector(1), Color, FRotator::ZeroRotator, true);
@@ -523,14 +537,21 @@ void ARogueliteEnemy::UpdatePatternVisuals(float Now)
 			{
 				const FVector Base = FMath::Lerp(PatternStart, PatternEnd, (I+.5f)/7.f);
 				const FVector Side = FVector(-AttackDirection.Y,AttackDirection.X,0) * (PatternRadius*.85f);
-				const float Flicker = FMath::Sin((Now - StrikeStarted) * 22.f + I*1.7f);
+				const float Flicker = Style.bLowFlash ? .18f * FMath::Sin((Now - StrikeStarted)*6.f + I*1.7f)
+					: FMath::Sin((Now - StrikeStarted)*22.f + I*1.7f);
 				const float Height = Pattern == EPattern::Arc ? 55.f + 26.f*Flicker : 137.f + 33.f*Flicker;
 				const FVector Top = Base + FVector(0,0,Height) + Side * (.19f*Flicker);
 				for (int32 N=0; N<2; ++N)
 				{
 					const FVector Edge = N ? Base + Side : Base - Side;
-					auto* Jet = ActionVisual->GetChildComponent(2*I+N);
-					const float Width = Pattern == EPattern::Arc ? .062f : .16f;
+					auto* Jet = Cast<UStaticMeshComponent>(ActionVisual->GetChildComponent(2*I+N));
+					if (!Jet) continue;
+					if (auto* Material = Cast<UMaterialInstanceDynamic>(Jet->GetMaterial(0)))
+					{
+						Material->SetVectorParameterValue(TEXT("Tint"), Color);
+						Material->SetScalarParameterValue(TEXT("Opacity"), Style.bLowFlash ? .62f : .88f);
+					}
+					const float Width = (bArc ? .062f : .16f) * (Style.HighContrast() ? 1.32f : 1.f);
 					Jet->SetWorldLocationAndRotation((Top+Edge)*.5,(Top-Edge).Rotation());
 					Jet->SetWorldScale3D(FVector(FVector::Dist(Top,Edge)*.01, Width, Width));
 				}

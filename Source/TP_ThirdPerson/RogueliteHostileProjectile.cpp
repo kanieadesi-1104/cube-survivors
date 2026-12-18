@@ -1,5 +1,6 @@
 #include "RogueliteHostileProjectile.h"
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteBalanceV8.h"
 #include "RogueliteDungeon.h"
 #include "RoguelitePresentation.h"
@@ -67,19 +68,29 @@ void ARogueliteHostileProjectile::Launch(AActor* Shooter, const FVector& Directi
             Fletching->AddInstance(FTransform((Tip-End).Rotation(), (Tip+End)*.5, FVector(.32,.064,.073)));
         }
         Fletching->AddInstance(FTransform(FRotator::ZeroRotator, FVector(-16,0,0), FVector(.27,.062,.145)));
-        constexpr float Pigments[] = {
-            .18f,.005f,.009f, .055f,.002f,.001f,
-            .18f,.005f,.009f, .055f,.002f,.001f,
-            .32f,.015f,.008f, .12f,.007f,.001f
-        };
-        Fletching->SetCustomData(0,2,MakeArrayView(Pigments),true);
     }
     if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_RogueliteTint.M_RogueliteTint")))
-    {
-        if (auto* MID = Visual->CreateDynamicMaterialInstance(0, Material))
-            MID->SetVectorParameterValue(TEXT("Tint"), FLinearColor(4.8f, .36f, .025f));
-    }
+        Visual->CreateDynamicMaterialInstance(0, Material);
+    PaintedPalette = INDEX_NONE;
+    RefreshPigments();
     SetLifeSpan(4.5f);
+}
+
+void ARogueliteHostileProjectile::RefreshPigments()
+{
+    const auto Style = RogueEnemySignals::Read(GetWorld());
+    if (PaintedPalette == Style.Palette) return;
+    PaintedPalette = Style.Palette;
+    if (auto* MID = Cast<UMaterialInstanceDynamic>(Visual->GetMaterial(0)))
+        MID->SetVectorParameterValue(TEXT("Tint"), Style.Bolt());
+    const FLinearColor Tail = Style.Border();
+    const float Pigments[] = {
+        Tail.R,Tail.G,Tail.B, 0,0,0,
+        Tail.R,Tail.G,Tail.B, 0,0,0,
+        Tail.R,Tail.G,Tail.B, Tail.R,Tail.G,Tail.B
+    };
+    if (Fletching->GetInstanceCount() == 3)
+        Fletching->SetCustomData(0,2,MakeArrayView(Pigments),true);
 }
 
 bool ARogueliteHostileProjectile::Dispel()
@@ -100,6 +111,7 @@ void ARogueliteHostileProjectile::Tick(float DeltaSeconds)
     if (!Player || Player->IsDead() || !Mode || Mode->IsRunOver()) { Destroy(); return; }
     if (FiringRoom != INDEX_NONE && (!Mode->GetDungeon() || Mode->GetDungeon()->GetFloorNumber() != FiringFloor ||
         Mode->GetDungeon()->GetActiveRoomId() != FiringRoom || !Mode->GetDungeon()->CanPlayerAttack())) { Destroy(); return; }
+    RefreshPigments();
     const FVector Start = GetActorLocation(), End = Start + FlightVelocity * DeltaSeconds;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(RogueliteBoltSweep), false, this);
     Query.AddIgnoredActor(GetOwner());

@@ -10,6 +10,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "RogueliteEnemySignals.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -18,6 +20,138 @@
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
 #include "TimerManager.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueEnemySignalTest, "Roguelite.Encounters.SignalReadability",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FRogueEnemySignalTest::RunTest(const FString&)
+{
+	using namespace RogueEnemySignals;
+	FTestWorldWrapper Fixture;
+	if (!Fixture.CreateTestWorld(EWorldType::Game)) { Fixture.ForwardErrorMessages(this); return false; }
+	UWorld* World = Fixture.GetTestWorld();
+	auto* PC = World->SpawnActor<ARoguelitePlayerController>();
+	if (!PC) return false;
+	if (World->GetFirstPlayerController() != PC) World->AddController(PC);
+	if (World->GetFirstPlayerController() != PC) { AddError(TEXT("No local accessibility settings")); return false; }
+	auto Layer = [](const AActor* Effect, int32 Priority) -> UInstancedStaticMeshComponent*
+	{
+		if (!Effect) return nullptr;
+		TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(Effect);
+		for (auto* Group : Groups)
+			if (Group->TranslucencySortPriority == Priority) return Group;
+		return nullptr;
+	};
+	auto Matches = [](const UStaticMeshComponent* Mesh, FLinearColor Color)
+	{
+		auto* Material = Mesh ? Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)) : nullptr;
+		return Material && Material->K2_GetVectorParameterValue(TEXT("Tint")).Equals(Color,.002f);
+	};
+	auto Alpha = [](const UStaticMeshComponent* Mesh)
+	{
+		auto* Material = Mesh ? Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)) : nullptr;
+		return Material ? Material->K2_GetScalarParameterValue(TEXT("Opacity")) : -1.f;
+	};
+	const FVector Forward = FVector::ForwardVector;
+	FLinearColor Prior = FLinearColor::Black;
+	float PriorWidth = 0.f;
+	for (int32 Index=0; Index<3; ++Index)
+	{
+		PC->Controls.Palette = Index;
+		PC->Controls.bLowFlash = true;
+		const FStyle Style = RogueEnemySignals::Read(World);
+		TestTrue(TEXT("Select a distinct danger and counter pair"),
+			Style.bLowFlash && Style.Palette == Index && Style.Threat() != Prior &&
+			Style.Counter() != Style.Threat() && Style.Bolt() != Style.Border());
+		Prior = Style.Threat();
+		auto* Lane = ARoguelitePresentation::ChargeLane(World,FVector::ZeroVector,Forward,455.f,99.f,490.f,1.f);
+		if (!Lane) return false;
+		auto* Fill = Layer(Lane,12);
+		auto* Outline = Layer(Lane,13);
+		auto* Edge = Layer(Lane,14);
+		auto* Arrows = Layer(Lane,15);
+		if (!Fill || !Outline || !Edge || !Arrows) { AddError(TEXT("Missing charge layers")); return false; }
+		TestTrue(TEXT("Two forked arrows and the bright rail sit above the dark rim and soft fill"),
+			Matches(Outline,Style.Border()) && Matches(Edge,Style.Threat()) && Matches(Arrows,Style.Direction()) &&
+			Arrows->GetInstanceCount()==4 && Alpha(Fill)>.05f && Alpha(Fill)<.25f && Alpha(Outline)>.99f &&
+			!Lane->GetActorEnableCollision() && !Outline->CanEverAffectNavigation());
+		FTransform Rail;
+		if (!Outline->GetInstanceTransform(0,Rail)) return false;
+		const float Width = Rail.GetScale3D().Y;
+		if (Style.HighContrast()) TestTrue(TEXT("High contrast widens the dark rail"),Width > PriorWidth);
+		PriorWidth = Width;
+		const float StartAlpha = Alpha(Fill);
+		Lane->Tick(.86f);
+		TestTrue(TEXT("Low flash preserves stable contrast through the warning"),
+			Matches(Edge,Style.Threat()) && Matches(Outline,Style.Border()) && Alpha(Fill)==StartAlpha &&
+			Alpha(Outline)>.99f && FMath::IsNearlyEqual(Lane->GetProgress(),.86f));
+		PC->Controls.Palette = (Index+1)%3;
+		PC->Controls.bLowFlash = false;
+		Lane->Tick(.08f);
+		const FStyle Next = RogueEnemySignals::Read(World);
+		TestTrue(TEXT("Style change during a warning preserves the physical lane and dark border"),
+			Matches(Outline,Next.Border()) && Alpha(Outline)>.99f && !Matches(Edge,Style.Threat()) &&
+			Arrows->GetInstanceCount()==4 && FMath::IsNearlyEqual(Lane->GetProgress(),.94f));
+		Lane->Tick(.08f);
+		TestTrue(TEXT("Accessibility options do not delay release"), !IsValid(Lane) || Lane->IsActorBeingDestroyed());
+		PC->Controls.Palette = Index;
+		auto* Bolt = World->SpawnActor<ARogueliteHostileProjectile>();
+		if (!Bolt) return false;
+		Bolt->Launch(nullptr,Forward,700.f,4.f);
+		TestTrue(TEXT("The swept projectile head uses the active danger palette"),
+			Matches(Cast<UStaticMeshComponent>(Bolt->GetRootComponent()),Style.Bolt()));
+		Bolt->Destroy();
+	}
+	auto* Ray = ARoguelitePresentation::ChargeLane(World,FVector::ZeroVector,Forward,970,11,970,1.f,true);
+	TestTrue(TEXT("Thin volley paths leave spaces between rays and still give the travel direction"),
+		Layer(Ray,13) && Layer(Ray,14) && Layer(Ray,15) && Layer(Ray,15)->GetInstanceCount()==4 &&
+		!Layer(Ray,12) && Ray->GetVisiblePieceCount()==10);
+	auto* Strike = ARoguelitePresentation::Telegraph(World,FVector::ZeroVector,Forward,140,180,1.f);
+	auto* Repair = ARoguelitePresentation::Telegraph(World,FVector::ZeroVector,Forward,72,180,1.f,EMarker::Repair);
+	auto* Ward = ARoguelitePresentation::Telegraph(World,FVector::ZeroVector,Forward,72,180,1.f,EMarker::Ward);
+	auto* Move = ARoguelitePresentation::Telegraph(World,FVector::ZeroVector,Forward,74,180,1.f,EMarker::Advance);
+#if !UE_BUILD_SHIPPING
+	TArray<FVector> EdgeSamples;
+	if (!Ward || !Repair || !Strike || !Ray || !Move) return false;
+	Ward->AppendDangerEdgeSamples(EdgeSamples);
+	Repair->AppendDangerEdgeSamples(EdgeSamples);
+	Move->AppendDangerEdgeSamples(EdgeSamples);
+	TestTrue(TEXT("Pressure diagnostics omit harmless broken rings"),EdgeSamples.IsEmpty());
+	Strike->AppendDangerEdgeSamples(EdgeSamples);
+	TestTrue(TEXT("Pressure diagnostics read the physical circle edge"),
+		EdgeSamples.Num()>=8 && FMath::Abs(EdgeSamples[0].Size2D()-140)<1.);
+	EdgeSamples.Reset();
+	Ray->SetActorRotation(FRotator(0,90,0));
+	Ray->AppendDangerEdgeSamples(EdgeSamples);
+	TestTrue(TEXT("The measured rail follows the committed actor yaw"),
+		EdgeSamples.Num()>=3 && FMath::Abs(EdgeSamples[0].X)<1. && EdgeSamples[0].Y>400.);
+#endif
+	auto* Dive = ARoguelitePresentation::AirStrikeMark(World,FVector::ZeroVector,Forward,140,1.f,false);
+	auto* Shot = ARoguelitePresentation::AirStrikeMark(World,FVector::ZeroVector,Forward,140,1.f,true);
+	const FStyle Style = RogueEnemySignals::Read(World);
+	TestTrue(TEXT("Only damage zones are filled; repair, ward and movement have separate signs"),
+		Layer(Strike,12) && !Layer(Repair,12) && !Layer(Ward,12) && !Layer(Move,12) &&
+		Matches(Layer(Repair,15),Style.Repair()) && Matches(Layer(Ward,15),Style.Ward()) &&
+		Matches(Layer(Move,15),Style.Direction()));
+	TestTrue(TEXT("Aerial shot adds two crossbars to the outlined incoming dive arrows"),
+		Layer(Dive,15) && Layer(Shot,15) && Layer(Strike,15) &&
+		Layer(Dive,15)->GetInstanceCount()==Layer(Strike,15)->GetInstanceCount()+4 &&
+		Layer(Shot,15)->GetInstanceCount()==Layer(Dive,15)->GetInstanceCount()+2);
+	auto Sparks = [&](bool bLow)
+	{
+		PC->Controls.bLowFlash = bLow;
+		const FVector At(570,113,bLow ? 340 : 160);
+		ARoguelitePresentation::Impact(World,At,Forward,false);
+		for (TActorIterator<ARoguelitePresentation> It(World); It; ++It)
+			if (It->GetActorLocation().Equals(At,.01f)) return It->GetVisiblePieceCount();
+		return 0;
+	};
+	const int32 Full = Sparks(false);
+	const int32 Reduced = Sparks(true);
+	TestTrue(TEXT("Reduced flashing keeps physical sparks but reduces count and hit brightness"),
+		Reduced > 0 && Reduced < Full && RogueEnemySignals::Read(World).HitStrength(1.f) < Style.HitStrength(1.f));
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueEncounterTest, "Roguelite.Encounters.BattleRules",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -109,6 +243,13 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		Dungeon->AttackReservations.Reset();
 		Dungeon->LastAttackRelease = -100.;
 		Advance(.25f);
+	};
+	auto ShowsCounter = [](ARogueliteEnemy* Actor)
+	{
+		Actor->UpdateVisuals(1.f/60.f);
+		return Actor->CounterFins.Num()==2 && Actor->CounterFins[0]->IsVisible() && Actor->CounterFins[1]->IsVisible() &&
+			!Actor->CounterFins[0]->CanEverAffectNavigation() &&
+			Actor->CounterFins[1]->GetCollisionEnabled()==ECollisionEnabled::NoCollision;
 	};
 	auto* Dummy = Spawn(E::Grunt,{-520,0,64});
 	if (!Dummy) { AddError(TEXT("Could not spawn practice fixture")); return false; }
@@ -242,9 +383,11 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Elite->bRunnerLunging = true;
 	Elite->AddStagger(150);
 	TestTrue(TEXT("An active charge defers poise break"), Elite->bStaggerQueued && Elite->IsStaggerProtected() && !Elite->IsStaggered());
+	TestFalse(TEXT("A queued stagger cannot show the recovery sign"),ShowsCounter(Elite));
 	Elite->bRunnerLunging = false;
 	Elite->TickDebuffs(World->GetTimeSeconds(),.02f);
 	TestTrue(TEXT("Deferred break fires on recovery"), Elite->IsStaggered() && !Elite->bStaggerQueued);
+	TestTrue(TEXT("Visible stagger and counter signs start together"),ShowsCounter(Elite));
 	Advance(6.01f);
 	Elite->ArmorOpenUntil = World->GetTimeSeconds()+1.f;
 	Elite->AddStagger(75);
@@ -264,6 +407,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		Ram->CommittedChargeTravel > 155 && Ram->CommittedChargeTravel < 300);
 	Advance(Ram->WindupDuration + .03f);
 	TestTrue(TEXT("A clipped forecast alone cannot expose a charging ram"), Ram->bRunnerLunging && Ram->HasActiveHazard() && !Ram->IsArmorExposed());
+	TestFalse(TEXT("The charge remains dangerous until wall contact"),ShowsCounter(Ram));
 	// The fixture advances timers without running CharacterMovement. Supply the
 	// end of the capsule sweep and let the actual wall probe resolve contact.
 	const FVector ImpactPoint = Ram->SlamOrigin + Ram->AttackDirection * Ram->CommittedChargeTravel;
@@ -276,10 +420,16 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Ram->FinishRunnerLunge();
 	TestTrue(TEXT("Contact starts the full 1.8 second armor window"),
 		Ram->IsArmorExposed() && FMath::IsNearlyEqual(Ram->GetRecoveryRemaining(),1.8f,.01f));
+	const double ClosedWidth = FMath::Abs(Ram->Decorations[2]->GetRelativeLocation().Y);
+	Advance(.16f);
+	TestTrue(TEXT("After the real wall hit both the side plate and counter sign open"),
+		ShowsCounter(Ram) && FMath::Abs(Ram->Decorations[2]->GetRelativeLocation().Y)>ClosedWidth+18.);
 	Ram->AddStagger(33.f);
 	TestTrue(TEXT("The exposed ram receives double poise damage"),FMath::IsNearlyEqual(Ram->StaggerPoints,66.f));
-	Advance(1.82f);
+	Advance(1.66f);
 	TestFalse(TEXT("Armor recloses after the advertised stagger opportunity"),Ram->IsArmorExposed());
+	TestTrue(TEXT("Plate returns to its previous position and cue vanishes after recovery"),
+		!ShowsCounter(Ram) && FMath::Abs(FMath::Abs(Ram->Decorations[2]->GetRelativeLocation().Y)-ClosedWidth)<.01);
 	Ram->SetActorLocation({-600,0,63});
 	Ram->BeginRamCharge();
 	Advance(Ram->WindupDuration + .03f);
@@ -527,6 +677,9 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	auto* Chain = Spawn(E::ChainWarden,{-210,0,63});
 	if (!Chain) return false;
 	Chain->BeginMeleeAttack();
+	TestTrue(TEXT("The widened front sight follows the committed facing and is not a counter"),
+		!ShowsCounter(Chain) && Chain->VisualParts[6]->GetRelativeLocation().X>20 &&
+		FVector::DotProduct(Chain->GetActorForwardVector(),Chain->GetAttackDirection())>.99);
 	TestTrue(TEXT("The chain covers both flanks but has a safe rear"),
 		FMath::IsNearlyEqual(Chain->WindupDuration,.95f,.005f) && Chain->IsPlayerThreatened({-260,175,96}) &&
 		Chain->IsPlayerThreatened({-260,-175,96}) && !Chain->IsPlayerThreatened({-385,0,96}));
@@ -536,6 +689,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	TestTrue(TEXT("A rear sidestep avoids the wide strike and leaves a long recovery"),
 		Chain->bReleaseRecorded && Chain->IsRecovering() && Chain->GetRecoveryRemaining()>1.35f &&
 		Hero->GetHealth()+Hero->GetShield()==BeforeEvade);
+	TestTrue(TEXT("Chain recoil gives a clear response without extending the timer"),ShowsCounter(Chain));
 	Hero->SetActorLocation({0,0,96});
 	Reset();
 
@@ -603,6 +757,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Diver->TickFlight(.02f,*Hero);
 	TestTrue(TEXT("The dive cannot chase the player after its warning"),
 		FVector::Dist2D(Diver->GetActorLocation(),Landing) < 1.f && Diver->IsInAirRecovery() && Diver->GetRecoveryRemaining() >= 1.6f);
+	TestTrue(TEXT("A low diving leader displays the counter sign"),ShowsCounter(Diver));
 	Advance(1.7f);
 	for (int32 I=0; I<48 && Diver->DiveNumber==1; ++I)
 	{
@@ -611,6 +766,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("A second independently targeted dive follows the full counter window"),
 		Diver->DiveNumber==2 && Diver->IsTelegraphing() && FVector::Dist2D(Landing,Diver->AirEndpoint)>230.);
+	TestFalse(TEXT("The low-flight sign vanishes before a new dive"),ShowsCounter(Diver));
 	Hero->SetActorLocation({-40,420,96});
 	Advance(.78f);
 	Diver->TickFlight(.02f,*Hero);
@@ -809,12 +965,18 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	if (!Core) return false;
 	Core->Tick(.016f);
 	TestTrue(TEXT("The final enemy builds three real stations"),Core->WedgeParts.Num()==36);
+	if (!Core->Decorations.IsValidIndex(23)) { AddError(TEXT("Incomplete core shutter model")); return false; }
+	const double InitialPlateY = Core->Decorations[7]->GetRelativeLocation().Y;
 	FVector GoalA = FVector::ZeroVector, GoalB = FVector::ZeroVector, GoalC = FVector::ZeroVector;
 	TestFalse(TEXT("No station is available before armor cracks"),Core->GetWedgeTarget(GoalA));
 	Core->ReceiveDamage(100000,Hero);
 	TestTrue(TEXT("A lethal hit stops at 70 percent and lights the first station"),
 		FMath::IsNearlyEqual(Core->Health,1680.f) && Core->IsDamageLocked() && Core->GetWedgeTarget(GoalA) &&
 		Core->GetWedgeSafetyRemaining() >= 2.f && !Core->IsArmorExposed() && !Dungeon->NotifyEnemyDefeated(Core));
+	Core->UpdateVisuals(.24f);
+	const double ShutY = Core->Decorations[7]->GetRelativeLocation().Y;
+	TestTrue(TEXT("Health lock darkens the spindle, closes both plates and suppresses counter signs"),
+		ShutY < InitialPlateY && !Core->Decorations[19]->IsVisible() && !ShowsCounter(Core));
 	Advance(.55f);
 	TestTrue(TEXT("Safety countdown follows world time"),Core->GetWedgeSafetyRemaining()>3.95f &&
 		Core->GetWedgeSafetyRemaining()<4.1f && !Core->RequiresWedgeRelease());
@@ -848,6 +1010,10 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	TestTrue(TEXT("One second unlocks the second phase"),Core->GetBossPhase()==2 &&
 		Core->GetLockedWedges()==1 && !Core->GetWedgeTarget(GoalB) && !Core->IsDamageLocked() &&
 		Core->GetWedgeSafetyRemaining()==0.f && !Core->IsArmorExposed());
+	Core->UpdateVisuals(.28f);
+	TestTrue(TEXT("One seal retracts only the first lamp and the core powers up again"),
+		!Core->Decorations[12]->IsVisible() && Core->Decorations[13]->IsVisible() &&
+		Core->Decorations[14]->IsVisible() && Core->Decorations[19]->IsVisible());
 	Advance(1.f);
 	Core->CombatCycle = 3;
 	Core->ChooseBossAction(*Hero,.02f);
@@ -863,8 +1029,15 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	TestTrue(TEXT("Third phase immediately opens a distinct final objective"),
 		Core->GetBossPhase()==3 && Core->GetLockedWedges()==2 && Core->GetWedgeTarget(GoalC) &&
 		FVector::Dist2D(GoalC, GoalB)>1100 && FVector::Dist2D(GoalC,GoalA)>1100);
+	Core->UpdateVisuals(.28f);
+	TestTrue(TEXT("The third intermission still shows a live core above one HP"),
+		Core->Decorations[19]->IsVisible() && !Core->Decorations[13]->IsVisible() && Core->Decorations[14]->IsVisible());
 	Core->ReceiveDamage(100000,Hero);
 	Core->ReceiveDamage(100000,Hero);
+	Core->UpdateVisuals(.23f);
+	TestTrue(TEXT("The one-HP lock shuts and darkens the spindle again"),
+		FMath::Abs(Core->Decorations[7]->GetRelativeLocation().Y-ShutY)<.01 &&
+		!Core->Decorations[19]->IsVisible() && !ShowsCounter(Core));
 	TestTrue(TEXT("An unsealed third wedge leaves exactly one HP"),Core->Health==1 && Core->IsAlive() && Core->IsDamageLocked());
 	Hero->SetActorLocation(GoalC+FVector(0,0,96));
 	TestTrue(TEXT("An incomplete third lock cannot signal victory"),
@@ -888,6 +1061,15 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		!Core->IsDamageLocked() && Core->IsArmorExposed() && Core->GetRecoveryRemaining()>=3.999f &&
 		Core->GetWedgeSafetyRemaining()>=3.999f && Core->Pattern==P::None && !Core->bAttackReserved &&
 		Core->ActionVisual && !Core->ActionVisual->IsVisible() && !Dungeon->bFinalDefeated);
+	Core->UpdateVisuals(.07f);
+	const double MovingY = Core->Decorations[7]->GetRelativeLocation().Y;
+	Core->UpdateVisuals(.28f);
+	const double OpenY = Core->Decorations[7]->GetRelativeLocation().Y;
+	TestTrue(TEXT("The last seal animates both shutters apart and exposes the real head"),
+		MovingY>ShutY && OpenY>MovingY && OpenY>InitialPlateY+20. &&
+		FMath::Abs(Core->Decorations[2]->GetRelativeLocation().Y+OpenY)<.01 &&
+		!Core->Decorations[14]->IsVisible() && Core->Decorations[19]->IsVisible() &&
+		Core->HeadMesh->GetCollisionEnabled()==ECollisionEnabled::QueryOnly);
 	Advance(4.1f);
 	TestTrue(TEXT("After the free opening armor stays down until lethal damage"),
 		Core->GetWedgeSafetyRemaining()==0.f && Core->IsArmorExposed() && !Core->IsDamageLocked());
@@ -897,6 +1079,11 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	TestTrue(TEXT("Exactly one core defeat is accepted and removes all hazard actors"),
 		!Core->IsAlive() && Core->WedgeParts.IsEmpty() && !Core->GetWedgeTarget(GoalC) &&
 		Dungeon->bFinalDefeated && Mode->GetKillCount()==BeforeDeath+1 && !Dungeon->NotifyEnemyDefeated(Core));
+	Core->AnimateCoreShutdown(.62f);
+	TestTrue(TEXT("The mechanical collapse extinguishes the core and both arms without another victory"),
+		!Core->GetActorEnableCollision() && !Core->Decorations[6]->IsVisible() && !Core->Decorations[11]->IsVisible() &&
+		!Core->Decorations[19]->IsVisible() && Core->HeadMesh->GetRelativeLocation().Z<22 &&
+		Mode->GetKillCount()==BeforeDeath+1 && !Dungeon->NotifyEnemyDefeated(Core));
 	return true;
 }
 

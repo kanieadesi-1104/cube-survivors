@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "RogueliteEnemySignals.h"
 #include "RoguelitePresentation.generated.h"
 
 class UStaticMeshComponent;
@@ -17,10 +18,12 @@ class TP_THIRDPERSON_API ARoguelitePresentation : public AActor
 public:
     ARoguelitePresentation();
     virtual void Tick(float DeltaSeconds) override;
-    static ARoguelitePresentation* Telegraph(UWorld* World, const FVector& Ground, const FVector& Direction, float Radius, float HalfAngle, float Duration);
+    static ARoguelitePresentation* Telegraph(UWorld* World, const FVector& Ground, const FVector& Direction, float Radius, float HalfAngle, float Duration,
+        RogueEnemySignals::EMarker Marker = RogueEnemySignals::EMarker::Strike);
     static ARoguelitePresentation* AirStrikeMark(UWorld* World, const FVector& Ground, const FVector& Incoming, float Radius, float Duration, bool bShot);
-    static ARoguelitePresentation* ChargeLane(UWorld* World, const FVector& Ground, const FVector& Direction, float Travel, float ContactRadius, float ForwardLimit, float Duration);
-    static void SweepTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Radius, float FromAngle, float ToAngle, bool Empowered = false);
+    static ARoguelitePresentation* ChargeLane(UWorld* World, const FVector& Ground, const FVector& Direction,
+        float Travel, float ContactRadius, float ForwardLimit, float Duration, bool bProjectile = false);
+    static void SweepTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Radius, float FromAngle, float ToAngle, bool Empowered = false, bool bHostile = false);
     static void ThrustTrail(UWorld* World, const FVector& Center, const FVector& Direction, float Range);
     static void Impact(UWorld* World, const FVector& Location, const FVector& Direction, bool Lethal = false);
     static void Pulse(UWorld* World, const FVector& Location, float Radius, const FLinearColor& Color, float Duration = .36f);
@@ -31,6 +34,9 @@ public:
     static UAudioComponent* GetLastDispatchedSound();
     float GetProgress() const;
     bool IsTelegraph() const { return bTelegraph; }
+#if !UE_BUILD_SHIPPING
+    void AppendDangerEdgeSamples(TArray<FVector>& Points) const;
+#endif
     int32 GetVisiblePieceCount() const;
 private:
     struct FVisualPiece

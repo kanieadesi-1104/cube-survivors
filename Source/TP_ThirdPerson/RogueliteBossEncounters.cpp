@@ -1,4 +1,5 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteDungeon.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteExpedition.h"
@@ -129,7 +130,8 @@ void ARogueliteEnemy::EnterBossPhase(int32 Phase)
 	if (auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0)))
 		Hero->NotifyBossPhase(this, Phase);
 	RogueExpedition::Sound(this, TEXT("BossPhase"), GetActorLocation());
-	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0, 0, 45), 245.f, FLinearColor(1.65f, .76f, .14f));
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation() - FVector(0, 0, 45), 245.f, Style.Flash(Style.Ward()));
 	UE_LOG(LogTemp, Display, TEXT("ENCOUNTER_PHASE type=%s phase=%d hp=%.2f"), *GetEnemyLabel(), BossPhase, Health);
 }
 
@@ -146,7 +148,9 @@ void ARogueliteEnemy::OpenWedge()
 	RecoveryUntil = NextAttackTime = WedgeRestUntil;
 	const FVector Location = WedgeCenter + RogueAxis::Offsets[LockedWedges];
 	RogueExpedition::Sound(this, TEXT("Wedge"), Location);
-	ARoguelitePresentation::Pulse(GetWorld(), Location + FVector(0,0,8), RogueAxis::Reach, RogueAxis::Colors[LockedWedges], .68f);
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	ARoguelitePresentation::Pulse(GetWorld(), Location + FVector(0,0,8), RogueAxis::Reach,
+		Style.Flash(Style.Palette == 0 ? RogueAxis::Colors[LockedWedges] : Style.Ward()), .68f);
 	UE_LOG(LogTemp, Display, TEXT("ENCOUNTER_WEDGE event=lit index=%d hp=%.2f safe=%.2f"), LockedWedges + 1, Health, WedgeRestUntil - Now);
 }
 
@@ -169,7 +173,8 @@ void ARogueliteEnemy::TickWedge(float Dt, bool bHeld)
 	if (WedgeHold < 1.f - KINDA_SMALL_NUMBER) return;
 	const FVector Point = WedgeCenter + RogueAxis::Offsets[LockedWedges];
 	RogueExpedition::Sound(this, TEXT("Wedge"), Point);
-	ARoguelitePresentation::Pulse(GetWorld(), Point + FVector(0, 0, 10), 310.f, RogueAxis::Colors[LockedWedges]);
+	const auto Style = RogueEnemySignals::Read(GetWorld());
+	ARoguelitePresentation::Pulse(GetWorld(), Point + FVector(0, 0, 10), 310.f, Style.Flash(Style.Counter()));
 	++LockedWedges;
 	bWedgeLit = false;
 	WedgeHold = 0.f;
@@ -186,7 +191,7 @@ void ARogueliteEnemy::TickWedge(float Dt, bool bHeld)
 		CancelBossHazards();
 		WedgeRestUntil = GetWorld()->GetTimeSeconds() + 4.f;
 		NextAttackTime = RecoveryUntil = WedgeRestUntil;
-		ARoguelitePresentation::Pulse(GetWorld(), RoomGround() + FVector(0,0,14), 580.f, FLinearColor(.16f,1.5f,1.75f), .75f);
+		ARoguelitePresentation::Pulse(GetWorld(), RoomGround() + FVector(0,0,14), 580.f, Style.Flash(Style.Counter()), .75f);
 	}
 }
 
@@ -226,12 +231,19 @@ void ARogueliteEnemy::BuildWedges()
 void ARogueliteEnemy::AnimateWedges(float Now)
 {
 	if (WedgeParts.Num() != 3 * RogueAxis::PiecesPerWedge) return;
+	const auto Style = RogueEnemySignals::Read(GetWorld());
 	for (int32 I=0; I<3; ++I)
 	{
 		const bool bLit = bWedgeLit && LockedWedges == I;
 		const bool bSet = LockedWedges > I;
 		const int32 Start = I * RogueAxis::PiecesPerWedge;
 		auto* Crystal = WedgeParts[Start + 3].Get();
+		const FLinearColor Color = Style.Palette == 0 ? RogueAxis::Colors[I] : Style.Ward();
+		if (auto* Mat = Cast<UMaterialInstanceDynamic>(Crystal->GetMaterial(0)))
+		{
+			Mat->SetVectorParameterValue(TEXT("Tint"),bSet ? Style.Counter() : Color);
+			Mat->SetScalarParameterValue(TEXT("Opacity"),bLit ? .92f : bSet ? .45f : .22f);
+		}
 		Crystal->SetWorldLocationAndRotation(WedgeCenter + RogueAxis::Offsets[I] + FVector(0, 0,
 			bLit ? 143 + 11 * FMath::Sin(Now*4) - 66*WedgeHold : bSet ? 65 : 88),
 			FRotator(0, bLit ? Now*94 : 45, 45));
@@ -241,8 +253,16 @@ void ARogueliteEnemy::AnimateWedges(float Now)
 			auto* Mark = WedgeParts[Start+4+N].Get();
 			Mark->SetVisibility(bLit || bSet);
 			if (bLit || bSet)
-				Mark->SetWorldScale3D(FVector(bSet ? .055f : N < WedgeHold*8 ? .36f : .13f,
+			{
+				const bool bDone = bSet || N < WedgeHold*8;
+				if (auto* Mat = Cast<UMaterialInstanceDynamic>(Mark->GetMaterial(0)))
+				{
+					Mat->SetVectorParameterValue(TEXT("Tint"),bDone ? Style.Counter() : Color);
+					Mat->SetScalarParameterValue(TEXT("Opacity"),bSet ? .41f : .89f);
+				}
+				Mark->SetWorldScale3D(FVector(bSet ? .055f : bDone ? .36f : .13f,
 					bSet ? .65f : 1.42f, bSet ? .035f : .05f));
+			}
 		}
 	}
 }

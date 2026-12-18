@@ -1,8 +1,10 @@
 #include "RogueliteMVP.h"
+#include "RogueliteEnemySignals.h"
 #include "RogueliteEnemyTuningV8.h"
 #include "RogueliteExpedition.h"
 #include "RoguelitePresentation.h"
 #include "AIController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -10,8 +12,24 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
-void ARogueliteEnemy::AnimateSpecies(float Now, float Windup, float Strike, float Hit)
+bool ARogueliteEnemy::HasCounterOpening() const
 {
+	if (bDead || bSubmerged || (bTrainingDummy && !bPreviewSpecies) || IsDamageLocked() ||
+		IsTelegraphing() || bRunnerLunging || IsCommittedHeavy() || HasActiveHazard()) return false;
+	if (IsAirborneFoe())
+	{
+		// A staggered flier enters Rest before actually reaching sword height.
+		if (!IsInAirRecovery() || GetRecoveryRemaining() <= 0.f ||
+			GetActorLocation().Z > FlightMarker->GetComponentLocation().Z + 116.f) return false;
+	}
+	else if (!IsRecovering() && !IsStaggered() &&
+		!(EnemyType == ERogueliteEnemyType::MoltenRam && IsArmorExposed())) return false;
+	return CanTakeCombatHit();
+}
+
+void ARogueliteEnemy::AnimateSpecies(float Now, float DeltaSeconds, float Windup, float Strike, float Hit, bool bCounter)
+{
+	const auto Style = RogueEnemySignals::Read(GetWorld());
 	using E = ERogueliteEnemyType;
 	const float T = Windup * Windup;
 	const float Age = Now - StrikeStarted;
@@ -48,10 +66,40 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float Windup, float Strike, floa
 			FRotator(0,Now*(bStun ? 250.f : 60.f), bGuarded ? 45 : 0));
 		StatusVisual->SetRelativeScale3D(bStun ? FVector(.36,.09,.07) : bGuarded ? FVector(.23,.18,.23) : FVector(.39,.19,.12));
 		if (auto* Material = Cast<UMaterialInstanceDynamic>(StatusVisual->GetMaterial(0)))
-			Material->SetVectorParameterValue(TEXT("Tint"), bGuarded ? FLinearColor(2.2f,1.47f,.21f) :
-				bStun ? FLinearColor(.27f,1.93f,1.84f) : FLinearColor(2.3f,.53f,.18f));
+			Material->SetVectorParameterValue(TEXT("Tint"), bGuarded ? Style.Ward() : bStun ? Style.Counter() : Style.Threat());
 	}
 	else if (StatusVisual && StatusVisual->IsVisible()) StatusVisual->SetVisibility(false);
+
+	// A split pair of cool fins opens above the shoulders only after release.
+	// Orient them towards the camera; leave the actual weapon and facing alone.
+	if (bCounter)
+	{
+		if (CounterFins.IsEmpty())
+			for (int32 I=0; I<2; ++I)
+				CounterFins.Add(AddModelBlock(EnemyVisualRoot,FVector::ZeroVector,{10,32,8},Style.Counter(),FRotator::ZeroRotator,true));
+		const auto* PC = GetWorld()->GetFirstPlayerController();
+		const float Yaw = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraRotation().Yaw - GetActorRotation().Yaw : 0.f;
+		const FRotator Facing(0,Yaw,0);
+		// The health bar starts just above the real head. Place the sign below
+		// that line and outside the silhouette, including on the low perch.
+		const float Lift = IsGuard() ? 79.f : IsAirborneFoe() ? 22.f : 40.f;
+		const float Reach = IsGuard() ? 79.f : IsAirborneFoe() || IsElite() ? 57.f : 47.f;
+		const float Fold = 1.f - FMath::SmoothStep(0.f,.19f,GetRecoveryRemaining());
+		for (int32 I=0; I<2; ++I)
+		{
+			const float S = I ? 1.f : -1.f;
+			auto* Fin = CounterFins[I].Get();
+			Fin->SetVisibility(true);
+			Fin->SetRelativeLocationAndRotation(Facing.RotateVector({-18.f,S*(Reach-8.f*Fold),Lift-9.f*Fold}),
+				FRotator(0,Yaw,-S*(34.f+25.f*Fold)));
+			if (auto* Material = Cast<UMaterialInstanceDynamic>(Fin->GetMaterial(0)))
+			{
+				Material->SetVectorParameterValue(TEXT("Tint"),Style.Counter());
+				Material->SetScalarParameterValue(TEXT("Opacity"),Style.bLowFlash ? .65f : .91f);
+			}
+		}
+	}
+	else for (auto& Fin : CounterFins) if (Fin->IsVisible()) Fin->SetVisibility(false);
 
 	if (IsAirborneFoe()) return;
 	switch (EnemyType)
@@ -75,7 +123,8 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float Windup, float Strike, floa
 	}
 	case E::ForgeCharger: case E::MoltenRam: case E::IronRam:
 	{
-		const float Gap = Now < ArmorOpenUntil && !bRunnerLunging ? 1.f : 0.f;
+		const float TimeLeft = ArmorOpenUntil-Now;
+		const float Gap = IsArmorExposed() ? FMath::SmoothStep(0.f,.13f,FMath::Min(TimeLeft,1.8f-TimeLeft)) : 0.f;
 		for (int32 N=0; N<2; ++N)
 		{
 			const float Side = N ? 1.f : -1.f;
@@ -201,22 +250,57 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float Windup, float Strike, floa
 		break;
 	case E::ZeroCore:
 	{
-		const float Open = LockedWedges == 3 ? 1.f : bWedgeLit && LockedWedges < 2 ? 0.f : .33f + LockedWedges*.13f;
+		const bool bLocked = IsDamageLocked();
+		const bool bExposed = IsArmorExposed();
+		const float Gap = bLocked ? 0.f : bExposed ? 1.f : .34f + LockedWedges*.13f;
+		CoreOpening = FMath::FInterpConstantTo(CoreOpening,Gap,DeltaSeconds,bLocked ? 4.8f : 3.8f);
+		CoreSeals = FMath::FInterpConstantTo(CoreSeals,float(LockedWedges),DeltaSeconds,4.2f);
+		CoreSpin = FMath::Fmod(CoreSpin + DeltaSeconds*(bLocked ? 0.f : bExposed ? 114.f : 31.f),360.f);
+		const float Open = FMath::SmoothStep(0.f,1.f,CoreOpening);
+		const FLinearColor Lamp = bLocked ? Style.Ward() : bExposed ? Style.Counter() : FLinearColor(1.9f,.64f,.08f);
+		auto Tint = [&](int32 Index, const FLinearColor& Color)
+		{
+			if (auto* Material = Cast<UMaterialInstanceDynamic>(Decorations[Index]->GetMaterial(0)))
+				Material->SetVectorParameterValue(TEXT("Tint"),Color);
+		};
 		for (int32 I=0; I<2; ++I)
 		{
 			const float S = I ? 1.f : -1.f;
 			const int32 At = 2 + I*5;
-			Place(At, {4,S*(23+Open*39),35+Breath*3},FRotator(0,S*Open*26,S*Open*12));
-			Place(At+1, {28,S*(21+Open*39),37+Breath*3},FRotator(0,S*Open*26,S*Open*12));
+			const FRotator Swing(0,S*Open*26,S*Open*12);
+			const FVector Plate(4,S*(15.5f+Open*47.f),37+Breath*2+Open*4);
+			Place(At,Plate,Swing);
+			Place(At+1,Plate+Swing.RotateVector({24,S*7.f,0}),Swing);
+			Place(17+I,Plate+Swing.RotateVector({28,-S*9.f,0}),Swing);
+			Tint(17+I,Lamp);
 			const FVector Joint(1, S*32, 3);
 			const FVector End(16+Strike*82, S*(123-T*39), T*86+Breath*8);
+			const FRotator Fist(-T*34+Strike*39,0,0);
 			Link(At+2, Joint, End, 26.f);
-			Place(At+3, End, FRotator(-T*34+Strike*39,0,0));
-			Place(At+4, End+FVector(30,0,0));
+			Place(At+3,End,Fist);
+			Place(At+4,End+Fist.RotateVector({30,0,0}),Fist);
+			Tint(At+4,IsTelegraphing() || HasActiveHazard() ? Style.Threat() : Lamp);
 			if (I) Right = End; else Left = End;
 		}
-		for (int32 N=0; N<3; ++N) Decorations[12+N]->SetVisibility(N >= LockedWedges);
-		HeadMesh->SetRelativeRotation(FRotator(Hit*12,Now*(12.f+Open*28),45));
+		for (int32 N=0; N<3; ++N)
+		{
+			const float Sealed = FMath::SmoothStep(0.f,1.f,CoreSeals-N);
+			Decorations[12+N]->SetVisibility(Sealed < 1.f);
+			Place(12+N,{11,(N-1)*19.,88.f-27.f*Sealed},FRotator(0,45+Sealed*90,0));
+			Decorations[12+N]->SetRelativeScale3D(FVector(.17,.13,.29)*(1.f-.92f*Sealed));
+		}
+		// Darkness follows the actual HP lock, including the final one-HP stop.
+		// Physical shutters may still be travelling when the light changes.
+		Decorations[19]->SetVisibility(!bLocked);
+		Tint(19,Lamp);
+		Place(19,{0,0,37},FRotator(0,CoreSpin,45));
+		Decorations[19]->SetRelativeScale3D(FVector(bExposed ? .54f : .43f));
+		for (int32 N=0; N<4; ++N)
+		{
+			const FRotator Rotation(0,0,N*90.f-CoreSpin*.5f);
+			Place(20+N,FVector(0,0,37)+Rotation.RotateVector({0,0,29.f+7.f*Open}),Rotation);
+		}
+		HeadMesh->SetRelativeRotation(FRotator(Hit*12,CoreSpin,45));
 		break;
 	}
 	default: break;
@@ -225,6 +309,63 @@ void ARogueliteEnemy::AnimateSpecies(float Now, float Windup, float Strike, floa
 	RightFistMesh->SetRelativeLocation(Right);
 	Link(0, {0,-29,11},Left,15.f);
 	Link(1, {0,29,11},Right,15.f);
+}
+
+void ARogueliteEnemy::AnimateCoreShutdown(float Fraction)
+{
+	if (!Decorations.IsValidIndex(23)) return;
+	// Keep the mechanical collapse inside the existing death presentation.
+	// No additional attack, actor, timer or victory callback is scheduled.
+	LeftFistMesh->SetVisibility(false);
+	RightFistMesh->SetVisibility(false);
+	const float Power = 1.f-FMath::SmoothStep(0.f,.36f,Fraction);
+	const float Slump = FMath::SmoothStep(0.f,.68f,Fraction);
+	const float Sink = FMath::SmoothStep(.43f,1.f,Fraction);
+	EnemyVisualRoot->SetRelativeLocation(VisualBaseLocation-FVector(0,0,28.f*Slump+118.f*Sink));
+	EnemyVisualRoot->SetRelativeRotation(FRotator(-5.f*Slump,0,0));
+	EnemyVisualRoot->SetRelativeScale3D(VisualBaseScale*FVector(1-.24f*Sink,1-.24f*Sink,1-.85f*Sink));
+	for (int32 I : {6,11,16,17,18,19})
+	{
+		auto* Lamp = Decorations[I].Get();
+		Lamp->SetVisibility(Power>.005f);
+		if (auto* Mat = Cast<UMaterialInstanceDynamic>(Lamp->GetMaterial(0)))
+			Mat->SetScalarParameterValue(TEXT("Opacity"),.88f*Power);
+	}
+	for (int32 I=12; I<=14; ++I) Decorations[I]->SetVisibility(false);
+	if (auto* Material = Cast<UMaterialInstanceDynamic>(HeadMesh->GetMaterial(0)))
+		Material->SetVectorParameterValue(TEXT("Tint"),FMath::Lerp(FLinearColor(.024f,.031f,.037f),LastSignalTint,Power));
+	HeadMesh->SetRelativeRotation(FRotator(-35.f*Slump,CoreSpin,45));
+	HeadMesh->SetRelativeLocation(FVector(0,0,37-24*Slump));
+	Decorations[19]->SetRelativeLocation(HeadMesh->GetRelativeLocation());
+	for (int32 I=0; I<2; ++I)
+	{
+		const float S = I ? 1.f : -1.f;
+		const int32 At = 2+I*5;
+		const float Spread = FMath::SmoothStep(0.f,1.f,CoreOpening);
+		const FVector Plate(4,S*(15.5f+Spread*47.f+Slump*16.f),37+Spread*4-42*Slump);
+		const FRotator Swing(-Slump*30,S*Spread*26,S*(Spread*12+Slump*47));
+		Decorations[At]->SetRelativeLocationAndRotation(Plate,Swing);
+		Decorations[At+1]->SetRelativeLocationAndRotation(Plate+Swing.RotateVector({24,S*7.f,0}),Swing);
+		Decorations[17+I]->SetRelativeLocationAndRotation(Plate+Swing.RotateVector({28,-S*9.f,0}),Swing);
+		const FVector Joint(1,S*32,3);
+		const FVector Rest(31,S*110,-38);
+		const FVector Fist = FMath::Lerp((I ? RightFistMesh : LeftFistMesh)->GetRelativeLocation(),Rest,Slump);
+		const FRotator Fall(-Slump*41,0,S*Slump*17);
+		Decorations[At+3]->SetRelativeLocationAndRotation(Fist,Fall);
+		Decorations[At+4]->SetRelativeLocationAndRotation(Fist+Fall.RotateVector({30,0,0}),Fall);
+		for (int32 K : {I,At+2})
+		{
+			const float Width = K==I ? .15f : .26f;
+			Decorations[K]->SetRelativeLocationAndRotation((Joint+Fist)*.5,(Fist-Joint).Rotation());
+			Decorations[K]->SetRelativeScale3D({FVector::Dist(Joint,Fist)*.01,Width,Width});
+		}
+	}
+	for (int32 N=0; N<4; ++N)
+	{
+		const FRotator Rotation(0,0,N*90.f-CoreSpin*.5f-14.f*Slump);
+		const FVector At = HeadMesh->GetRelativeLocation()+Rotation.RotateVector({0,0,36.f-9.f*Slump});
+		Decorations[20+N]->SetRelativeLocationAndRotation(At,Rotation);
+	}
 }
 
 void ARogueliteEnemy::PreviewSpecies(ERogueliteEnemyType Type)
@@ -247,6 +388,7 @@ void ARogueliteEnemy::PreviewSpecies(ERogueliteEnemyType Type)
 
 void ARogueliteEnemy::TickPreview(float Now)
 {
+	const auto Style = RogueEnemySignals::Read(GetWorld());
 	if (IsStaggered()) return;
 	if (IsAirborneFoe())
 	{
@@ -266,7 +408,7 @@ void ARogueliteEnemy::TickPreview(float Now)
 			if (T < 1.f) return;
 			ClearTelegraph();
 			AirPhase = EAirPhase::Rest;
-			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation()-FVector(0,0,65), 75, FLinearColor(.21f,1.48f,1.95f));
+			ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation()-FVector(0,0,65), 75, Style.Flash(Style.Counter()));
 		}
 		if (AirPhase == EAirPhase::Rest && Now >= RecoveryUntil)
 		{
@@ -294,7 +436,7 @@ void ARogueliteEnemy::TickPreview(float Now)
 				if (ActiveTelegraph.IsValid()) ActiveTelegraph->Destroy();
 				ActiveTelegraph.Reset();
 				ARoguelitePresentation::Tracer(GetWorld(), GetActorLocation(),
-					GroundTelegraphLocation + FVector(0,0,55), FLinearColor(1.95f,.56f,.1f), .27f);
+					GroundTelegraphLocation + FVector(0,0,55), Style.Flash(Style.Threat()), .27f);
 			}
 			bMeleeTelegraph = bGuardSlamTelegraph = false;
 			RecoveryUntil = Now + .46f + RogueEnemyV8::Attack(EnemyType).MissRecovery;
@@ -315,11 +457,11 @@ void ARogueliteEnemy::TickPreview(float Now)
 		{
 			if (Pattern == EPattern::Beam)
 				ARoguelitePresentation::Tracer(GetWorld(), PatternStart + FVector(0,0,70),
-					PatternEnd + FVector(0,0,70), FLinearColor(2.1f,.51f,.15f), .22f);
+					PatternEnd + FVector(0,0,70), Style.Flash(Style.Threat()), .22f);
 			if (Pattern == EPattern::Roots)
 				for (const FVector& At : RootMarks)
-					ARoguelitePresentation::Tracer(GetWorld(), At, At+FVector(0,0,110), FLinearColor(2.1f,.75f,.12f), .25f);
-			ARoguelitePresentation::Pulse(GetWorld(), GroundTelegraphLocation + FVector(0,0,6), 88, FLinearColor(.18f,1.3f,1.8f));
+					ARoguelitePresentation::Tracer(GetWorld(), At, At+FVector(0,0,110), Style.Flash(Style.Threat()), .25f);
+			ARoguelitePresentation::Pulse(GetWorld(), GroundTelegraphLocation + FVector(0,0,6), 88, Style.Flash(Style.Counter()));
 			ClearPattern();
 		}
 		return;
@@ -383,13 +525,12 @@ void ARogueliteEnemy::TickPreview(float Now)
 			// short-lived projection so preview can never heal or obscure the camp.
 			const FVector Side(-AttackDirection.Y,AttackDirection.X,0);
 			PatternEnd += Side * (EnemyType == E::MasterMender ? 145.f * SideSign : 100.f);
-			const FLinearColor Color = Preview == EPattern::Repair ? FLinearColor(.15f,2.f,1.3f) :
-				Preview == EPattern::Fog ? FLinearColor(.25f,.65f,2.f) : FLinearColor(2.f,1.3f,.16f);
+			const FLinearColor Color = Preview == EPattern::Repair ? Style.Repair() : Style.Ward();
 			const FVector Top = PatternEnd + FVector(0,0,108);
 			ARoguelitePresentation::Tracer(GetWorld(), PatternEnd, Top, Color, Duration);
 			ARoguelitePresentation::Tracer(GetWorld(), Top, Top + Side * 62.f, Color, Duration);
 			ARoguelitePresentation::Tracer(GetWorld(), SlamOrigin + FVector(0,0,34), Top, Color, Duration);
-			ARoguelitePresentation::Pulse(GetWorld(), PatternEnd + FVector(0,0,15), 87, Color, Duration);
+			ARoguelitePresentation::Pulse(GetWorld(), PatternEnd + FVector(0,0,15), 87, Style.Flash(Color), Duration);
 		}
 		BuildPatternWarning();
 	}
