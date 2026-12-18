@@ -771,6 +771,246 @@
       "peak": 0.49137,
       "rms": 0.10447,
       "sha256": "dd2294403d7ef6ffb9f1d013abd4b4e9f7a08fe48653fe5a2cc71123c881ba1a"
+    },
+    {
+      "name": "SFX_StepStoneL",
+      "title": "石道左步",
+      "looping": false,
+      "samples": 7168,
+      "channels": 1,
+      "peak": 0.3887,
+      "rms": 0.05827,
+      "sha256": "49b3d30376f84e34f6b47f3e51d99d24255bb9517270ae38d340ff35a8f3f14e"
+    },
+    {
+      "name": "SFX_StepStoneR",
+      "title": "石道右步",
+      "looping": false,
+      "samples": 7168,
+      "channels": 1,
+      "peak": 0.3745,
+      "rms": 0.05858,
+      "sha256": "f9a4738cc50f9ac191e9b321f6a780866aa29eb4e715047e962f04e1f1674cf0"
+    },
+    {
+      "name": "SFX_LandStone",
+      "title": "石道落地",
+      "looping": false,
+      "samples": 10496,
+      "channels": 1,
+      "peak": 0.58599,
+      "rms": 0.09699,
+      "sha256": "40a202e69eb282dfa2080411e8fb04db42d00ae8be287eefd7c5ffd657590b15"
+    },
+    {
+      "name": "SFX_StepBoardL",
+      "title": "栈板左步",
+      "looping": false,
+      "samples": 7168,
+      "channels": 1,
+      "peak": 0.44187,
+      "rms": 0.05818,
+      "sha256": "303a577c62d56c55fd8c92dddd9e5deae496ae4545add764975642fad7dd7d5e"
+    },
+    {
+      "name": "SFX_StepBoardR",
+      "title": "栈板右步",
+      "looping": false,
+      "samples": 7168,
+      "channels": 1,
+      "peak": 0.36946,
+      "rms": 0.05859,
+      "sha256": "696764863acfabc092d060d352f0d587817590ad861290ad86598912b6705581"
+    },
+    {
+      "name": "SFX_LandBoard",
+      "title": "栈板落地",
+      "looping": false,
+      "samples": 10496,
+      "channels": 1,
+      "peak": 0.48504,
+      "rms": 0.09748,
+      "sha256": "f752fc9f187db40399565be93e97da7626814c2ab0d95b0a74476306aae3a290"
+    },
+    {
+      "name": "SFX_StepIronL",
+      "title": "铁板左步",
+      "looping": false,
+      "samples": 8000,
+      "channels": 1,
+      "peak": 0.40107,
+      "rms": 0.05826,
+      "sha256": "53b6898a418deb5b49a587d5641ba6e49ceceb3022c3ef21ec93c8c2ec098be2"
+    },
+    {
+      "name": "SFX_StepIronR",
+      "title": "铁板右步",
+      "looping": false,
+      "samples": 8000,
+      "channels": 1,
+      "peak": 0.45796,
+      "rms": 0.05785,
+      "sha256": "4e9c260b74ef0311b581b73d63f14f682c80e9bc9a6af9731db7b2379ee4533c"
+    },
+    {
+      "name": "SFX_LandIron",
+      "title": "铁板落地",
+      "looping": false,
+      "samples": 10496,
+      "channels": 1,
+      "peak": 0.57651,
+      "rms": 0.09703,
+      "sha256": "46d368c90e55eb3fcf71e4260f322477fb1b0bbd9776857e826e70ed7481ac26"
+    },
+    {
+      "name": "SFX_StepWaterL",
+      "title": "浅水左步",
+      "looping": false,
+      "samples": 7808,
+      "channels": 1,
+      "peak": 0.39149,
+      "rms": 0.07157,
+      "sha256": "11377dbe8879e51202393db57ae13ce8b27f22a96de51c8e309ea888e5ddc4eb"
+    },
+    {
+      "name": "SFX_StepWaterR",
+      "title": "浅水右步",
+      "looping": false,
+      "samples": 8192,
+      "channels": 1,
+      "peak": 0.47164,
+      "rms": 0.07128,
+      "sha256": "71ce4d5143642bc95bcad55477302d0dc0aec28ab8b05f213c44546c668b5585"
+    },
+    {
+      "name": "SFX_LandWater",
+      "title": "浅水落地",
+      "looping": false,
+      "samples": 10496,
+      "channels": 1,
+      "peak": 0.59814,
+      "rms": 0.09662,
+      "sha256": "dd1e147861d5c7f9aa384b8f9aba4930a76f81bddc0f14526203addcacfa2c52"
+    },
+    {
+      "name": "SFX_Weapon0V1",
+      "title": "回锋大剑",
+      "looping": false,
+      "samples": 12192,
+      "channels": 1,
+      "peak": 0.70355,
+      "rms": 0.15187,
+      "sha256": "ea6f24085730f3a3efcdb29d09fb660bc054469b718db2363e26db38aa32209b"
+    },
+    {
+      "name": "SFX_Weapon0V2",
+      "title": "断垣大剑",
+      "looping": false,
+      "samples": 18272,
+      "channels": 1,
+      "peak": 0.57534,
+      "rms": 0.1526,
+      "sha256": "84e9fd4a82599c56a47b01811421991fd5f71a6ce2c9b6aa251f68de4959f1e9"
+    },
+    {
+      "name": "SFX_Weapon1V1",
+      "title": "追影短刃",
+      "looping": false,
+      "samples": 5024,
+      "channels": 1,
+      "peak": 0.5061,
+      "rms": 0.10686,
+      "sha256": "9aaca5b8a510270e0ea5297676b6f1f7ff63f10802a614c1831e9eb273a1002b"
+    },
+    {
+      "name": "SFX_Weapon1V2",
+      "title": "裂甲短刃",
+      "looping": false,
+      "samples": 5760,
+      "channels": 1,
+      "peak": 0.4456,
+      "rms": 0.10734,
+      "sha256": "944f6c988cc1641e9dbde7b727c432f0050b15cc20b1ccea9c67ee13e920bd29"
+    },
+    {
+      "name": "SFX_Weapon2V1",
+      "title": "踏风长刀",
+      "looping": false,
+      "samples": 9792,
+      "channels": 1,
+      "peak": 0.65507,
+      "rms": 0.15149,
+      "sha256": "ce576de9161717004e61d93017ae48b6b2528d2f782e367e4ab4ba6266ab3673"
+    },
+    {
+      "name": "SFX_Weapon2V2",
+      "title": "沉月长刀",
+      "looping": false,
+      "samples": 14016,
+      "channels": 1,
+      "peak": 0.65096,
+      "rms": 0.15217,
+      "sha256": "0f32149021f93c1c1d33a5f481da188182a2f0c568e860cdc545ab405ef0f74e"
+    },
+    {
+      "name": "SFX_Weapon3V1",
+      "title": "余响手枪",
+      "looping": false,
+      "samples": 11904,
+      "channels": 1,
+      "peak": 0.84533,
+      "rms": 0.11421,
+      "sha256": "68d6afcb9d46ae158052874cc553c3af4a55516334af31e84a5698ded76c358b"
+    },
+    {
+      "name": "SFX_Weapon3V2",
+      "title": "护路手枪",
+      "looping": false,
+      "samples": 8704,
+      "channels": 1,
+      "peak": 0.7834,
+      "rms": 0.14281,
+      "sha256": "21e3083a39f36bb1957bab141e210e82ef175c393864f5b51bc05faa1468a297"
+    },
+    {
+      "name": "SFX_Weapon4V1",
+      "title": "环流冲锋枪",
+      "looping": false,
+      "samples": 4864,
+      "channels": 1,
+      "peak": 0.7,
+      "rms": 0.11666,
+      "sha256": "97743dc369608122778582ce28bd2f187708a162f7b68c389a70ff8040ae350e"
+    },
+    {
+      "name": "SFX_Weapon4V2",
+      "title": "钉阵冲锋枪",
+      "looping": false,
+      "samples": 6752,
+      "channels": 1,
+      "peak": 0.68222,
+      "rms": 0.11576,
+      "sha256": "3c83780e26008a84a47b9c0747c71783d386193e4ed48cefdd669c6c3479ca49"
+    },
+    {
+      "name": "SFX_Weapon5V1",
+      "title": "穿梁步枪",
+      "looping": false,
+      "samples": 12320,
+      "channels": 1,
+      "peak": 0.84533,
+      "rms": 0.12098,
+      "sha256": "f63c06f28e9eb68039bfff91335f4bbd742345b490b0f1f53d020f1d6fb9639c"
+    },
+    {
+      "name": "SFX_Weapon5V2",
+      "title": "校准步枪",
+      "looping": false,
+      "samples": 10656,
+      "channels": 1,
+      "peak": 0.84533,
+      "rms": 0.11901,
+      "sha256": "723bacedfa1ca655ef26b1ffbdfcaf431ac6bcc40da4d47fab052f39cb1d401e"
     }
   ]
 }

@@ -10,6 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "/Game/Roguelite/Audio"
 manifest = json.loads((ROOT / "SourceAssets/ExpeditionAudio/manifest.json").read_text(encoding="utf-8"))
 entries = manifest["sounds"]
+# A project-local opt-in limits this commandlet session to new one-shots.
+# Full imports retain all existing validation and replacement behaviour.
+if unreal.SystemLibrary.get_command_line().lower().split().count('-expeditionfoley'):
+    entries = [e for e in entries if re.fullmatch(r"SFX_(?:Weapon[0-5]V[12]|Step(?:Stone|Board|Iron|Water)[LR]|Land(?:Stone|Board|Iron|Water))", e["name"])]
+    if len(entries) != 24:
+        raise ValueError("Incomplete movement and variant bank")
 owned = {"SFX_" + s for s in ("Dash","Hit","Hurt","Kill","Swing","Telegraph","Upgrade")}
 tasks = []
 for row in entries:

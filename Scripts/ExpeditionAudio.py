@@ -419,6 +419,76 @@ def foley():
     cue('Mechanic','修理师应答',[(0,vowel(.19,119,127,a,m),.68),(.203,vowel(.29,130,108,a,u),.51)],.129)
 
 
+    # Additional one-shots are appended after the original bank. Keeping the
+    # render order stable keeps the previous masters sample-for-sample intact.
+    # Soft heel, toe and a little cloth movement share the contact, with a
+    # separate recording for each foot and a heavier two-footed landing.
+    def sole(kind, side, land):
+        body = (111, 144, 97, 127)[kind]*(1.02 if side else .96)
+        length = .204 if not land else .308
+        heel = slide(length,body*1.81,body*(.59 if land else .73),.002,24 if land else 34,57,.17)
+        parts = [(0,heel,.96),(.003,air(.121,127,468,.002,36),.52),
+                 (.029,air(.166,353,1451,.02,23),.21)]
+        toe = .046 if side else .034
+        if kind==0:    # stone and small loose grit
+            parts += [(.001,air(.085,830,4960,.001,67),.40),(toe,air(.117,724,2772,.005,23),.24)]
+            for j in range(3):
+                parts.append((toe+.013*j,metal(1182+547*j,.039),.09))
+        elif kind==1:  # deck plank and a dowel
+            parts += [(0,metal(294 if side else 263,.142),.52),
+                      (toe,slide(.142,474,398,.002,36,26,.23),.25),
+                      (toe+.012,air(.092,500,1651,.002,37),.19)]
+        elif kind==2:  # bolted plates
+            parts += [(.001,metal(407 if side else 357,.229),.52),
+                      (.012,metal(831 if side else 785,.19),.26),
+                      (toe,clack(1090+88*side),.20)]
+        else:          # shallow water
+            parts += [(.004,air(.158,210,962,.008,26),.66),(toe,air(.19,1090,6251,.012,18),.37)]
+            for j in range(4):
+                p=(241+110*j)*(1+.06*side)
+                parts.append((.025+.023*j,slide(.096,p,p*2.31,.004,36,24,.07),.22))
+        if land:
+            parts += [(.025,slide(.21,142,52,.001,18,31,.38),.82),(.049,air(.153,255,1432,.007,18),.42)]
+        return parts
+
+    for i, (key, title) in enumerate((('Stone','石道'), ('Board','栈板'), ('Iron','铁板'), ('Water','浅水'))):
+        for s, suffix in enumerate(('L','R')):
+            cue('Step'+key+suffix,title+('左步','右步')[s],sole(i,s,False),.071 if i!=3 else .087)
+        cue('Land'+key,title+'落地',sole(i,0,True),.12)
+
+    # New takes for each forged weapon. The main strike is one sound event.
+    # No delayed fake hits; counters and return strokes belong to gameplay.
+    for i,(title,base,sec,band,grind,edge) in enumerate((
+            ('回锋大剑',197,.36,1280,.34,624),('断垣大剑',107,.55,682,.78,289),
+            ('追影短刃',531,.136,2932,.08,1940),('裂甲短刃',326,.159,2249,.47,1172),
+            ('踏风长刀',353,.285,2064,.16,1326),('沉月长刀',217,.401,1312,.46,683))):
+        t=timebase(sec)
+        blade=noise(len(t),104+base,band)*np.sin(np.pi*t/sec)**2
+        scrape=noise(len(t),541,3732)*env(t,.013,19)
+        arc=slide(sec,base*2.14,base*.58,sec*.102,1.2/sec,2.5/sec,.13)
+        parts=[(0,blade,.66),(.001,scrape,grind),(0,arc,.60),(.009,metal(edge,sec*.82),.44)]
+        if i==0: parts += [(.011,metal(edge*1.5,.227),.36)]
+        if i==1: parts += [(.014,slide(.32,204,51,.018,12,17,.33),.52)]
+        if i==3: parts += [(.015,clack(1482),.32)]
+        if i==4: parts += [(.044,air(.217,1063,3683,.063,5),.35)]
+        if i==5: parts += [(.059,metal(452,.359),.44)]
+        cue(f'Weapon{i//2}V{1+i%2}',title,parts,.131 if i//2==1 else .189)
+
+    for i,(title,body,length,tap,port) in enumerate((
+            ('余响手枪',158,.245,1690,7100),('护路手枪',118,.246,1220,4600),
+            ('环流冲锋枪',242,.119,1930,6820),('钉阵冲锋枪',169,.147,1190,4360),
+            ('穿梁步枪',72,.322,1050,5900),('校准步枪',116,.307,2210,8730))):
+        parts=[(0,air(.085,451,port,.001,46),.84),(0,slide(length,645,body,.001,24,81,.31),1.38),
+               (.006,air(length,67,758,.002,6.7/length),.73),(.03,clack(tap),.39)]
+        if i==0: parts += [(.089,metal(784,.263),.35),(.12,air(.13,807,3920,.008,22),.22)]
+        if i==1: parts += [(.009,slide(.146,177,62,.001,16,33,.17),1.04)]
+        if i==2: parts += [(.004,air(.111,1870,6223,.019,13),.28)]
+        if i==3: parts += [(.062,metal(431,.129),.44)]
+        if i==4: parts += [(.02,slide(.262,262,49,.01,12,18,.29),.84),(.075,metal(328,.29),.27)]
+        if i==5: parts += [(.036,slide(.192,1382,881,.007,19,13),.34),(.094,clack(892),.36)]
+        cue(f'Weapon{3+i//2}V{1+i%2}',title,parts,.147 if i//2==1 else .19)
+
+
 def validate(manifest):
     names = set()
     tracks = {}
@@ -445,6 +515,11 @@ def validate(manifest):
             tracks.setdefault(item['theme'],{})[item['layer']] = item['samples']
     if set(tracks)!=set(SCORE):
         raise ValueError('missing score')
+    for s in ('Stone','Board','Iron','Water'):
+        if not {f'SFX_Step{s}L',f'SFX_Step{s}R',f'SFX_Land{s}'} <= names:
+            raise ValueError(f'missing contact sounds on {s}')
+    if not {f'SFX_Weapon{w}V{v}' for w in range(6) for v in (1,2)} <= names:
+        raise ValueError('incomplete weapon variants')
     for key,part in SCORE.items():
         n = round(64*60*RATE/part.bpm)
         expected = ('Base',) if key in ('Camp','Dawn') else ('Base','Drive','Edge')
