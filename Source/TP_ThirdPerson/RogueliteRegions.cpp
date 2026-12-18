@@ -1045,15 +1045,17 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
             }
         }
         Ring(Site+Up*15,244,20,Gold);
-        for (int32 K=-1; K<=1; ++K)
+        for (int32 Slot=1; Slot<=3; ++Slot)
         {
-            const FVector Plinth = Site + FVector(IsFinalArena() ? -198 : 193,K*110,0);
+            const FVector Plinth = Site + FVector(IsFinalArena() ? -198 : 193,(Slot-2)*110,0);
             Block(Plinth+Up*32,FVector(76,97,62),Ink);
             Block(Plinth+Up*72,FVector(80,99,12),Sand);
-            if (IsFinalArena() || K+1 <= FloorNumber)
+            if (IsFinalArena() || Slot <= WedgeCount || Slot == FloorNumber)
             {
-                AActor* Wedge = AddMobile(Plinth+Up*125,FVector(43,44,81),K==0 ? Teal : K==1 ? FColor(247,121,57) : Gold,8,31);
-                if (!IsFinalArena() && K+1==FloorNumber) Room.EventActor = Wedge;
+                const FColor Stone = Slot==1 ? Gold : Slot==2 ? Teal : FColor(247,121,57);
+                AActor* Wedge = AddMobile(Plinth+Up*125,FVector(43,44,81),Stone,8,31);
+                if (Wedge) Wedge->Tags.Add(TEXT("ExitWedge"));
+                if (Slot == FloorNumber) Room.EventActor = Wedge;
             }
         }
     }
@@ -1089,6 +1091,21 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
         {
             Block(Booth+FVector(0,Lane*68,286),FVector(263,67,19),Lane%2 ? Accent : Sand,FRotator(12,0,0));
             Block(Booth+FVector(-125,Lane*68,252),FVector(17,67,26),Lane%2 ? Accent : Sand);
+        }
+        if (Room.bCharted && FloorNumber == 3)
+        {
+            // The same teal sail as the shipping chart identifies the loan
+            // service. Keep the marker above the canopy and the aisle clear.
+            const FVector Keel = Booth + FVector(-18,0,327);
+            for (int32 Tier=0; Tier<3; ++Tier)
+                Block(Keel+Up*(Tier*13),FVector(68+Tier*7,116+Tier*42,14),Tier==1 ? Gold : Oak);
+            Block(Keel+FVector(0,18,101),FVector(11,11,141),Truss);
+            for (int32 Reef=0; Reef<5; ++Reef)
+            {
+                Block(Keel+FVector(-2,-39+Reef*9,57+Reef*22),FVector(14,96-Reef*18,22),Reef==1 ? Sand : Teal);
+                if (Reef<3) Block(Keel+FVector(-2,56-Reef*7,57+Reef*22),FVector(14,59-Reef*14,22),Sand);
+            }
+            Block(Keel+FVector(0,42,162),FVector(14,45,21),Gold);
         }
         for (int32 Item=-1; Item<=1; ++Item)
         {
@@ -1237,7 +1254,7 @@ void ARogueliteDungeon::SetEventMarker(FRogueliteRoom& Room)
     if (Room.Type == ERogueliteRoomType::Boss)
     {
         Room.EventMarker->SetActorHiddenInGame(IsFinalArena() ? bFinalConfirmed : !bRegionExitReady);
-        if (Room.EventActor.IsValid()) Room.EventActor->SetActorHiddenInGame(!bRegionExitReady);
+        if (Room.EventActor.IsValid()) Room.EventActor->SetActorHiddenInGame(!IsRewardClaimed(Room.Id));
         return;
     }
     const bool bClosed = Room.EventState >= S::Complete;
@@ -1277,6 +1294,14 @@ void ARogueliteDungeon::SetEventMarker(FRogueliteRoom& Room)
 
 void ARogueliteDungeon::TickScenery(float DeltaSeconds)
 {
+    // The chest commits the grant before its lid shuts. Show the earned
+    // stone now while keeping the exit unavailable until the animation ends.
+    if (CurrentRoomId==4 && !bRegionExitReady && Rooms.IsValidIndex(4))
+    {
+        auto& Guard = Rooms[4];
+        if (Guard.EventActor.IsValid() && Guard.EventActor->IsHidden() && IsRewardClaimed(4))
+            Guard.EventActor->SetActorHiddenInGame(false);
+    }
     SceneryClock += DeltaSeconds;
     for (const FMotionProp& Part : MovingProps)
     {

@@ -476,6 +476,12 @@ void ARogueliteCampaignVerification::AuditTrading()
     Dungeon->CurrentRoomId = RoomId;
     Dungeon->Rooms[RoomId].bDiscovered = true;
     Dungeon->ActivateRoom(RoomId,Player);
+    // The last chart transaction in the tidal survey followed the ship.
+    // Exercise the resulting marker after the district has actually changed.
+    const bool bShipment = Floor == 3;
+    Check(Dungeon->Rooms[RoomId].bCharted == bShipment &&
+        Dungeon->GetInteractionHint().Contains(TEXT("货船到港")) == bShipment,
+        TEXT("shipping chart unlocks the merchant trial only at the marked furnace station"));
     Check(Dungeon->CanPlayerAttack() && CheckPracticeTarget(*Player,Dungeon->Rooms[RoomId]),
         TEXT("station practice is reachable and cannot award gold or experience"));
     Player->BuyHealing(10.f);
@@ -487,7 +493,24 @@ void ARogueliteCampaignVerification::AuditTrading()
         Dungeon->TryInteract(Player);
         Pick(1);
         Check(!Selectable(0) && !Selectable(1) && !Selectable(2) && !Selectable(3),TEXT("shop disables every unaffordable purchase"));
-        PC->BackPage();
+        if (bShipment)
+        {
+            const int32 Loan = Dungeon->Station.Weapon;
+            const int32 Old = Player->GetWeaponVariant(Loan/3);
+            const auto& Here = Dungeon->Rooms[RoomId];
+            Check(Loan >= 0 && Pick(4) && !PC->Page && Dungeon->TrialRoom == RoomId && !Dungeon->IsSafeToSave() &&
+                Player->GetWeaponVariant(Loan/3)==Loan%3 && CheckPracticeTarget(*Player,Here) && Player->GetGold()==Wallet,
+                TEXT("a charted merchant lends the unsold weapon for practice with an empty wallet"));
+            const FVector Direction = (Dungeon->Rooms[Here.Neighbors[0]].Center-Here.Center).GetSafeNormal2D();
+            Place(Here.Center+Direction*(FMath::Max(Here.HalfExtent.X,Here.HalfExtent.Y)+180));
+            Dungeon->Tick(.016f);
+            Check(Dungeon->TrialRoom==INDEX_NONE && Player->GetWeaponVariant(Loan/3)==Old &&
+                !Dungeon->Station.bWeaponSold && Player->GetGold()==Wallet,
+                TEXT("leaving the station automatically returns the trial without a sale"));
+            Place(RogueRegion::ServicePoint(Here));
+        }
+        else Check(PC->Page && PC->Page->Items.Num()==5,TEXT("unmarked shops have no shipment to borrow"));
+        if (PC->Page) PC->BackPage();
     }
     Player->AddGold(600);
     Dungeon->TryInteract(Player);
@@ -514,10 +537,20 @@ void ARogueliteCampaignVerification::AuditTrading()
     const int32 NextWeapon = Dungeon->Station.Weapon;
     Check(Player->GetGold()==Wallet+450 && !Selectable(1) && !Selectable(3) && NextWeapon!=Original &&
         Dungeon->Station.Circuit==Circuit,TEXT("refresh replaces only the unsold entry"));
+    if (bShipment)
+    {
+        const int32 Prior = Player->GetWeaponVariant(NextWeapon/3);
+        Check(Pick(4) && Dungeon->TrialRoom == RoomId && Player->GetWeaponVariant(NextWeapon/3)==NextWeapon%3,
+            TEXT("the charted trial follows the refreshed weapon stock"));
+        Check(Dungeon->TryInteract(Player) && Dungeon->IsSafeToSave() && Selectable(2) && Selectable(4) &&
+            Player->GetWeaponVariant(NextWeapon/3)==Prior && Player->GetGold()==Wallet+450,
+            TEXT("handing back the new loan reopens the same merchant with no charge"));
+    }
     Pick(2);
     Check(!Selectable(2) && Player->GetWeaponVariant(NextWeapon/3)==NextWeapon%3 &&
         Player->GetGold()==Wallet+360,TEXT("purchased refreshed variant for 90"));
-    Pick(4);
+    if (bShipment) Check(!Selectable(4) && Selectable(5),TEXT("selling the weapon also closes its trial"));
+    Pick(bShipment ? 5 : 4);
     Pick(3);
     const int32 First = Player->GetCircuitId(0), Second = Player->GetCircuitId(1);
     Pick(0);
@@ -560,6 +593,25 @@ void ARogueliteCampaignVerification::AuditTrading()
             Check(FreeGone && !Selectable(0) && !Selectable(1) && !Selectable(2) && !Selectable(3) &&
                 Player->GetGold()==Left && Player->GetHealth()<Player->GetMaxHealth(),
                 TEXT("restored station prevents duplicate healing, refresh, weapon and circuit purchases"));
+            if (bShipment)
+            {
+                Check(Dungeon->Rooms[RoomId].bCharted && !Selectable(4) && Selectable(5) &&
+                    PC->Page->Items[4].Tag.Contains(TEXT("售罄")),
+                    TEXT("restoring the charted station preserves its sold shipment"));
+                Pick(5);
+                // Fill the free slot, then deliberately replace the fused
+                // circuit. The station must explain the spent opportunity.
+                for (int32 Id = 1; Id < 18 && Player->GetCombinationId() >= 0; ++Id)
+                {
+                    if (Player->GetCircuitRank(Id)>0) continue;
+                    for (int32 Slot=0; Slot<3; ++Slot)
+                        if (Player->GetCircuitId(Slot)>=18) { Player->GrantCircuit(Id,1,Slot); break; }
+                }
+                Check(Pick(4) && Player->GetCombinationId()<0 && Player->HasCombinedCircuits() &&
+                    !Selectable(0) && PC->Page && PC->Page->Items.IsValidIndex(0) &&
+                    PC->Page->Items[0].Tag.Contains(TEXT("本局已组合")),
+                    TEXT("discarding a fusion never restores a second combination opportunity"));
+            }
             PC->BackPage();
         }
     }

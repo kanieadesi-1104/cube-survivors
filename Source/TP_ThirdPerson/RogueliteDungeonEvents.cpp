@@ -73,7 +73,8 @@ FString ARogueliteDungeon::GetInteractionHint() const
     if (TrialRoom != INDEX_NONE) return TEXT("归还试用武器");
     if (ActiveRoomId != INDEX_NONE || !IsNearService(Room,Player->GetActorLocation())) return {};
     if (IsFinalArena()) return bFinalConfirmed ? FString() : FString(TEXT("启动归零机枢"));
-    if (Room.Type == ERogueliteRoomType::Shop) return TEXT("补给、整备与存档");
+    if (Room.Type == ERogueliteRoomType::Shop)
+        return Room.bCharted && !Station.bWeaponSold ? TEXT("货船到港 · 试用与补给") : TEXT("补给、整备与存档");
     if (Room.Type == ERogueliteRoomType::Event)
     {
         if (Room.EventState == ERogueEventState::Prize) return TEXT("领取事件奖励");
@@ -154,7 +155,11 @@ bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
     if (TrialRoom != INDEX_NONE)
     {
         ReturnTrialWeapon(*Player);
-        if (IsNearService(Room,Player->GetActorLocation())) OpenEvent(Room);
+        if (IsNearService(Room,Player->GetActorLocation()))
+        {
+            if (Room.Type == ERogueliteRoomType::Shop) OpenStation(1);
+            else OpenEvent(Room);
+        }
         return true;
     }
     if (ActiveRoomId != INDEX_NONE || !IsNearService(Room,Player->GetActorLocation())) return false;
@@ -180,6 +185,16 @@ bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
     if (Room.Type == ERogueliteRoomType::Shop) { OpenStation(); return true; }
     if (Room.Type == ERogueliteRoomType::Event) { OpenEvent(Room); return true; }
     if (Room.Type != ERogueliteRoomType::Boss || !bRegionExitReady) return false;
+    // Revisit the first chapter after declining to leave, or after restoring
+    // its checkpoint. Reopening the page must not replay the chest grant.
+    if (FloorNumber == 1 && Mode && Mode->UsesJourneyFlow())
+    {
+        auto* PC = Cast<ARoguelitePlayerController>(Player->GetController());
+        if (!PC) return false;
+        bAwaitingRegionChoice = true;
+        PC->ShowRegionComplete();
+        return true;
+    }
     const int32 Floor = FloorNumber;
     int32 Unclaimed = 0, Prizes = 0;
     for (const auto& Other : Rooms)

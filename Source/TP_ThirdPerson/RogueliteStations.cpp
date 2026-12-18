@@ -111,11 +111,13 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
 {
     using P = ARoguelitePlayerCharacter;
     P* Hero = HeroInRoom(7);
-    if (!Hero || ActiveRoomId != INDEX_NONE || !IsNearService(Rooms[7],Hero->GetActorLocation())) return;
+    if (!Hero || ActiveRoomId != INDEX_NONE || TrialRoom != INDEX_NONE || !IsNearService(Rooms[7],Hero->GetActorLocation())) return;
     const int32 Balance = Hero->GetGold(), Heal = Depth >= 3 ? 1 : 2;
     const bool Wounded = Hero->GetHealth() < Hero->GetMaxHealth();
     const int32 Id = Station.Circuit;
     const int32 Weapon = Station.Weapon;
+    const bool bShipment = FloorNumber == 3 && bChartNextStation && Rooms[7].bCharted;
+    const bool bNewWeapon = Weapon >= 0 && Hero->GetWeaponVariant(Weapon/3) != Weapon%3;
     const int32 Rank = Id < 0 ? 3 : Station.bCircuitSold ? FMath::Max(1,Hero->GetCircuitRank(Id)) : Hero->GetCircuitRank(Id)+1;
     const int32 Cost = Rank == 1 ? 60 : 100;
     const auto Profession = Hero->GetRole();
@@ -128,7 +130,9 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
         Options.Add({FloorNumber == 1 ? TEXT("树荫补给") : FloorNumber == 2 ? TEXT("岸灯补给") : TEXT("炉旁补给"),
             FString::Printf(TEXT("回复 %d 生命，本区一次"),Heal),
             Station.bFreeHeal ? TEXT("已领取") : Wounded ? TEXT("免费") : TEXT("生命已满"),Wounded && !Station.bFreeHeal});
-        Options.Add({TEXT("商人"),TEXT("额外治疗、回路和武器变体。可花 30 金刷新一次。"),TEXT("查看货架")});
+        Options.Add({bShipment ? TEXT("商人 · 货船到港") : TEXT("商人"),
+            bShipment ? TEXT("航图指引货船抵达。未售出的武器可先试用，再决定是否购买。另售治疗与回路。") :
+            TEXT("额外治疗、回路和武器变体。可花 30 金刷新一次。"),TEXT("查看货架")});
         Options.Add({TEXT("切换为 ")+P::SkillLabel(Profession,Other),SkillReady ? P::SkillDescription(Profession,Other)+TEXT(" · 更换后需等待完整冷却") :
             TEXT("当前职业击败首位守卫后解锁。"),SkillReady ? TEXT("免费") : TEXT("未解锁"),SkillReady});
         Options.Add({TEXT("调整回路顺序"),TEXT("交换两个插槽，按新的顺序轮换赋能。"),TEXT("调整")});
@@ -137,7 +141,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
     }
     else if (Page == 1)
     {
-        Title = TEXT("驿站商人");
+        Title = bShipment ? TEXT("驿站商人 · 货船到港") : TEXT("驿站商人");
         auto Price = [Balance](int32 Amount,bool bSold) -> FString
         {
             if (bSold) return TEXT("已售罄");
@@ -153,10 +157,17 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
             Price(Cost,Station.bCircuitSold),!Station.bCircuitSold && Rank<=2 && Balance>=Cost});
         Options.Add({Weapon < 0 ? FString(TEXT("暂无变体")) : P::WeaponLabel(Weapon/3,Weapon%3),
             RogueRegion::WeaponTrade(*Hero,Weapon),Price(90,Station.bWeaponSold),
-            !Station.bWeaponSold && Weapon>=0 && Hero->GetWeaponVariant(Weapon/3) != Weapon%3 && Balance>=90});
+            !Station.bWeaponSold && bNewWeapon && Balance>=90});
         Options.Add({TEXT("刷新货架"),TEXT("更换未售出的回路和变体。已购买的商品不会补货。"),
             Station.bRefreshed ? FString(TEXT("已刷新")) : Price(30,false),
             !Station.bRefreshed && (!Station.bWeaponSold || !Station.bCircuitSold) && Balance>=30});
+        if (bShipment)
+        {
+            Options.Add({Weapon < 0 ? FString(TEXT("暂无试用品")) : TEXT("试用 ")+P::WeaponLabel(Weapon/3,Weapon%3),
+                TEXT("在右侧木靶试招。交互或离站时归还。要带走这件武器，请归还后在货架购买。"),
+                Station.bWeaponSold ? TEXT("已售罄") : bNewWeapon ? TEXT("免费试用") : TEXT("已装备"),
+                !Station.bWeaponSold && bNewWeapon});
+        }
         Options.Add({TEXT("返回驿站"),TEXT("保留当前货架与余额。"),TEXT("返回")});
     }
     else if (Page == 2)
@@ -183,10 +194,10 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
         {
             const bool bReady = Hero->CanCombineCircuits(Recipe,FloorNumber);
             Options.Add({P::CircuitLabel(18+Recipe),FString::Printf(TEXT("消耗%s · %s · 腾出一槽"),
-                Materials[Recipe],*P::CircuitDescription(18+Recipe)),Hero->GetCombinationId() >= 0 ? TEXT("本局已组合") :
+                Materials[Recipe],*P::CircuitDescription(18+Recipe)),Hero->HasCombinedCircuits() ? TEXT("本局已组合") :
                 bReady ? TEXT("180 金") : TEXT("材料未齐"),bReady && Balance>=180});
         }
-        Options.Add({TEXT("返回驿站"),TEXT("每局只能持有一片组合回路。"),TEXT("返回")});
+        Options.Add({TEXT("返回驿站"),TEXT("每局只能组合一次。替换掉组合回路也不会返还机会。"),TEXT("返回")});
     }
     const FString Summary = FString::Printf(TEXT("%d 金 · 生命 %.1f / %.0f · %s%s%s"),Balance,
         Hero->GetHealth(),Hero->GetMaxHealth(),*P::SkillLabel(Profession,Hero->GetSkillIndex()),
@@ -209,10 +220,10 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
         Weak->OpenStation(Page,Success ? Label : FString(TEXT("未成交 · 请检查资格与余额")));
     };
     RogueExpedition::Choose(this,MoveTemp(Title),Summary,MoveTemp(Options),
-        [Weak,Level,Page,Heal,Id,Rank,Cost,Weapon,Other,Done](int32 I)
+        [Weak,Level,Page,Heal,Id,Rank,Cost,Weapon,Other,bShipment,Done](int32 I)
         {
             auto* Self = Weak.Get();
-            if (!Self || Self->FloorNumber != Level || Self->ActiveRoomId != INDEX_NONE) return;
+            if (!Self || Self->FloorNumber != Level || Self->ActiveRoomId != INDEX_NONE || Self->TrialRoom != INDEX_NONE) return;
             auto* Player = Self->HeroInRoom(7);
             if (!Player || !Self->IsNearService(Self->Rooms[7],Player->GetActorLocation())) return;
             FRogueStation& Shop = Self->Station;
@@ -259,6 +270,13 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
                     const bool Ok = !Shop.bRefreshed && (!Shop.bCircuitSold || !Shop.bWeaponSold) && Player->SpendGold(30);
                     if (Ok) { Shop.bRefreshed = true; Self->Restock(*Player); }
                     Done(Ok,TEXT("货架已刷新 · −30 金"));
+                }
+                else if (I == 4 && bShipment)
+                {
+                    if (!Self->bChartNextStation || !Self->Rooms[7].bCharted || Shop.bWeaponSold ||
+                        Weapon < 0 || Weapon != Shop.Weapon || Player->GetWeaponVariant(Weapon/3)==Weapon%3) return;
+                    Player->BeginVariantTrial(Weapon/3,Weapon%3);
+                    if (Player->GetWeaponVariant(Weapon/3)==Weapon%3) Self->TrialRoom = 7;
                 }
                 else Self->OpenStation();
                 return;

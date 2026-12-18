@@ -19,6 +19,19 @@
 #include "Misc/Parse.h"
 #include "UnrealClient.h"
 
+namespace RogueCampaign
+{
+    static int32 VisibleWedges(const UObject* Context)
+    {
+        TArray<AActor*> Stones;
+        UGameplayStatics::GetAllActorsWithTag(Context,TEXT("ExitWedge"),Stones);
+        int32 Count = 0;
+        for (const auto* Stone : Stones)
+            if (IsValid(Stone) && !Stone->IsHidden()) ++Count;
+        return Count;
+    }
+}
+
 ARogueliteCampaignVerification::ARogueliteCampaignVerification()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -91,6 +104,7 @@ bool ARogueliteCampaignVerification::VerifyFloor()
             Dungeon->IsFinalArena() && Dungeon->IsSafeToSave() && Dungeon->GetWedgeCount() == 3 &&
             !Mode->IsRunOver() && Dungeon->GetActiveRoomId() == INDEX_NONE,
             TEXT("three wedges admit player to an independent safe atrium before final activation"));
+        Check(RogueCampaign::VisibleWedges(this)==3,TEXT("all three earned wedges are visible at the atrium entrance"));
         Next(EStep::Final);
         return true;
     }
@@ -319,6 +333,12 @@ void ARogueliteCampaignVerification::ObserveChest()
         ((!Room.bElite && Room.Type != ERogueliteRoomType::Boss) || InRoom[0]->GetTier() == 2),
         TEXT("one unclaimed chest with a free option, gold tier on elite and guard clears"));
     Loot = InRoom[0];
+    if (Room.Type==ERogueliteRoomType::Boss)
+    {
+        Check(Room.EventActor.IsValid() && Room.EventActor->IsHidden() &&
+            RogueCampaign::VisibleWedges(this)==Floor-1 && Dungeon->GetWedgeCount()==Floor-1,
+            TEXT("unclaimed guardian wedge remains hidden, earlier stones still visible"));
+    }
     TArray<UStaticMeshComponent*> Parts;
     Loot->GetComponents(Parts);
     int32 AuthoredParts = 0;
@@ -524,7 +544,14 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
                 if (Lid)
                 {
                     const float Angle = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Lid->GetRelativeRotation().Vector().Z, -1.0, 1.0)));
-                    bClosing |= TopAngle > 75 && Angle < 15;
+                    if (!bClosing && TopAngle > 75 && Angle < 15)
+                    {
+                        bClosing = true;
+                        if (RoomId==4)
+                            Check(Loot->IsRewardGranted() && RogueCampaign::VisibleWedges(this)==Floor &&
+                                Dungeon->GetWedgeCount()==Floor,
+                                TEXT("guardian wedge appears on grant before the chest disappears"));
+                    }
                     TopAngle = FMath::Max(TopAngle, Angle);
                 }
                 if (Loot->IsRewardGranted() && !bRewardSeen)

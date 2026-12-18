@@ -36,7 +36,7 @@ namespace RogueEventChoices
             return bOther ? TEXT("已为记录员标记出口，获得 20 金。") : TEXT("记录员已安全通过，回路已领取。");
         case 3: return bOther ? TEXT("右闸已打开，回路已领取。") : TEXT("左闸已打开，治疗已领取。");
         case 4: return TEXT("沉箱已开启，绞盘停止运转。");
-        case 5: return bOther ? TEXT("已经在航图上标出赤铁熔炉的武器商人。") : TEXT("已标记潮汐精英，遗物池包含岸灯、漂流结、闸轮芯与远潮镜。");
+        case 5: return bOther ? TEXT("已经在航图上标出炉旁驿站。货船到港后，可以先试用商人的武器。") : TEXT("已标记潮汐精英，遗物池包含岸灯、漂流结、闸轮芯与远潮镜。");
         case 6: return TEXT("过载锻台已冷却，回路已升阶。");
         case 7:
             if (Room.ResultIndex == 3) return TEXT("高压挑战完成，已获得 80 金并保留原有遗物。");
@@ -149,7 +149,7 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
     {
         Subtitle = TEXT("航图上画着北堤的闸轮、灯塔下的暗渠和通向赤铁的货船。选择一个优先标记。");
         Add(A::SurveyElite,0,TEXT("标记闸轮和灯塔"),TEXT("标出精英房并查看潮汐遗物池。"),TEXT("本区"));
-        Add(A::SurveyFurnace,0,TEXT("追踪货船航线"),TEXT("在下一区域提前标出可取得武器变体的驿站。"),TEXT("赤铁熔炉"));
+        Add(A::SurveyFurnace,0,TEXT("追踪货船航线"),TEXT("提前标出炉旁驿站。货船到港后可免费试用商人的武器，带走需付 90 金。"),TEXT("赤铁熔炉"));
     }
     else if (Event == 6)
     {
@@ -252,7 +252,7 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
                 return;
             case A::SurveyFurnace:
                 Self->bChartNextStation = true;
-                Complete(TEXT("已预先标出赤铁驿站的武器货架"),2);
+                Complete(TEXT("已标记炉旁驿站 · 货船到港后可试用武器"),2);
                 return;
             case A::Pay:
                 if (Before != S::Available) return;

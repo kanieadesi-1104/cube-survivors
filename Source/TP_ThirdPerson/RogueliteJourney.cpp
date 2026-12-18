@@ -344,14 +344,14 @@ void ARogueliteGameMode::StageCamp()
     auto* PC = GetWorld()->GetFirstPlayerController();
     if (!PC) return;
     if (!IsValid(Camp)) Camp = GetWorld()->SpawnActor<ARogueliteCamp>();
-    const FVector Eye = ARogueliteCamp::Origin()+FVector(-2490,-1190,920);
-    const FRotator Facing = FRotator(-12,4,0);
+    const FVector Eye = ARogueliteCamp::Origin()+FVector(-2230,-1020,720);
+    const FRotator Facing = FRotator(-11,5,0);
     auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
     if (!Camera) Camera = GetWorld()->SpawnActor<ACameraActor>(Eye,Facing);
     if (Camera)
     {
         Camera->GetCameraComponent()->bConstrainAspectRatio=false;
-        Camera->GetCameraComponent()->FieldOfView=70;
+        Camera->GetCameraComponent()->FieldOfView=65;
         PC->SetViewTarget(Camera);
     }
 }
@@ -577,6 +577,14 @@ void ARoguelitePlayerController::ContinueAdventure()
 }
 
 void ARoguelitePlayerController::ShowRunResult() { SetMenuScreen(ERogueliteMenuScreen::Result); }
+
+void ARogueliteDungeon::StayInRegion()
+{
+    if (!bAwaitingRegionChoice || !bRegionExitReady || !Mode || Mode->IsRunOver()) return;
+    bAwaitingRegionChoice = false;
+    if (auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0)))
+        Hero->SetStatusMessage(TEXT("随时可回到古门禁地，从金纹出口继续"));
+}
 
 void ARogueliteDungeon::ContinueAfterRegion()
 {

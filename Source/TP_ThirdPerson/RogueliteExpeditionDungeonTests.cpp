@@ -245,6 +245,40 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
     TestTrue(TEXT("错误版本不覆盖当前地图"),Broken.IsError() && D->Doors.Num() == DoorCount);
     D->DestroyFloor();
 
+    // Saving just after receiving the wedge and saving after backtracking
+    // both restore a traversable exit without replaying the first chapter.
+    D->FloorNumber = 1;
+    D->WedgeCount = 0;
+    D->bForgeEligible = D->bChartNextStation = false;
+    if (!D->PreviewLayout(D->RunSeed,D->Rooms,D->bUsedFallback,false,1,false,D->Depth)) return false;
+    for (int32 Id : {1,2,3,4,7})
+    {
+        auto& Room = D->Rooms[Id];
+        Room.bDiscovered = true;
+        Room.State = R::Cleared;
+        Room.bRewardGranted = Room.bRewardClaimed = Id != 7;
+    }
+    for (int32 SavedRoom : {4,7})
+    {
+        D->CurrentRoomId = SavedRoom;
+        TArray<uint8> PostGuardian;
+        {
+            FMemoryWriter Write(PostGuardian,true);
+            D->SerializeExpedition(Write);
+            if (!TestFalse(TEXT("首区领取定界楔后仍可保存"),Write.IsError())) return false;
+        }
+        FMemoryReader Read(PostGuardian,true);
+        D->SerializeExpedition(Read);
+        if (!TestTrue(TEXT("读回首区守卫或折返驿站的断点"),!Read.IsError() && Read.AtEnd() &&
+            D->CurrentRoomId == SavedRoom && D->Rooms.Num() >= 10)) return false;
+        TestTrue(TEXT("续档不强制弹窗，不复发奖励，金纹出口仍可交互"),D->bRegionExitReady &&
+            !D->bBossLootCollected && !D->IsAwaitingRegionChoice() && D->GetWedgeCount() == 1 &&
+            D->IsRewardClaimed(4) && !D->Rooms[4].RewardChest.IsValid() &&
+            D->Rooms[4].EventActor.IsValid() && !D->Rooms[4].EventActor->IsHidden() &&
+            D->Doors[D->Rooms[4].DoorIds[0]]->IsOpen());
+    }
+    D->DestroyFloor();
+
     // Timings are driven by the same game-time path as the live event, never the operating-system clock.
     D->FloorNumber = 1;
     D->CurrentRoomId = 8;

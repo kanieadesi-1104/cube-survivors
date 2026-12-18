@@ -156,11 +156,33 @@ namespace RogueUI
             *RogueProfile::Duration(R.Seconds),R.Kills,R.Triggers,R.Earned);
         FString Bonus;
         if (J->LatestUnlock>=0) Bonus=TEXT("\n工坊新蓝图    ")+ARoguelitePlayerCharacter::WeaponLabel(J->LatestUnlock/3,J->LatestUnlock%3);
-        P->Add(TEXT("前往潮汐回廊"),TEXT("守卫放下了盾。大门背面刻满熟悉的名字，每个名字旁都画着一间小屋。\n\n记录员  ·  “它在守着我们回家的路。”\n\n保留当前装备与资源。职业爆发已开放。")+Bonus,TEXT("继续"));
+        const auto* Mode=PC.GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+        int32 Chests=0, Prizes=0;
+        if (const auto* Dungeon=Mode?Mode->GetDungeon():nullptr)
+        {
+            for (const auto& Room:Dungeon->GetRooms())
+            {
+                Chests+=Room.bRewardGranted && !Dungeon->IsRewardClaimed(Room.Id);
+                Prizes+=Room.EventState==ERogueEventState::Prize;
+            }
+        }
+        const FString Pending=Chests || Prizes ?
+            FString::Printf(TEXT("还有 %d 个宝箱、%d 份事件奖励未领。"),Chests,Prizes) : TEXT("已发现的奖励均已领取。");
+        const FString Exit=Pending+TEXT("离开后无法返回本区。");
+        P->Add(TEXT("前往潮汐回廊"),TEXT("守卫放下了盾。大门背面刻满熟悉的名字，每个名字旁都画着一间小屋。\n\n记录员  ·  “它在守着我们回家的路。”\n\n保留当前装备与资源。职业爆发已开放。")+Bonus+TEXT("\n\n")+Exit,TEXT("继续"));
         P->Add(TEXT("查看本区构筑"),R.Details(),TEXT("复盘"));
         P->Add(TEXT("保存并返回标题"),TEXT("下次从石楔出口继续，保留当前冒险的装备与资源。"));
         P->Add(TEXT("结束冒险，回营地"),TEXT("保留首区勘测收入与新蓝图，营地可以试用新技能。结束后将清空本局装备。")+Bonus,TEXT("需确认"));
-        P->Accept=[&PC,J](int32 I)
+        P->Add(TEXT("留在本区"),Pending+TEXT("\n\n可以回头探索支路。准备好后，在古门禁地的金纹出口再次打开本页。"),TEXT("探索"));
+        auto Stay=[&PC,J]()
+        {
+            auto* GM=PC.GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
+            if (!GM || !GM->GetDungeon()) return;
+            J->StoryPending=-1;
+            GM->GetDungeon()->StayInRegion();
+            PC.ResumeGame();
+        };
+        P->Accept=[&PC,J,Stay](int32 I)
         {
             J->StoryPending=-1;
             if (I==0) PC.ContinueAdventure();
@@ -175,9 +197,10 @@ namespace RogueUI
                 PC.ShowPage(Q);
             }
             else if (I==2) PC.RequestQuitToTitle();
-            else PC.RequestRetreat();
+            else if (I==3) PC.RequestRetreat();
+            else Stay();
         };
-        P->Cancel=[&PC](){ PC.ContinueAdventure(); };
+        P->Cancel=Stay;
         return P;
     }
 

@@ -172,8 +172,10 @@ void ARogueliteDungeon::SerializeExpedition(FArchive& Ar)
         SetEventMarker(Room);
     }
     UpdateDoors(); // Reconstruct closed boss gates instantly while the dungeon is inactive.
-    bBossLootCollected = bRegionExitReady && (FloorNumber == 1 ||
-        RogueExpedition::Challenge(this) == EExpeditionChallenge::Region);
+    // A claimed wedge unlocks the physical exit. Resuming a side room must
+    // not interrupt exploration by opening the first chapter's summary again.
+    // A region challenge, however, ends at the claim even after a restart.
+    bBossLootCollected = bRegionExitReady && RogueExpedition::Challenge(this) == EExpeditionChallenge::Region;
     bStarted = true;
     if (!ValidateLayout()) Ar.SetError();
     UE_LOG(LogTemp,Display,TEXT("DUNGEON_RESTORE seed=%d floor=%d room=%d wedges=%d valid=%d"),

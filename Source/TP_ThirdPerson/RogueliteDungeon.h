@@ -106,6 +106,7 @@ public:
     void StartRun();
     bool IsAwaitingRegionChoice() const { return bAwaitingRegionChoice; }
     void ContinueAfterRegion();
+    void StayInRegion();
     bool IsSafeToSave() const;
     void SerializeExpedition(FArchive& Ar);
     bool TryInteract(ARoguelitePlayerCharacter* Player);
