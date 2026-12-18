@@ -189,9 +189,16 @@ void ARogueliteHUD::DrawVitals(const ARoguelitePlayerCharacter* Hero, bool Camp)
     }
     else
     {
-        const auto Info=Reload ? FString(TEXT("换弹中")) : FString::Printf(TEXT("%02d / %02d"),Hero->GetMagazineAmmo(),Hero->GetMagazineCapacity());
-        FitText(Info,V+FVector2D(Right,8),91,15,Reload || Hero->GetMagazineAmmo()==0 ? RewardColor : White,true,true);
-        FitText(Key(PlayerOwner,A::Reload)+TEXT("  换弹"),V+FVector2D(Right,29),90,10,Muted,true);
+        const float Quick=Hero->GetPrecisionReadySeconds();
+        const FString ReloadKey=Key(PlayerOwner,A::Reload);
+        const bool Fast=Reload && Hero->IsEnhancedReload();
+        const auto Info=Reload ? FString(Fast?TEXT("快速换弹"):TEXT("换弹中")) :
+            FString::Printf(TEXT("%02d / %02d"),Hero->GetMagazineAmmo(),Hero->GetMagazineCapacity());
+        FitText(Info,V+FVector2D(Right,8),91,15,Fast?HealthColor:Reload || Hero->GetMagazineAmmo()==0 ? RewardColor : White,true,true);
+        const FString Action=Quick>0 ? FString::Printf(TEXT("%s  快装 %.1f"),*ReloadKey,Quick) :
+            Fast?TEXT("精准加速"):ReloadKey+TEXT("  换弹");
+        FitText(Action,V+FVector2D(Right,29),96,10,Quick>0?RewardColor:Fast?HealthColor:Muted,true,Quick>0 || Fast);
+        if (Quick>0) RectHUD(V+FVector2D(Right-42,46),{84*FMath::Clamp(Quick/3.f,0.f,1.f),2},RewardColor);
     }
     auto Resource=[&](const TCHAR* Name,float Current,float Max,float Y,const FLinearColor& Tone,float Tall,bool Segments)
     {
@@ -368,7 +375,10 @@ void ARogueliteHUD::DrawMessages(const ARoguelitePlayerCharacter* Hero, const AR
     const FString Feedback=Hero->GetCombatFeedback();
     const FString Tutorial=J ? J->GetHint(*Hero,*Mode) : FString();
     const FString Training=Hero->GetTrainingReadout();
-    const bool HasTraining=!Training.IsEmpty();
+    const bool HasTraining=!Training.IsEmpty() && !Prompt.Contains(TEXT("\n"));
+    const auto* Practice=Camp && J ? J->PracticeTarget.Get() : nullptr;
+    const bool Rehearsing=Practice && Practice->IsSpeciesPreview() &&
+        FVector::Dist2D(Hero->GetActorLocation(),Practice->GetActorLocation())<1140;
     const float InputBand=FMath::Max(296.f,float(LayoutSize.X)*.401f-59.f);
     const float AltY=LayoutSize.Y-(Camp?126.f:203.f);
     const float PromptY=LayoutSize.Y-(Camp?86.f:97.f);
@@ -425,13 +435,29 @@ void ARogueliteHUD::DrawMessages(const ARoguelitePlayerCharacter* Hero, const AR
     const float TopY=BossFight?116.f:24.f;
     if (J && J->bSaveFailed)
         Caption(TEXT("存档未写入，请检查磁盘空间"),TopY,TopWidth,14,WarningColor);
+    else if (Rehearsing)
+    {
+        const bool Success=Practice->HasPracticeSuccess();
+        const bool Warning=Practice->HasVisibleWarning();
+        const auto Accent=Success?HealthColor:Warning?WarningColor:RewardColor;
+        const float W=FMath::Min(530.f,float(LayoutSize.X)-605.f);
+        const float Size=FMath::Clamp(CaptionSize,13.f,18.f);
+        const float H=Size*1.5f+47;
+        const FVector2D At((LayoutSize.X-W)*.5,18);
+        PanelHUD(At,{W,H},Accent);
+        FitText(TEXT("无伤演练    /    ")+Practice->GetEnemyLabel(),At+FVector2D(15,7),W-113,14,White,false,true);
+        FitText(Success?TEXT("应对成功"):Warning?TEXT("预警中"):TEXT("观察动作"),
+            At+FVector2D(W-54,8),78,12,Accent,true,true);
+        FitText(Practice->GetPracticePrompt(),At+FVector2D(W*.5,31),W-26,Size,Accent,true,true);
+        if (Warning) BarHUD(At+FVector2D(13,H-8),{W-26,3},Practice->GetAttackProgress(),WarningColor);
+    }
     else if (!Status.IsEmpty() && Hero->IsDamageNotice() && !HasTraining)
         Caption(Status,TopY,TopWidth,14,WarningColor);
     else if (Discovery && !BossFight && !HasTraining)
         Caption(J->Discovery,TopY,TopWidth,13,ShieldColor);
     else if (!Status.IsEmpty() && !Status.Contains(TEXT("\n")) && !HasTraining)
         Caption(Status,TopY,TopWidth,14,HealthColor);
-    if (!Tutorial.IsEmpty() && !HasTraining && !Wedge && !BossFight && Prompt.IsEmpty())
+    if (!Tutorial.IsEmpty() && !Rehearsing && !HasTraining && !Wedge && !BossFight && Prompt.IsEmpty())
     {
         if (Battle) Caption(Tutorial,LayoutSize.Y-102,InputBand,FMath::Min(CaptionSize,14.f),RewardColor);
         else Caption(Tutorial,LayoutSize.Y-(Camp?124.f:152.f),InputBand,CaptionSize,RewardColor);

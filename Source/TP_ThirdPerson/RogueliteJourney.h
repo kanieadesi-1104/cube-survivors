@@ -45,6 +45,7 @@ public:
     int32 TrialFloor = -1, TrialRoom = -1, LatestUnlock = -1, StoryPending = -1;
     int32 PendingSeed = 0, PendingRetries = 0;
     int32 PendingPreview = INDEX_NONE;
+    TWeakObjectPtr<ARogueliteEnemy> PracticeTarget;
     ERogueArrival Arrival = ERogueArrival::Title;
     ERogueliteRole CampRole = ERogueliteRole::Swordfighter;
 private:
@@ -86,6 +87,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     static FVector Origin() { return FVector(-32000, -32000, 0); }
     static FVector Arrival() { return Origin() + FVector(-500, 0, 100); }
+    ARogueliteEnemy* ArrangeTraining(ERogueliteEnemyType Type);
 private:
     void Box(FVector Offset, FVector Size, FLinearColor Tint);
     UPROPERTY() TArray<TObjectPtr<AActor>> Props;

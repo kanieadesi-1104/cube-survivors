@@ -34,7 +34,7 @@ namespace RogueUI
         P->Title=TEXT("生物与机关");
         P->Kicker=TEXT("档案馆    /    预警演练");
         P->Subtitle=Result ? TEXT("选择已记录的对手可结束复盘，回到营地演练。按返回保留重试入口。") :
-            TEXT("选择一名已遇到的敌人。木靶会循环播放对应预警，练习不会造成伤害。");
+            TEXT("选择已遇到的对手。跟随靶场提示练习应对预警，演练不会扣血或发放奖励。");
         bool bFirst=true;
         for (int32 I=0;I<28;++I)
         {
@@ -44,7 +44,7 @@ namespace RogueUI
             const FString Label=ARogueliteEnemy::SpeciesName(Type);
             if (bSeen && (bFirst || (Result && J->LastDamage.Contains(Label)))) {P->Focus=I;bFirst=false;}
             P->Add(bSeen?Label:FString::Printf(TEXT("未记录    %02d"),I+1),
-                bSeen?ARogueliteEnemy::SpeciesCounter(Type)+TEXT("\n\n按确认进入木靶演练。"):
+                bSeen?ARogueliteEnemy::SpeciesCounter(Type)+TEXT("\n\n确认进入无伤演练。再次打开本页可换对手或切回木靶。"):
                 FString(TEXT("在对应战斗房内遇见这种对手后，会记录动作、反击时机与练习模型。")),Kind,bSeen);
         }
         P->Add(TEXT("切回普通木靶"),TEXT("停止预警演练，回到基础练习。"));

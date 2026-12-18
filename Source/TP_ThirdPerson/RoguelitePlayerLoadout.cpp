@@ -424,7 +424,8 @@ bool ARoguelitePlayerCharacter::GrantVariant(int32 Family, int32 Variant, int32 
 	if (Family == 3)
 	{
 		Combat.bPistolEcho = Combat.bPistolRepel = false;
-		Combat.PistolHeads = 0;
+		Combat.PistolHeads = PracticePistolHeads = 0;
+		bPracticePistolEcho = false;
 	}
 	if (Family == 2) Combat.KatanaHits = 0;
 	if (Family == 5)
@@ -474,6 +475,7 @@ void ARoguelitePlayerCharacter::CancelReload()
 	if (IsReloading())
 	{
 		if (Combat.bRoomActive) ++Combat.Weapons[WeaponIndex].Interrupted;
+		if (IsEnhancedReload() && bRunActive && !bDead) SetCombatFeedback(TEXT("精准 · 快装中断"), .8f);
 		const float Now = CombatTime();
 		if (bRunActive && !bDead && Now - Combat.InterruptedReload > .18f)
 			RogueExpedition::Sound(this, TEXT("ReloadCancel"), GetActorLocation());
@@ -488,19 +490,33 @@ void ARoguelitePlayerCharacter::ApplyChestReward(int32 Tier)
 	CommitOffer(QuoteChest(Tier, UpgradeRandom.GetInitialSeed(), 1, RewardRevision, false), 0, Tier);
 }
 
+bool ARoguelitePlayerCharacter::CanStartReload() const
+{
+	return bRunActive && CanAcceptGameplayInput() && MagazineCapacity > 0 && MagazineAmmo < MagazineCapacity &&
+		!IsReloading() && !IsDashing() && !Combat.bBurstPrimed && Combat.SkillLockUntil <= CombatTime();
+}
+
+float ARoguelitePlayerCharacter::PrecisionWindowSeconds() const
+{
+	if (Route != ERogueRoute::Precision || ReadyUntil < 0 || !ActiveRoute()) return 0.f;
+	return FMath::Max(0.f, ReadyUntil - CombatTime());
+}
+
+float ARoguelitePlayerCharacter::GetPrecisionReadySeconds() const
+{
+	const float Seconds = PrecisionWindowSeconds();
+	return Seconds > 0.f && CanStartReload() ? Seconds : 0.f;
+}
+
 void ARoguelitePlayerCharacter::ReloadWeapon(bool bManual)
 {
-	if (!bRunActive || bDead || !CanAcceptGameplayInput() || MagazineCapacity == 0 || MagazineAmmo >= MagazineCapacity ||
-		IsReloading() || IsDashing() || Combat.bBurstPrimed || Combat.SkillLockUntil > CombatTime()) return;
-	BeginReload(bManual);
+	if (CanStartReload()) BeginReload(bManual);
 }
 
 void ARoguelitePlayerCharacter::BeginReload(bool bManual)
 {
-	const float Now = GetWorld()->GetTimeSeconds();
-	const auto* Row = ActiveRoute();
-	bEnhancedReload = bManual && Row && Route == ERogueRoute::Precision && ReadyUntil > Now;
-	ReloadRemaining = MagazineReloadTime * (bEnhancedReload ? Row->ReloadScale : 1.f);
+	bEnhancedReload = bManual && PrecisionWindowSeconds() > 0.f;
+	ReloadRemaining = MagazineReloadTime * (bEnhancedReload ? ActiveRoute()->ReloadScale : 1.f);
 	Combat.ReloadLength = ReloadRemaining;
 	Combat.bManualReload = bManual;
 	Combat.FiringSince = -1;
@@ -566,14 +582,18 @@ void ARoguelitePlayerCharacter::TickResources(float DeltaSeconds)
 			MagazineAmmo = MagazineCapacity;
 			if (WeaponIndex == 3)
 			{
-				Combat.PistolHeads = 0;
-				Combat.bPistolEcho = false;
+				Combat.PistolHeads = PracticePistolHeads = 0;
+				Combat.bPistolEcho = bPracticePistolEcho = false;
 				Combat.bPistolRepel = Combat.bManualReload && IsForm(3, 2);
 			}
 			if (Combat.bManualReload)
 			{
 				TriggerRotor();
-				if (bEnhancedReload) CreditCombatTrial(3);
+				if (bEnhancedReload)
+				{
+					SetCombatFeedback(TEXT("精准 · 快装完成"), .8f);
+					CreditCombatTrial(3);
+				}
 			}
 			Combat.bManualReload = false;
 			RogueExpedition::Sound(this, TEXT("ReloadDone"), GetActorLocation());
@@ -594,9 +614,9 @@ void ARoguelitePlayerCharacter::TickResources(float DeltaSeconds)
 	FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, DeltaSeconds, 13));
 }
 
-bool ARoguelitePlayerCharacter::TryDeflectProjectile(const FVector& Start, const FVector& End, float Radius)
+bool ARoguelitePlayerCharacter::TryDeflectProjectile(const FVector& Start, const FVector& End, float Radius, bool bPractice)
 {
-	if (Combat.ParryUntil > CombatTime() && FVector::DistSquared(FMath::ClosestPointOnSegment(GetActorLocation(), Start, End), GetActorLocation()) <= FMath::Square(108.f + Radius) && Parry(Start))
+	if (Combat.ParryUntil > CombatTime() && FVector::DistSquared(FMath::ClosestPointOnSegment(GetActorLocation(), Start, End), GetActorLocation()) <= FMath::Square(108.f + Radius) && Parry(Start, true, bPractice))
 		return true;
 	if (!bSwordSwinging || Role != ERogueliteRole::Swordfighter || !bRunActive || bDead) return false;
 	const float Phase = GetSwordCyclePhase();
@@ -609,7 +629,7 @@ bool ARoguelitePlayerCharacter::TryDeflectProjectile(const FVector& Start, const
 		FVector OnBlade, OnProjectile;
 		FMath::SegmentDistToSegmentSafe(Hilt, Tip, Start, End, OnBlade, OnProjectile);
 		if (FVector::DistSquared(OnBlade, OnProjectile) > FMath::Square(Radius + 12.f)) return false;
-		RecordDeflection(OnProjectile);
+		if (!bPractice) RecordDeflection(OnProjectile);
 		return true;
 	}
 	const float Progress = FMath::Clamp((Phase - ActiveStart) / (ActiveEnd - ActiveStart), 0.f, 1.f);
@@ -628,8 +648,7 @@ bool ARoguelitePlayerCharacter::TryDeflectProjectile(const FVector& Start, const
 		FVector OnBlade, OnProjectile;
 		FMath::SegmentDistToSegmentSafe(Hilt, Tip, Start, End, OnBlade, OnProjectile);
 		if (FVector::DistSquared(OnBlade, OnProjectile) > FMath::Square(Radius + 12.f)) continue;
-		RecordDeflection(OnProjectile);
-		
+		if (!bPractice) RecordDeflection(OnProjectile);
 		return true;
 	}
 	return false;

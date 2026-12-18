@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "RogueliteMVP.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -190,7 +191,8 @@ bool FRogueArmoryTest::RunTest(const FString&)
     Rear->ConfigureTrainingDummy();
     P->ConfigureStartingLoadout(3, 1, 0, false);
     for (int32 I = 0; I < 3; ++I) P->RifleShot(Front->GetHeadAimPoint());
-    TestTrue(TEXT("echo armed by three headshots"), P->Combat.bPistolEcho);
+    TestTrue(TEXT("three practice headshots arm only a practice echo"),
+        P->bPracticePistolEcho && !P->Combat.bPistolEcho && P->Combat.PistolHeads == 0);
     TestTrue(TEXT("headshot feedback coexists with the practice tally"),
         P->GetCombatFeedback().Contains(TEXT("爆头")) && !P->GetTrainingReadout().IsEmpty() &&
         P->Combat.TrainingHits == 3 && FMath::IsNearlyEqual(P->Combat.TrainingPrimaryDamage, 84.f, .01f));
@@ -384,6 +386,142 @@ bool FRogueArmoryTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueMeleeMotionTest, "Roguelite.Expedition.Combat.MeleeMovement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FRogueMeleeMotionTest::RunTest(const FString&)
+{
+    using namespace RogueArmoryTests;
+    FTestWorldWrapper Session;
+    if (!Session.CreateTestWorld(EWorldType::Game)) { Session.ForwardErrorMessages(this); return false; }
+    auto* W = Session.GetTestWorld();
+    auto* P = W->SpawnActor<ARoguelitePlayerCharacter>();
+    auto* Flyer = Spawn(W, FVector(500, 0, 0), EFoe::WindDiver);
+    if (!TestNotNull(TEXT("melee player"), P) || !TestNotNull(TEXT("low flier"), Flyer)) return false;
+    Flyer->PreviewSpecies(EFoe::WindDiver);
+    Flyer->SetActorTickEnabled(false);
+    P->SetRole(ERole::Swordfighter);
+    P->SetRunActive(true);
+    const FVector Start = P->GetActorLocation();
+    Flyer->SetActorLocation(Start + FVector(0, 0, 24));
+    TestTrue(TEXT("flier shares the player's XY"), FVector::DistSquared2D(Flyer->GetActorLocation(), Start) < .01);
+    for (int32 Family : {0, 2})
+    {
+        for (int32 Yaw = 0; Yaw < 360; Yaw += 90)
+        {
+            const FRotator Rotation(0, Yaw, 0);
+            P->SetActorRotation(Rotation);
+            P->ConfigureStartingLoadout(Family, 0, 0, true);
+            P->BeginSwordSwing(Rotation.Vector());
+            P->UpdateSwordAnimation(P->SwordCycleDuration * (P->ActiveStart + .01f));
+            TestEqual(TEXT("overlap still waits for the middle of the active sweep"), P->Combat.TrainingHits, 0);
+            P->UpdateSwordAnimation(P->SwordCycleDuration);
+            TestEqual(TEXT("low overlap struck once at every compass heading"), P->Combat.TrainingHits, 1);
+            P->Combat.SkillFacing = Rotation.Vector();
+            P->SkillStrike(Start, true);
+            TestEqual(TEXT("low overlap struck by a forward skill at every heading"), P->Combat.TrainingHits, 2);
+            TestTrue(TEXT("practice yields no direct credit, charge, currency or experience"),
+                P->Combat.SkillDamage == 0 && P->Combat.WeaponDamage == 0 && P->GetBurstCharge() == 0 &&
+                P->GetGold() == 0 && P->Experience == 0 && P->GetRouteTriggers() == 0);
+        }
+    }
+
+    P->SetActorRotation(FRotator::ZeroRotator);
+    P->Combat.SkillFacing = FVector::ForwardVector;
+    auto TryBoth = [&](const FVector& Offset)
+    {
+        Flyer->SetActorLocation(Start + Offset);
+        P->ConfigureStartingLoadout(0, 0, 0, true);
+        P->BeginSwordSwing(FVector::ForwardVector);
+        P->UpdateSwordAnimation(1.f);
+        P->SkillStrike(Start, true);
+        return P->Combat.TrainingHits;
+    };
+    TestEqual(TEXT("immediately behind the capsule footprint is outside both arcs"),
+        TryBoth(FVector(-Flyer->GetCapsuleComponent()->GetScaledCapsuleRadius() - 1.f, 0, 0)), 0);
+    TestEqual(TEXT("high flier is outside both vertical limits"), TryBoth(FVector(0, 0, 221)), 0);
+    TestEqual(TEXT("sword height ends before the skill radius"), TryBoth(FVector(0, 0, 145)), 1);
+    TestEqual(TEXT("frontal control before adding cover"), TryBoth(FVector(145, 0, 0)), 2);
+
+    auto Block = [W](const FVector& At, const FVector& Extent)
+    {
+        AActor* Actor = W->SpawnActor<AActor>();
+        auto* Box = NewObject<UBoxComponent>(Actor);
+        Actor->SetRootComponent(Box);
+        Box->SetBoxExtent(Extent);
+        Box->SetCollisionObjectType(ECC_WorldStatic);
+        Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Box->SetCollisionResponseToAllChannels(ECR_Block);
+        Box->RegisterComponent();
+        Actor->SetActorLocation(At);
+        return Box;
+    };
+    auto* Cover = Block(Start + FVector(84, 0, 0), FVector(4, 230, 180));
+    TestEqual(TEXT("thin wall blocks both sword and skill"), TryBoth(FVector(145, 0, 0)), 0);
+    P->ConfigureStartingLoadout(0, 1, 0, true);
+    P->BeginSwordSwing(FVector::ForwardVector);
+    P->UpdateSwordAnimation(.35f);
+    P->SetActorLocation(Start + FVector(145, 0, 0));
+    P->UpdateSwordAnimation(.8f);
+    TestEqual(TEXT("return stroke keeps the original line of sight when player moves"),
+        P->Combat.TrainingHits, 0);
+    Cover->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+    // Drive the real movement component with continuous acceleration and
+    // pre-existing velocity. A stationary TickAbilities test misses both.
+    auto* Movement = P->GetCharacterMovement();
+    Movement->bRunPhysicsWithNoController = true;
+    const FVector Ground = Start + FVector(0, 2600, 0);
+    Block(Ground - FVector(0, 0, 24), FVector(1000, 1000, 24));
+    auto Travel = [&](bool bSword, int32 Hz, int32 Sign, bool bAir, bool bBlocked)
+    {
+        P->SetRole(bSword ? ERole::Swordfighter : ERole::Gunner);
+        P->ConfigureStartingLoadout(bSword ? 0 : 4, 0, bSword ? 0 : 1, true);
+        P->SetActorRotation(FRotator::ZeroRotator);
+        const float Height = bAir ? 420.f : P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.f;
+        P->SetActorLocation(Ground + FVector(0, 0, Height));
+        Movement->SetMovementMode(bAir ? MOVE_Falling : MOVE_Walking);
+        const FVector Held = (bSword ? FVector::ForwardVector : FVector::RightVector) * double(Sign);
+        P->AddMovementInput(Held, 1.f, true);
+        P->ConsumeMovementInputVector();
+        Movement->Velocity = Held * Movement->GetMaxSpeed();
+        const FVector Origin = P->GetActorLocation();
+        const float Dt = 1.f / float(Hz);
+        P->ActivateSkill();
+        TestTrue(TEXT("movement skill starts"), P->Combat.bSkillMoving);
+        auto TickInput = [&]()
+        {
+            P->AddMovementInput(Held, 1.f, true);
+            W->TimeSeconds += Dt;
+            Movement->TickComponent(Dt, LEVELTICK_All, &Movement->PrimaryComponentTick);
+            P->TickAbilities(Dt);
+        };
+        for (int32 I = 0; I < Hz / 5 && P->Combat.bSkillMoving; ++I) TickInput();
+        const FVector Distance = P->GetActorLocation() - Origin;
+        const FVector Intended = bSword ? FVector(200, 0, 0) : Held * 150.;
+        TestFalse(TEXT("movement lock ends after the swept skill displacement"), P->Combat.bSkillMoving);
+        if (bBlocked)
+        {
+            TestTrue(TEXT("a held movement key cannot push the skill through thin cover"), Distance.X > 0 && Distance.X < 100);
+            return;
+        }
+        TestTrue(FString::Printf(TEXT("%s at %d Hz sign %d travels exactly its listed distance, got %s"),
+            bSword ? TEXT("step") : TEXT("slide"), Hz, Sign, *Distance.ToString()),
+            FVector::Dist2D(Distance, Intended) < .25);
+        TestTrue(TEXT("the skill keeps floor support or normal gravity"), bAir ? Distance.Z < -5 : FMath::Abs(Distance.Z) < 2);
+        const FVector End = P->GetActorLocation();
+        TickInput();
+        TestTrue(TEXT("held input resumes after travel"), FVector::DotProduct(P->GetActorLocation() - End, Held) > 0.);
+    };
+    for (int32 Hz : {30, 120})
+        for (int32 Sign : {-1, 1})
+            for (bool bSword : {false, true}) Travel(bSword, Hz, Sign, false, false);
+    Travel(true, 60, 1, true, false);
+    Travel(false, 60, -1, true, false);
+    Block(Ground + FVector(100, 0, 90), FVector(3, 175, 175));
+    Travel(true, 60, 1, false, true);
+    return true;
+}
+
 #if !UE_BUILD_SHIPPING
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueTrialContactTest, "Roguelite.Expedition.Combat.TrialContacts",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -479,11 +617,20 @@ bool FRogueTrialContactTest::RunTest(const FString&)
     const FVector Home = P->GetActorLocation();
     P->Combat.SkillFacing = FVector::ForwardVector;
     P->Combat.ParryUntil = P->CombatTime() + .3f;
+    TestFalse(TEXT("practice parries still need a frontal projectile"),
+        P->TryDeflectProjectile(Home - FVector(130,0,0), Home - FVector(40,0,0), 5, true));
+    TestTrue(TEXT("a practice parry consumes the stance without a counter, score or trial"),
+        P->TryDeflectProjectile(Home + FVector(130,0,0), Home + FVector(40,0,0), 5, true)
+        && P->Combat.ParryUntil < 0 && P->Combat.CounterUntil < 0 && P->DeflectedCount == 0 && Contacts[2] == 0);
+    P->Combat.ParryUntil = P->CombatTime() + .3f;
     TestTrue(TEXT("a frontal melee parry succeeds"), P->Parry(Home + FVector(100,0,0), false));
     TestEqual(TEXT("a melee parry does not remove a projectile"), Contacts[2], 0);
     P->BeginSwordSwing(FVector::ForwardVector);
     P->UpdateSwordAnimation(P->SwordCycleDuration * (P->ActiveStart + P->ActiveEnd) * .5f);
     const FVector Hilt = P->SwordPivot->GetComponentLocation();
+    TestTrue(TEXT("a practice round touches the same active blade without combat credit"),
+        P->TryDeflectProjectile(Hilt + FVector(200,0,0), Hilt + FVector(30,0,0), 5, true)
+        && P->DeflectedCount == 0 && Contacts[2] == 0);
     TestFalse(TEXT("a distant projectile survives"), P->TryDeflectProjectile(Hilt+FVector(200,300,0), Hilt+FVector(0,300,0), 5));
     for (int32 I = 0; I < 3; ++I)
         TestTrue(TEXT("crossing a live blade deflects"), P->TryDeflectProjectile(
@@ -500,10 +647,18 @@ bool FRogueTrialContactTest::RunTest(const FString&)
     P->bManualAiming = true;
     Fire(Head->GetActorLocation()); Reload(true);
     Fire(Head->GetHeadAimPoint()); Reload(false);
-    Fire(Head->GetHeadAimPoint()); P->BeginReload(true);
-    TestTrue(TEXT("a manual headshot starts a fast reload"), P->bEnhancedReload && P->IsReloading());
+    Fire(Head->GetHeadAimPoint());
+    TestTrue(TEXT("precision window is active, but no input prompt without a controller"),
+        P->PrecisionWindowSeconds() > 2.9f && P->GetPrecisionReadySeconds() == 0.f);
+    P->BeginReload(true);
+    TestTrue(TEXT("a manual headshot starts a fast reload and consumes the window"),
+        P->IsEnhancedReload() && P->PrecisionWindowSeconds() == 0.f && P->GetPrecisionReadySeconds() == 0.f);
     P->CancelReload();
-    Fire(Head->GetHeadAimPoint()); W->TimeSeconds += 10.; Reload(true);
+    TestTrue(TEXT("interruption clears the fast reload indicator"),
+        !P->IsEnhancedReload() && P->GetCombatFeedback().Contains(TEXT("快装中断")));
+    Fire(Head->GetHeadAimPoint()); W->TimeSeconds += 10.;
+    TestEqual(TEXT("precision window expires"), P->PrecisionWindowSeconds(), 0.f);
+    Reload(true);
     TestEqual(TEXT("auto aim, torso, automatic, interrupted or expired reload do not count"), Contacts[3], 0);
     auto* Marks = Spawn(W, FVector(425,7500,0));
     if (!TestNotNull(TEXT("second precision target"), Marks)) return false;
@@ -515,6 +670,8 @@ bool FRogueTrialContactTest::RunTest(const FString&)
         Reload(true);
     }
     TestEqual(TEXT("three completed manual enhanced reloads"), Contacts[3], 3);
+    TestTrue(TEXT("completion clears the indicator and confirms the advantage"),
+        !P->IsEnhancedReload() && P->GetCombatFeedback().Contains(TEXT("快装完成")));
 
     Prepare(4, 0, ERogueRoute::Skirmish, 6);
     auto* Near = Spawn(W, FVector(335,9000,0));

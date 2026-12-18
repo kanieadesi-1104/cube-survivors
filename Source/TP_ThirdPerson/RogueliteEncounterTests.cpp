@@ -385,7 +385,12 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		Dummy->TickPreview(Dummy->NextPreview);
 		TestTrue(Name + TEXT(" has a no-damage readable rehearsal"), Dummy->IsTrainingDummy() && Dummy->IsTelegraphing()
 			&& !Dummy->bAttackReserved && !Dummy->GetAttackWarning().IsEmpty() && !ARogueliteEnemy::SpeciesCounter(Type).IsEmpty());
-		TestTrue(Name + TEXT(" does not spawn real devices or consume attack points"), !Dummy->Mechanism.IsValid() && Dungeon->AttackReservations.IsEmpty());
+		const auto* Projection = Dummy->Mechanism.Get();
+		TestTrue(Name + TEXT(" rehearsal offers a short action prompt without consuming attack points"),
+			Dummy->IsSpeciesPreview() && !Dummy->HasPracticeSuccess() && !Dummy->GetPracticePrompt().IsEmpty() &&
+			Dummy->GetPracticePrompt().Len()<=22 && !Dummy->IsVisibleHazardAt(Hero->GetActorLocation()) &&
+			(!Projection || (Type==E::Riveter && Projection->IsTrainingDummy() && Projection->IsDevice() &&
+				!Projection->IsSpeciesPreview())) && Dungeon->AttackReservations.IsEmpty());
 		Dummy->UpdateVisuals(.02f);
 		const FVector Hover = Dummy->GetActorLocation();
 		if (Dummy->IsAirborneFoe())
@@ -414,15 +419,15 @@ bool FRogueEncounterTest::RunTest(const FString&)
 				!Dummy->IsInAirRecovery() && Dummy->GetActorLocation().Z>230 &&
 				FVector::DistSquared2D(Dummy->GetActorLocation(), DummyHome)<1.);
 		}
-		if (Type == E::TwinRoller || Type == E::ZeroCore)
+		if (Type == E::TwinRoller)
 		{
 			TestTrue(Name + TEXT(" shows a complete moving mechanism"),
 				Dummy->ActionVisual && Dummy->ActionVisual->IsVisible() && Dummy->ActionVisual->GetNumChildrenComponents() >= 8);
-			Dummy->TickPreview(Dummy->StrikeStarted + .4f);
+			Dummy->TickPreview(Dummy->StrikeStarted + Dummy->PatternDuration*.5f);
 			TestTrue(Name + TEXT(" traverses the lane without creating a real threat"),
 				Dummy->ActionVisual && FVector::Dist2D(Dummy->PatternStart,Dummy->ActionVisual->GetComponentLocation()) > 180.f &&
 				!Dummy->IsPlayerThreatened(Hero->GetActorLocation()));
-			Dummy->TickPreview(Dummy->StrikeStarted + .8f);
+			Dummy->TickPreview(Dummy->PatternUntil + .04f);
 			TestTrue(Name + TEXT(" retracts every moving piece after the rehearsal"),
 				Dummy->Pattern == P::None && Dummy->ActionVisual && !Dummy->ActionVisual->IsVisible() &&
 				Dummy->ActionVisual->GetNumChildrenComponents() && !Dummy->ActionVisual->GetChildComponent(0)->IsVisible());
@@ -436,6 +441,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Dummy->ConfigureTrainingDummy();
 	TestTrue(TEXT("A practice target can be returned to its passive state"),
 		Dummy->IsTrainingDummy() && Dummy->CanTakeCombatHit() && !Dummy->IsTelegraphing() &&
+		!Dummy->IsSpeciesPreview() && Dummy->GetPracticePrompt().IsEmpty() && !Dummy->HasPracticeSuccess() &&
 		Dummy->GetActorLocation().Equals(DummyHome,.5));
 	Reset();
 
@@ -617,7 +623,12 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		FMath::Abs(FirstBank.Y) > Room.HalfExtent.Y * .7 && Twin->IsPlayerThreatened(FirstBank) &&
 		!Twin->IsPlayerThreatened(OtherBank) && !Twin->IsPlayerThreatened(Hero->GetActorLocation()) &&
 		Twin->GetWarningLocation().Equals(Twin->PatternStart+FVector(0,0,82),.1));
-	Advance(2.41f);
+	Advance(1.72f);
+	Twin->TickSpecials(*Hero,.02f);
+	TestTrue(TEXT("The rolling drum leaves a safe crossing behind its head"),
+		Twin->HasActiveHazard() && !Twin->IsVisibleHazardAt(Twin->PatternStart+FVector(0,0,91)) &&
+		Twin->IsVisibleHazardAt(Twin->PatternEnd+FVector(0,0,91)) && !Twin->IsVisibleHazardAt(OtherBank));
+	Advance(.69f);
 	Twin->TickSpecials(*Hero,.02f);
 	if (!Twin->BeginPattern(P::Roll,.95f,Hero->GetActorLocation(),1.4f)) return false;
 	TestTrue(TEXT("The next channel reverses the safe route"),
@@ -1079,7 +1090,8 @@ bool FRogueEncounterTest::RunTest(const FString&)
 			TestTrue(Guardian->GetEnemyLabel()+TEXT(" sustains the visible hazard throughout its active interval"),
 				Guardian->bReleaseRecorded && Guardian->HasActiveHazard() && Guardian->ActionVisual && Guardian->ActionVisual->IsVisible() &&
 				Guardian->ActionVisual->GetNumChildrenComponents()==14 && Guardian->PatternContains(Danger) &&
-				!Guardian->PatternContains(Safe) && !Guardian->IsRecovering());
+				!Guardian->PatternContains(Safe) && !Guardian->IsRecovering() &&
+				Guardian->IsVisibleHazardAt(Danger) && !Guardian->IsVisibleHazardAt(Safe));
 			{
 				TGuardValue<double> Telemetry(Dungeon->Pressure.Start,double(World->GetTimeSeconds()));
 				Dungeon->Pressure.Gap = 2.98;
@@ -1240,6 +1252,94 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Dungeon->FloorNumber = 4;
 	Dungeon->bFinalConfirmed = true;
 	Room.Type = ERogueliteRoomType::Boss;
+	{
+		// Distinguish a harmless support animation, a contact attack and an
+		// actual projectile launch, even though all casters are ranged.
+		auto* Lantern = Spawn(E::MistMage,{0,0,63});
+		if (!Lantern) return false;
+		Hero->SetActorLocation({735,0,96});
+		Dungeon->Pressure.Start = World->GetTimeSeconds();
+		if (!Lantern->BeginPattern(P::Fog,.8f,{270,0,3})) return false;
+		Dungeon->TickPressureSample(Room,Hero,.12f);
+		TestTrue(TEXT("A support warning uses budget without interrupting the measured threat gap"),
+			Lantern->HasVisibleWarning() && !Lantern->IsOffensiveAction() && Dungeon->Pressure.Gap>.1 &&
+			Dungeon->Pressure.FirstThreat<0 && Dungeon->Pressure.FirstShot<0);
+		Reset();
+		auto* Mixed = Spawn(E::ZeroCore,{0,0,95});
+		if (!Mixed) return false;
+		Mixed->BeginGuardSlam();
+		Advance(Mixed->WindupDuration+.35f);
+		TestTrue(TEXT("The core slam counts as first contact, never as a shot"),
+			Mixed->bReleaseRecorded && Dungeon->Pressure.FirstMelee>=0 &&
+			Dungeon->Pressure.FirstThreat==Dungeon->Pressure.FirstMelee && Dungeon->Pressure.FirstShot<0);
+		Mixed->CancelCommittedAttack();
+		Advance(.25f);
+		Mixed->BossPhase = 2;
+		if (!Mixed->BeginPattern(P::Beam,1.05f,Hero->GetActorLocation())) return false;
+		Hero->SetActorLocation({735,570,96});
+		Advance(Mixed->WindupDuration+.3f);
+		TestTrue(TEXT("A ray release is independent of projectile-launch latency"),
+			Mixed->bReleaseRecorded && Dungeon->Pressure.FirstShot<0);
+		Mixed->CancelCommittedAttack();
+		Advance(.25f);
+		Mixed->BeginVolley();
+		TestTrue(TEXT("Planning a five-bolt fan does not imply any projectile has spawned"),
+			Mixed->HasVisibleWarning() && Dungeon->Pressure.FirstShot<0);
+		const double Earliest = World->GetTimeSeconds()+Mixed->WindupDuration-Dungeon->Pressure.Start;
+		Advance(Mixed->WindupDuration+.06f);
+		int32 LiveBolts = 0;
+		for (TActorIterator<ARogueliteHostileProjectile> It(World); It; ++It)
+			if (It->GetOwner()==Mixed) ++LiveBolts;
+		TestTrue(TEXT("The first actual volley timestamps the first live bolt"),
+			LiveBolts==5 && Dungeon->Pressure.FirstShot>=Earliest-.02 && Dungeon->Pressure.FirstShot<Earliest+.06);
+		Dungeon->Pressure = {};
+		Reset();
+	}
+	{
+		using M = ARogueliteEnemy::ECoreMove;
+		TGuardValue<int32> Depth(Dungeon->Depth,4);
+		const int32 BeamAt[] = {3,2,3};
+		const int32 LegAt[] = {4,4,3};
+		for (int32 Layout=0; Layout<3; ++Layout)
+		{
+			Room.TemplateIndex = Layout;
+			auto* Axis = Spawn(E::ZeroCore,{0,0,95});
+			if (!Axis) return false;
+			Hero->SetActorLocation({365,0,96});
+			for (int32 Phase=1; Phase<=3; ++Phase)
+			{
+				Axis->BossPhase = Phase;
+				const int32 Count = Phase==1 ? 2 : Phase==2 ? 4 : 5;
+				TSet<uint8> Moves;
+				for (int32 I=0; I<Count; ++I)
+				{
+					Axis->CombatCycle = I;
+					Moves.Add(uint8(Axis->NextCoreMove()));
+				}
+				Axis->CombatCycle = Count;
+				TestTrue(TEXT("Each template uses every unlocked action once, then opens with the slam again"),
+					Moves.Num()==Count && Axis->NextCoreMove()==M::Slam);
+			}
+			Axis->CombatCycle = LegAt[Layout];
+			Axis->ChooseBossAction(*Hero,.02f);
+			TestTrue(TEXT("The final template keeps an independently telegraphed piston"),
+				Axis->Pattern==P::Leg && !Axis->bExtraStrike && Axis->WindupDuration>=1.14f);
+			Axis->CancelCommittedAttack();
+			Advance(.25f);
+			Axis->BossPhase = 2;
+			Axis->NextAttackTime = 0.f;
+			Axis->CombatCycle = BeamAt[Layout];
+			Axis->ChooseBossAction(*Hero,.02f);
+			TestTrue(TEXT("Deep follow-up tracks the actual beam even when the fan swaps slots"),
+				Axis->Pattern==P::Beam && Axis->bExtraStrike && Axis->WindupDuration>=1.f &&
+				Axis->IsVisibleHazardAt(Hero->GetActorLocation()));
+			Axis->ReceiveDamage(100000,Hero);
+			TestTrue(TEXT("Every template cancels queued beams for the first protected wedge"),
+				!Axis->bExtraStrike && Axis->IsDamageLocked() && Axis->GetWedgeSafetyRemaining()>=4.5f &&
+				!Axis->HasVisibleWarning() && !Axis->HasActiveHazard());
+			Reset();
+		}
+	}
 	{
 		TGuardValue<int32> Depth(Dungeon->Depth,4);
 		auto* Lens = Spawn(E::ZeroCore,{0,0,95});

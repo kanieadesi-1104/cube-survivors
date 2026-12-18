@@ -28,15 +28,18 @@ TArray<ARogueliteEnemy*> ARoguelitePlayerCharacter::NearbyTargets(const FVector&
     return Candidates;
 }
 
-void ARoguelitePlayerCharacter::RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger, bool bDirect)
+float ARoguelitePlayerCharacter::RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger, bool bDirect)
 {
+    if (!Enemy->IsTrainingDummy() || Enemy->IsDevice() || !Enemy->CanTakeCombatHit()) return 0;
+    Enemy->AdjustPracticeHit(this, Damage, Stagger);
+    if (Damage <= 0.f) return 0;
     // Secondary effects contribute damage, not extra direct contacts.
     // Stray burn ticks after a loadout change cannot begin a new series.
     const float Now = CombatTime();
     if (!Combat.TrainingTarget.IsValid() || Now >= Combat.TrainingVisibleUntil ||
         (bDirect && Combat.TrainingContacts.IsEmpty() && Combat.TrainingTarget.Get() != Enemy))
     {
-        if (!bDirect) return;
+        if (!bDirect) return 0;
         Combat.TrainingTarget = Enemy;
         Combat.TrainingDamage = Combat.TrainingStagger = Combat.TrainingPrimaryDamage = 0;
         Combat.TrainingHits = Combat.PracticeReactions = 0;
@@ -48,6 +51,7 @@ void ARoguelitePlayerCharacter::RecordTraining(ARogueliteEnemy* Enemy, float Dam
     Combat.TrainingStagger += Stagger;
     if (bDirect) ++Combat.TrainingHits;
     Combat.TrainingVisibleUntil = Now + 4.f;
+    return Damage;
 }
 
 void ARoguelitePlayerCharacter::BeginWeaponStrike(const FVector& Origin)
@@ -98,7 +102,7 @@ void ARoguelitePlayerCharacter::SecondaryHit(ARogueliteEnemy* Enemy, float Damag
 {
     if (!IsValid(Enemy) || !Enemy->IsAlive() || Enemy->IsDevice() || !Enemy->CanTakeCombatHit()) return;
     const float Adjusted = Damage * (Element >= 0 ? Enemy->ElementScale(Element) : 1.f);
-    if (Enemy->IsTrainingDummy()) RecordTraining(Enemy, Adjusted, Stagger, false);
+    if (Enemy->IsTrainingDummy() && RecordTraining(Enemy, Adjusted, Stagger, false) <= 0.f) return;
     const float Before = Enemy->GetHealth() + Enemy->GetBarrier();
     {
         TGuardValue<bool> NonWeapon(Combat.bSecondary, true);
@@ -160,10 +164,17 @@ void ARoguelitePlayerCharacter::DirectHit(ARogueliteEnemy* Enemy, float Scale, b
         }
     }
     if (!Enemy->IsTrainingDummy() && Combat.PhaseUntil > Now) { Combat.PhaseUntil = -1; Combat.PhaseAt = Now + 3.f; }
-    if (Enemy->IsTrainingDummy()) RecordTraining(Enemy, LastHitDamage, Stagger);
+    // The readout predicts the target's armor. Pass the unmodified hit
+    // onward so the target can apply its own mitigation exactly once.
+    const float Incoming = LastHitDamage;
+    if (Enemy->IsTrainingDummy())
+    {
+        LastHitDamage = RecordTraining(Enemy, Incoming, Stagger);
+        if (LastHitDamage <= 0.f) return;
+    }
     const FVector ImpactAt = Enemy->GetActorLocation();
     const float Before = Enemy->GetHealth() + Enemy->GetBarrier();
-    Enemy->ReceiveDamage(LastHitDamage, this);
+    Enemy->ReceiveDamage(Incoming, this);
     if (!Enemy->IsTrainingDummy())
     {
         LastHitDamage = FMath::Max(0.f, Before - Enemy->GetHealth() - Enemy->GetBarrier());

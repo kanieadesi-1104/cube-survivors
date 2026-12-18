@@ -11,6 +11,8 @@ void ARoguelitePlayerCharacter::BeginCombatRoom(bool bNormalRoom)
 {
     Combat.bRoomActive = true;
     Combat.bNormalRoom = bNormalRoom;
+    PracticePistolHeads = 0;
+    bPracticePistolEcho = false;
     Combat.Kills.Reset();
     Combat.BossPhases.Reset();
     Combat.Threats.Reset();
@@ -261,7 +263,12 @@ void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
     uint8 SavedRole = uint8(Role);
     Ar << Magic << SavedRole;
     if (Ar.IsError() || (Magic != Header && Magic != PreviousHeader) || SavedRole != uint8(Role)) { Ar.SetError(); return; }
-    if (bLoad) Combat = FRogueCombatState();
+    if (bLoad)
+    {
+        Combat = FRogueCombatState();
+        PracticePistolHeads = 0;
+        bPracticePistolEcho = false;
+    }
     const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.;
     auto Timer = [&](auto& Value)
     {

@@ -67,7 +67,7 @@ void ARogueliteEnemy::RemoveEncounterEffects()
 
 bool ARogueliteEnemy::IsDamageLocked() const
 {
-	return EnemyType == ERogueliteEnemyType::ZeroCore && bWedgeLit && (LockedWedges < 2 || Health <= 1.f);
+	return EnemyType == ERogueliteEnemyType::ZeroCore && bWedgeLit && (bPreviewSpecies || LockedWedges < 2 || Health <= 1.f);
 }
 
 float ARogueliteEnemy::GetWedgeSafetyRemaining() const
@@ -79,7 +79,7 @@ float ARogueliteEnemy::GetWedgeSafetyRemaining() const
 
 bool ARogueliteEnemy::IsArmorExposed() const
 {
-	if (bDead || bTrainingDummy || !GetWorld()) return false;
+	if (bDead || (bTrainingDummy && !bPreviewSpecies) || !GetWorld()) return false;
 	if (EnemyType == ERogueliteEnemyType::ZeroCore) return LockedWedges == 3;
 	return EnemyType == ERogueliteEnemyType::MoltenRam && !bRunnerLunging && GetWorld()->GetTimeSeconds() < ArmorOpenUntil;
 }
@@ -284,6 +284,32 @@ bool ARogueliteEnemy::CanSummonEscorts() const
 		(EnemyType == ERogueliteEnemyType::DeepLantern && Mechanism.IsValid() && Mechanism->IsAlive()));
 }
 
+ARogueliteEnemy::ECoreMove ARogueliteEnemy::NextCoreMove() const
+{
+	// Every floor template teaches slam and sweep before introducing either
+	// ranged attack. A repeated beam never advances this five-move cycle.
+	using M = ECoreMove;
+	if (BossPhase <= 1) return CombatCycle % 2 ? M::Sweep : M::Slam;
+	int32 Layout = 0;
+	if (const auto* Dungeon = GetCombatDungeon())
+	{
+		const auto& Rooms = Dungeon->GetRooms();
+		const int32 Id = Dungeon->GetActiveRoomId();
+		if (Rooms.IsValidIndex(Id)) Layout = FMath::Clamp(int32(Rooms[Id].TemplateIndex), 0, 2);
+	}
+	static constexpr M Second[][4] = {
+		{M::Slam, M::Sweep, M::Fan, M::Beam},
+		{M::Slam, M::Sweep, M::Beam, M::Fan},
+		{M::Slam, M::Fan, M::Sweep, M::Beam}
+	};
+	static constexpr M Last[][5] = {
+		{M::Slam, M::Sweep, M::Fan, M::Beam, M::Leg},
+		{M::Slam, M::Sweep, M::Beam, M::Fan, M::Leg},
+		{M::Slam, M::Fan, M::Sweep, M::Leg, M::Beam}
+	};
+	return BossPhase == 2 ? Second[Layout][CombatCycle % 4] : Last[Layout][CombatCycle % 5];
+}
+
 bool ARogueliteEnemy::ChooseBossAction(ARoguelitePlayerCharacter& Hero, float Dt)
 {
 	using E = ERogueliteEnemyType;
@@ -295,22 +321,22 @@ bool ARogueliteEnemy::ChooseBossAction(ARoguelitePlayerCharacter& Hero, float Dt
 	if (EnemyType == E::ZeroCore)
 	{
 		if (Now < NextAttackTime) { RecordGate(TEXT("Cooldown"), Dt); return true; }
-		const int32 Index = CombatCycle % (BossPhase == 1 ? 2 : BossPhase == 2 ? 4 : 5);
+		const ECoreMove Move = NextCoreMove();
 		if (bExtraStrike)
 		{
 			if (BeginPattern(EPattern::Beam, 1.03f, Target)) bExtraStrike = false;
 		}
 		else
 		{
-			if (Index == 4) BeginPattern(EPattern::Leg, 1.15f, Target, .84f);
-			else if (Index == 3) BeginPattern(EPattern::Beam, 1.05f, Target);
-			else if (Index == 2) BeginVolley();
-			else if (Dist > (CombatCycle % 2 ? 810.f : 500.f)) BeginPattern(EPattern::Step, .98f, Target);
+			if (Move == ECoreMove::Leg) BeginPattern(EPattern::Leg, 1.15f, Target, .84f);
+			else if (Move == ECoreMove::Beam) BeginPattern(EPattern::Beam, 1.05f, Target);
+			else if (Move == ECoreMove::Fan) BeginVolley();
+			else if (Dist > (Move == ECoreMove::Sweep ? 810.f : 500.f)) BeginPattern(EPattern::Step, .98f, Target);
 			else BeginGuardSlam();
 			if (IsTelegraphing())
 			{
 				++CombatCycle;
-				if (Index == 3 && EncounterDepth() >= 4) bExtraStrike = true;
+				if (Move == ECoreMove::Beam && EncounterDepth() >= 4) bExtraStrike = true;
 			}
 		}
 		if (!IsTelegraphing()) RecordGate(TEXT("Budget"), Dt);

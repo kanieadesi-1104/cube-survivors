@@ -272,8 +272,6 @@ bool ARogueliteDungeon::TryStartEnemyAttack(ARogueliteEnemy* Enemy, float Windup
         Pressure.WaitTimes.Add(float(Wait));
         if (!bBlocked) Pressure.UnblockedWaits.Add(float(Wait));
         Pressure.EligibleSeconds.FindOrAdd(Enemy->GetFName()) += GetWorld()->GetDeltaSeconds();
-        if (Pressure.FirstThreat < 0) Pressure.FirstThreat = Now - Pressure.Start;
-        if (!Enemy->IsRanged() && Pressure.FirstMelee < 0) Pressure.FirstMelee = Now - Pressure.Start;
         UE_LOG(LogTemp, Display, TEXT("V8_ATTACK event=start floor=%d room=%d wave=%d enemy=%s type=%d t=%.3f release=%.3f budget=%d limit=%d wait=%.3f blocked=%d exclusive=%d"),
             FloorNumber, Room.Id, Room.WaveNumber, *Enemy->GetName(), int32(Enemy->GetEnemyType()), Now, Slot.ReleaseAt,
             Used + Slot.Cost, Budget, Wait, int32(bBlocked), int32(Slot.bExclusive));
@@ -287,6 +285,40 @@ void ARogueliteDungeon::CancelEnemyAttack(ARogueliteEnemy* Enemy)
         CancelHandoff(AttackQueue[0], TEXT("EnemyCancelled"));
     AttackReservations.RemoveAll([Enemy](const FAttackReservation& Slot){ return Slot.Enemy.Get() == Enemy; });
     AttackQueue.RemoveAll([Enemy](const FAttackRequest& Request){ return Request.Enemy.Get() == Enemy; });
+}
+
+bool ARogueliteEnemy::IsOffensiveAction() const
+{
+    if (bTrainingDummy || bDead || IsDevice()) return false;
+    switch (Pattern)
+    {
+    case EPattern::Ward: case EPattern::Banner: case EPattern::Fog: case EPattern::Repair: return false;
+    case EPattern::Step: return EnemyType == ERogueliteEnemyType::ZeroCore;
+    default: return true;
+    }
+}
+
+void ARogueliteEnemy::RecordOffensiveWarning() const
+{
+    // Reservation precedes action selection. Measure the warning after the
+    // actual move has been chosen, especially for mixed melee/ranged bosses.
+    if (!bAttackReserved || !IsOffensiveAction()) return;
+    auto* Dungeon = GetCombatDungeon();
+    if (!Dungeon || Dungeon->Pressure.Start < 0) return;
+    auto& Sample = Dungeon->Pressure;
+    const double Elapsed = GetWorld()->GetTimeSeconds() - Sample.Start;
+    if (Sample.FirstThreat < 0) Sample.FirstThreat = Elapsed;
+    const bool bContact = (Pattern == EPattern::None && !IsRay()) ||
+        Pattern == EPattern::Leg || Pattern == EPattern::Emerge || Pattern == EPattern::Roll;
+    if (bContact && Sample.FirstMelee < 0) Sample.FirstMelee = Elapsed;
+}
+
+void ARogueliteEnemy::RecordProjectileLaunch() const
+{
+    if (!bAttackReserved || !bReleaseRecorded || bTrainingDummy) return;
+    auto* Dungeon = GetCombatDungeon();
+    if (!Dungeon || Dungeon->Pressure.Start < 0 || Dungeon->Pressure.FirstShot >= 0) return;
+    Dungeon->Pressure.FirstShot = GetWorld()->GetTimeSeconds() - Dungeon->Pressure.Start;
 }
 
 void ARogueliteDungeon::RecordEnemyRelease(ARogueliteEnemy* Enemy)
@@ -304,7 +336,6 @@ void ARogueliteDungeon::RecordEnemyRelease(ARogueliteEnemy* Enemy)
     if (Pressure.Start >= 0)
     {
         ++Pressure.Releases;
-        if (Enemy->IsRanged() && Pressure.FirstShot < 0) Pressure.FirstShot = Now - Pressure.Start;
         UE_LOG(LogTemp, Display, TEXT("V8_ATTACK event=release floor=%d room=%d wave=%d enemy=%s type=%d t=%.3f spacing=%.3f"),
             FloorNumber, ActiveRoomId, Rooms[ActiveRoomId].WaveNumber, *Enemy->GetName(), int32(Enemy->GetEnemyType()),
             Now, LastAttackRelease < 0 ? -1. : Now - LastAttackRelease);
@@ -368,7 +399,7 @@ void ARogueliteDungeon::TickPressureSample(const FRogueliteRoom& Room, ARoguelit
                                : Now > Slot.ReleaseAt + 2. && !Slot.Enemy->HasVisibleWarning())) continue;
         // Count active area/charge hazards even when their caster is ranged.
         // A harmless sidestep or support channel should not mask a long gap.
-        bWarning |= !Slot.bReleased || Slot.Enemy->HasActiveHazard();
+        bWarning |= (!Slot.bReleased && Slot.Enemy->IsOffensiveAction()) || Slot.Enemy->HasActiveHazard();
         bTutorial |= Slot.bExclusive;
     }
     ++Pressure.Frames;
@@ -380,7 +411,7 @@ void ARogueliteDungeon::TickPressureSample(const FRogueliteRoom& Room, ARoguelit
         if (!Enemy.IsValid() || !Enemy->IsAlive()) continue;
         const FName Name = Enemy->GetFName();
         Pressure.ObservedSeconds.FindOrAdd(Name) += Dt;
-        bWarning |= Enemy->HasVisibleWarning();
+        bWarning |= Enemy->HasVisibleWarning() && Enemy->IsOffensiveAction();
         if (Pressure.FirstPursuit >= 0) continue;
         const FVector Here = Enemy->GetActorLocation();
         if (const auto* Spawn = Pressure.SpawnPositions.Find(Name))

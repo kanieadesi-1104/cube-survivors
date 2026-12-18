@@ -58,6 +58,7 @@ bool ARogueliteEnemy::BeginPattern(EPattern NewPattern, float Warning, const FVe
 	NextAttackTime = AttackStarted + RogueEnemyV8::Attack(EnemyType).StartPeriod;
 	BuildPatternWarning();
 	if (Pattern == EPattern::None) return false;
+	RecordOffensiveWarning();
 	GetWorldTimerManager().SetTimer(PatternTimer, this, &ARogueliteEnemy::ReleasePattern, Duration, false);
 	return true;
 }
@@ -117,7 +118,7 @@ void ARogueliteEnemy::BuildPatternWarning()
 	case EPattern::Seed: PatternRadius = 151.f; break;
 	case EPattern::Spikes:
 		PatternRadius = 176.f;
-		if (!bPreviewSpecies && !PlaceDevice(EDevice::Spikes, PatternEnd)) { CancelCommittedAttack(); return; }
+		if (!PlaceDevice(EDevice::Spikes, PatternEnd)) { CancelCommittedAttack(); return; }
 		break;
 	case EPattern::Emerge:
 		PatternRadius = 152.f;
@@ -131,6 +132,13 @@ void ARogueliteEnemy::BuildPatternWarning()
 	case EPattern::Step: PatternRadius = bCore ? 255.f : 74.f; break;
 	case EPattern::Arc:
 	{
+		if (bPreviewSpecies)
+		{
+			PatternStart += FVector(-AttackDirection.Y,AttackDirection.X,0) * (SideSign * 182.f);
+			PatternEnd = PatternStart + AttackDirection * 720.f;
+			PatternRadius = 93.f;
+			break;
+		}
 		const auto* Dungeon = GetCombatDungeon();
 		const FVector2D Extent = Dungeon && Dungeon->GetRooms().IsValidIndex(Dungeon->GetActiveRoomId())
 			? Dungeon->GetRooms()[Dungeon->GetActiveRoomId()].HalfExtent : FVector2D(2080,2080);
@@ -142,6 +150,14 @@ void ARogueliteEnemy::BuildPatternWarning()
 		break;
 	}
 	case EPattern::Vent:
+		if (bPreviewSpecies)
+		{
+			const FVector Across = FVector(-AttackDirection.Y,AttackDirection.X,0) * SideSign;
+			PatternStart += AttackDirection * 285.f + Across * 330.f;
+			PatternEnd = PatternStart - Across * 390.f;
+			PatternRadius = 109.f;
+			break;
+		}
 		// The source is one furnace mouth. The jet extends just past the
 		// centre line so the far passage remains open throughout the attack.
 		PatternStart = PatternEnd + FVector(0, 613 * SideSign, 5);
@@ -234,7 +250,28 @@ bool ARogueliteEnemy::PatternContains(const FVector& Position) const
 
 bool ARogueliteEnemy::IsPlayerThreatened(const FVector& Position) const
 {
-	if (!bAttackReserved || bReleaseRecorded || bDead || bTrainingDummy) return false;
+	if (!bAttackReserved || bReleaseRecorded || !IsOffensiveAction()) return false;
+	return InWarningArea(Position);
+}
+
+bool ARogueliteEnemy::IsVisibleHazardAt(const FVector& Position) const
+{
+	if (HasVisibleWarning()) return IsPlayerThreatened(Position);
+	if (!HasActiveHazard() || !InWarningArea(Position)) return false;
+	// A moving hazard has a safe wake. The full lane still describes its
+	// windup, but crossing the part behind the head is safe after release.
+	if ((Pattern == EPattern::Roll || Pattern == EPattern::Leg) && ActionVisual)
+	{
+		const FVector Front = ActionVisual->GetComponentLocation();
+		return RogueDanger::InStrip(Position, FVector(Front.X,Front.Y,PatternStart.Z), PatternEnd, PatternRadius);
+	}
+	if (bRunnerLunging && CommittedChargeTravel > 0.f)
+		return RogueDanger::InStrip(Position, GetActorLocation(), SlamOrigin + AttackDirection * CommittedChargeTravel, WindupRadius);
+	return true;
+}
+
+bool ARogueliteEnemy::InWarningArea(const FVector& Position) const
+{
 	const auto* Hero = UGameplayStatics::GetPlayerCharacter(this, 0);
 	if (Pattern != EPattern::None)
 	{
@@ -256,7 +293,7 @@ bool ARogueliteEnemy::IsPlayerThreatened(const FVector& Position) const
 		{
 			const float Angle = IsVolleyRing() ? I*Spacing : (I - (Count-1)*.5f)*Spacing;
 			const FVector Dir = ShotDirection.RotateAngleAxis(Angle, FVector::UpVector);
-			const FVector Hit = FMath::ClosestPointOnSegment(Position, From, From + Dir*2950.f);
+			const FVector Hit = FMath::ClosestPointOnSegment(Position, From, From + Dir*(bPreviewSpecies ? 790.f : 2950.f));
 			if (FVector::Dist2D(Position, Hit) <= 58 && FMath::Abs(Hit.Z - Position.Z) < 103) return true;
 		}
 		return false;
@@ -265,6 +302,8 @@ bool ARogueliteEnemy::IsPlayerThreatened(const FVector& Position) const
 	if (EnemyType == ERogueliteEnemyType::GateRoller && Hero &&
 		Position.Z - Hero->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() >
 		SlamOrigin.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 47.f) return false;
+	if (bPreviewSpecies && Practice.Stop.IsValid() && Practice.Stop->IsVisible() &&
+		FVector::DotProduct(Position-SlamOrigin,AttackDirection)>CommittedChargeTravel+GetCapsuleComponent()->GetScaledCapsuleRadius()) return false;
 	if (CommittedChargeTravel > 0.f && !bGuardCleave)
 		return RogueDanger::InStrip(Position, SlamOrigin, SlamOrigin + AttackDirection * CommittedChargeTravel, WindupRadius);
 	return FVector::DistSquared2D(Position, SlamOrigin) <= FMath::Square(WindupRadius) &&
@@ -412,10 +451,18 @@ void ARogueliteEnemy::TriggerPattern(ARoguelitePlayerCharacter& Hero)
 				const FVector Base = PatternEnd + FRotator(0,I*45,0).Vector()*108.f;
 				ARoguelitePresentation::Tracer(GetWorld(), Base, Base + FVector(0,0,134), ImpactColor, .23f);
 			}
-		if (Pattern == EPattern::Seed) TryHitEscort(ImpactOrigin + FVector(0,0,35), PatternRadius, 180.f);
+		if (!bPreviewSpecies && Pattern == EPattern::Seed) TryHitEscort(ImpactOrigin + FVector(0,0,35), PatternRadius, 180.f);
 	}
 	if (bAttackHitPlayer || !PatternContains(Here) || !HasLine(ImpactOrigin + FVector(0,0,42), Here, &Hero)) return;
 	if (Pattern == EPattern::Roots && !HasLine(SlamOrigin, Here, &Hero)) return;
+	if (bPreviewSpecies)
+	{
+		// Camp projections share the sweep and cover tests, but can only
+		// change the lesson prompt. No progress or damage callbacks run.
+		Practice.bInPath = true;
+		Practice.bTouched |= !Hero.IsInDashProtection();
+		return;
+	}
 	bAttackHitPlayer = true;
 	HitHero(Hero, Pattern == EPattern::Leg || Pattern == EPattern::Step ? 5.f : TouchDamage,
 		ImpactOrigin, false, Pattern == EPattern::Beam);

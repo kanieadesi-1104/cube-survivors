@@ -420,7 +420,7 @@ void ARogueliteEnemy::StartAttackPresentation(float Duration, float Radius, floa
 	bAttackHitPlayer = bEscortHit = bHitWall = false;
 	ClearTelegraph();
 	GroundTelegraphLocation = SlamOrigin - FVector(0, 0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	const FChargeMove* Move = bMeleeTelegraph ? ChargeMove(EnemyType) : nullptr;
+	const FChargeMove* Move = bMeleeTelegraph && Pattern == EPattern::None ? ChargeMove(EnemyType) : nullptr;
 	float Limit = 0;
 	if (Move)
 	{
@@ -431,12 +431,27 @@ void ARogueliteEnemy::StartAttackPresentation(float Duration, float Radius, floa
 		CommittedChargeTravel = ClearChargeDistance(this, AttackDirection, Move->Speed * Move->Duration, Move->ContactRadius, Limit);
 		bHitWall = CommittedChargeTravel + 2.f < Move->Speed * Move->Duration;
 	}
+	if (bPreviewSpecies)
+	{
+		// Keep a camp charge inside the practice apron. The striped stop is
+		// a projection with no collision and the lane ends at its near face.
+		Practice.TravelSpeed = Move ? Move->Speed : EnemyType == ERogueliteEnemyType::Runner ? RunnerLungeSpeed : 0.f;
+		if (Move && !bFollowThrough && EnemyType != ERogueliteEnemyType::RuinsMite)
+		{
+			CommittedChargeTravel = FMath::Min(CommittedChargeTravel, 422.f);
+			Limit = CommittedChargeTravel + GetCapsuleComponent()->GetScaledCapsuleRadius();
+			bHitWall = true;
+		}
+		else if (EnemyType == ERogueliteEnemyType::Runner)
+			CommittedChargeTravel = RunnerLungeDuration * RunnerLungeSpeed;
+	}
 	if (FindGround(SlamOrigin, GroundTelegraphLocation) && (Move || Radius > 0.f))
 	{
 		const float ThroughImpact = Duration + (bGuardSlamTelegraph ? .10f : EnemyType == ERogueliteEnemyType::Runner ? 0.f : .07f);
 		SetPrimaryWarning(Move ? ARoguelitePresentation::ChargeLane(GetWorld(), GroundTelegraphLocation, AttackDirection, CommittedChargeTravel, Move->ContactRadius, Limit, Duration)
 			: ARoguelitePresentation::Telegraph(GetWorld(), GroundTelegraphLocation, AttackDirection, Radius, HalfAngle, ThroughImpact));
 	}
+	RecordOffensiveWarning();
 	if (Pattern == EPattern::None)
 		RogueExpedition::Sound(this, Move ? TEXT("Charge") : IsRay() ? TEXT("Bow") :
 			IsAirborneFoe() ? TEXT("Dive") : TEXT("Hammer"), GetActorLocation());
@@ -504,7 +519,7 @@ void ARogueliteEnemy::AddWarning(AActor* Effect)
 void ARogueliteEnemy::MakeVolleyWarning(int32 Count, bool bRing)
 {
 	const float Spacing = bRing ? 30.f : Count == 3 ? 20.f : 15.f;
-	const float Length = bPreviewSpecies ? 465.f : IsGuard() ? 1375.f : RogueEnemyV8::Attack(EnemyType).Range;
+	const float Length = bPreviewSpecies ? 790.f : IsGuard() ? 1375.f : RogueEnemyV8::Attack(EnemyType).Range;
 	for (int32 I = 0; I < Count; ++I)
 	{
 		const float Offset = bRing ? I * Spacing : (I - (Count - 1) * .5f) * Spacing;
@@ -544,7 +559,7 @@ void ARogueliteEnemy::ReleaseVolley()
 	if (DelayRelease(&ARogueliteEnemy::ReleaseVolley)) return;
 	const bool bRing = IsVolleyRing();
 	const int32 Count = ProjectileCount();
-	const FVector Muzzle = GetActorLocation() + AttackDirection * 75.f + FVector(0, 0, 8);
+	const FVector Muzzle = GetActorLocation() + AttackDirection * (Count > 1 ? 0.f : 75.f) + FVector(0, 0, 8);
 	FHitResult Cover;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(EnemyMuzzle), false, this);
 	Query.AddIgnoredActor(UGameplayStatics::GetPlayerCharacter(this, 0));
@@ -566,6 +581,7 @@ void ARogueliteEnemy::ReleaseVolley()
 		if (EncounterDepth() >= 4 && bRing) bExtraStrike = true;
 	}
 	TSharedPtr<bool> GroupContact;
+	bool bLaunched = false;
 	if (Count > 1 && RogueV8::UseBehavior()) GroupContact = MakeShared<bool>(false);
 	const float Spacing = bRing ? 30.f : Count == 3 ? 20.f : 15.f;
 	for (int32 Index = 0; Index < Count; ++Index)
@@ -573,10 +589,13 @@ void ARogueliteEnemy::ReleaseVolley()
 		const float Angle = bRing ? Index * Spacing : (Index - (Count - 1) * .5f) * Spacing;
 		const FVector Direction = ShotDirection.RotateAngleAxis(Angle, FVector::UpVector);
 		// A ring radiates from the body. No projectile can start behind a nearby wall.
-		const FVector Start = Count > 1 ? GetActorLocation() + FVector(0, 0, 8) : Muzzle;
-		if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(Start, Direction.Rotation()))
+		if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(Muzzle, Direction.Rotation()))
+		{
 			Bolt->Launch(this, Direction, bRing ? 575.f : 685.f, TouchDamage, GroupContact);
+			bLaunched = true;
+		}
 	}
+	if (bLaunched) RecordProjectileLaunch();
 	ARoguelitePresentation::Sound(GetWorld(), TEXT("Hit"), Muzzle, .45f);
 }
 
@@ -810,12 +829,18 @@ void ARogueliteEnemy::ResolveChargeImpact()
 
 void ARogueliteEnemy::Configure(ERogueliteEnemyType NewType, float WorldPressure, int32 FloorNumber)
 {
-	if (bAttackReserved || IsTelegraphing() || Pattern != EPattern::None) CancelCommittedAttack();
+	if (bAttackReserved || IsTelegraphing() || Pattern != EPattern::None || bRunnerLunging) CancelCommittedAttack();
 	if (Mechanism.IsValid() || !WedgeParts.IsEmpty()) RemoveEncounterEffects();
 	ResetModel();
 	EnemyType = NewType;
 	bPreviewSpecies = false;
 	bTrainingDummy = false;
+	DeviceKind = EDevice::None;
+	bGuardCleave = bRingVolley = bHitWall = bAttackHitPlayer = false;
+	PatternDuration = PatternUntil = LastLinkAt = NextPulse = CommittedChargeTravel = 0.f;
+	RecoveryUntil = HitReactionUntil = 0.f;
+	StrikeStarted = -100.f;
+	SideSign = 1;
 	BossPhase = 1;
 	LockedWedges = GuardAttackSequence = CombatCycle = DiveNumber = SupportIndex = 0;
 	AllyTarget.Reset();
@@ -943,8 +968,19 @@ void ARogueliteEnemy::Configure(ERogueliteEnemyType NewType, float WorldPressure
 void ARogueliteEnemy::ReceiveDamage(float Damage, AActor* DamageCauser)
 {
 	if (!CanTakeCombatHit() || Damage <= 0.f || !FMath::IsFinite(Damage)) return;
-	if (!bTrainingDummy && IsShieldBearer() && DamageCauser && !IsStaggered() &&
-		FVector::DotProduct(GetActorForwardVector(), (DamageCauser->GetActorLocation() - GetActorLocation()).GetSafeNormal2D()) >= .5)
+	if (bTrainingDummy && IsDevice())
+	{
+		if (auto* Source = Cast<ARogueliteEnemy>(GetOwner()))
+			if (DamageCauser && DamageCauser->IsA<ARoguelitePlayerCharacter>()) Source->PracticeDeviceHit(*this);
+		return;
+	}
+	if (bPreviewSpecies)
+	{
+		float IgnoredStagger = 0.f;
+		AdjustPracticeHit(DamageCauser,Damage,IgnoredStagger);
+		PracticeHit(DamageCauser);
+	}
+	else if (!bTrainingDummy && IsFrontalShieldHit(DamageCauser))
 	{
 		Damage *= .8f;
 		if (EnemyType == ERogueliteEnemyType::BannerBulwark && Mechanism.IsValid() && AllyTarget.IsValid() &&
@@ -994,8 +1030,9 @@ void ARogueliteEnemy::ReceiveDamage(float Damage, AActor* DamageCauser)
 
 FString ARogueliteEnemy::GetEnemyLabel() const
 {
-	if (bTrainingDummy && !bPreviewSpecies) return TEXT("练习靶");
+	if (DeviceKind == EDevice::PracticeWedge) return TEXT("演练楔标");
 	if (IsDevice()) return DeviceKind == EDevice::Spikes ? TEXT("延时钉阵") : DeviceKind == EDevice::Flag ? TEXT("护卫旗帜") : TEXT("雾灯");
+	if (bTrainingDummy && !bPreviewSpecies) return TEXT("练习靶");
 	return SpeciesName(EnemyType);
 }
 
@@ -1056,7 +1093,7 @@ void ARogueliteEnemy::BeginGuardSlam()
 	if (bDead || IsTelegraphing()) return;
 	const bool bCore = EnemyType == ERogueliteEnemyType::ZeroCore;
 	const bool bNextCleave = EnemyType == ERogueliteEnemyType::IronRam ||
-		(bCore ? CombatCycle % 2 != 0 : (GuardAttackSequence + 1) % 2 == 0);
+		(bCore ? NextCoreMove() == ECoreMove::Sweep : (GuardAttackSequence + 1) % 2 == 0);
 	const auto& Row = RogueEnemyV8::Attack(EnemyType, false, bNextCleave);
 	const float Windup = WarningTime(RogueV8::UseBehavior() ? Row.Windup : bNextCleave ? 1.f : .9f);
 	if (!ReserveAttack(Windup + .10f, 0.f)) return;

@@ -415,8 +415,9 @@ FString ARoguelitePlayerCharacter::GetRouteFeedback() const
     if (RefundFlashUntil > Now) return FString::Printf(TEXT("横扫收招　体力 +%.0f"), LastRefund);
     if (ReadyUntil > Now && Route == ERogueRoute::Stab) return FString::Printf(TEXT("下次闪避 %.0f　%.1f 秒"), GetRouteDashCost(), ReadyUntil-Now);
     if (FollowUntil > Now) return FString::Printf(TEXT("追击　下一刺 +0.20 米　%.1f 秒"), FollowUntil-Now);
-    if (ReadyUntil > Now && Route == ERogueRoute::Precision) return FString::Printf(TEXT("精准　可快速换弹　%.1f 秒"), ReadyUntil-Now);
-    if (bEnhancedReload) return TEXT("精准 · 加速换弹中");
+    if (const float Seconds = GetPrecisionReadySeconds(); Seconds > 0.f)
+        return FString::Printf(TEXT("精准　可快速换弹　%.1f 秒"), Seconds);
+    if (IsEnhancedReload()) return TEXT("精准 · 加速换弹中");
     if (SpeedUntil > Now) return FString::Printf(TEXT("游击　地面移速 +15%%　%.1f 秒"), SpeedUntil-Now);
     return FString();
 }

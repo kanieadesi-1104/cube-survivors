@@ -114,7 +114,12 @@ float ARogueliteEnemy::WarningTime(float Duration) const
 bool ARogueliteEnemy::CanTakeCombatHit() const
 {
 	if (bDead || IsActorBeingDestroyed() || !GetWorld()) return false;
-	if (bTrainingDummy) return true;
+	if (bTrainingDummy)
+	{
+		if (!IsDevice()) return !bPreviewSpecies || (!bSubmerged && !IsDamageLocked());
+		const auto* Source = Cast<ARogueliteEnemy>(GetOwner());
+		return IsValid(Source) && Source->IsSpeciesPreview() && Source->IsAlive() && Source->Mechanism.Get() == this;
+	}
 	if (GetWorld()->GetTimeSeconds() < SpawnProtectionUntil || IsDamageLocked() || bSubmerged) return false;
 	if (IsDevice())
 	{
@@ -194,7 +199,7 @@ bool ARogueliteEnemy::IsCommittedHeavy() const
 	if (!GetWorld()) return false;
 	const float Now = GetWorld()->GetTimeSeconds();
 	return bCommittedBlow || (bRunnerLunging && IsHeavy() && (!IsGuard() || EnemyType == ERogueliteEnemyType::IronRam))
-		|| (Pattern == EPattern::Leg && bReleaseRecorded && Now < PatternUntil);
+		|| (Pattern == EPattern::Leg && (bReleaseRecorded || (bPreviewSpecies && !IsTelegraphing())) && Now < PatternUntil);
 }
 
 bool ARogueliteEnemy::IsStaggerProtected() const
@@ -233,6 +238,7 @@ void ARogueliteEnemy::Stagger()
 		AirPhaseEnd = RecoveryUntil = FMath::Max(RecoveryUntil, Now + 1.6f);
 		AirEndpoint = GetFlightLootOrigin() + FVector(0, 0, 37);
 	}
+	if (bPreviewSpecies) PracticeInterrupted();
 	const auto Style = RogueEnemySignals::Read(GetWorld());
 	ARoguelitePresentation::Pulse(GetWorld(), GetActorLocation(), 86.f, Style.Flash(Style.Counter()), .24f);
 	RogueExpedition::Sound(this, TEXT("Hammer"), GetActorLocation());

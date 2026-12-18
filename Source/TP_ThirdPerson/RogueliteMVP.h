@@ -181,7 +181,7 @@ public:
 	void EquipWeapon(int32 NewIndex);
 	void CycleWeapon();
 	bool IsWeaponUnlocked(int32 Index) const { return Index >= 0 && Index < 6 && (UnlockedWeapons & (1 << Index)) != 0; }
-	bool TryDeflectProjectile(const FVector& Start, const FVector& End, float Radius);
+	bool TryDeflectProjectile(const FVector& Start, const FVector& End, float Radius, bool bPractice = false);
 	float GetShield() const { return Shield; }
 	float GetPassiveShieldRestored() const { return PassiveShieldRestored; }
 	float GetRouteShieldRestored() const { return RouteShieldRestored; }
@@ -200,6 +200,8 @@ public:
 	int32 GetMagazineAmmo() const { return MagazineAmmo; }
 	int32 GetMagazineCapacity() const { return MagazineCapacity; }
 	bool IsReloading() const { return ReloadRemaining > 0; }
+	float GetPrecisionReadySeconds() const;
+	bool IsEnhancedReload() const { return IsReloading() && Combat.bManualReload && bEnhancedReload; }
 	int32 GetHeadshotCount() const { return HeadshotCount; }
 	int32 GetDeflectedCount() const { return DeflectedCount; }
 	float GetLastHitDamage() const { return LastHitDamage; }
@@ -257,6 +259,8 @@ public:
 	float GetDashCooldownDuration() const { return DashCooldownSeconds; }
 	float GetRecentDamageTime() const { return RecentDamageTime; }
 	float GetShieldBreakTime() const { return ShieldBreakTime; }
+	double GetHitProtectionUntil() const { return HitProtectionUntil; }
+	bool IsInDashProtection() const { return CombatTime() < InvulnerableUntil && CombatTime() < DashStartTime + .18f; }
 	float GetRouteStaminaCue() const;
 	float GetSwordRange() const { return WeaponRange * AttackRangeMultiplier; }
 	bool IsDashing() const;
@@ -272,6 +276,7 @@ private:
 	friend class ARoguelitePlayerController;
 	friend class ARoguelitePressureVerification;
 	friend class FRogueArmoryTest;
+	friend class FRogueMeleeMotionTest;
 	friend class FRogueInfusionTest;
 	friend class FRogueAdventureRewardsTest;
 	friend class FRogueActiveAbilityTest;
@@ -285,6 +290,8 @@ private:
 	TFunction<void(int32)> OnTrialContactForTest;
 #endif
 	void CreditCombatTrial(int32 Id);
+	bool CanStartReload() const;
+	float PrecisionWindowSeconds() const;
 	void BeginReload(bool bManual);
 #if !UE_BUILD_SHIPPING
 	bool bDisableRouteForComparison = false;
@@ -319,9 +326,10 @@ private:
 	void ChargeBurst(int32 Amount, bool bWeapon = false);
 	void RecordDodge(AActor* Source, bool bRay);
 	void RecordDeflection(const FVector& At, bool bProjectile = true);
-	bool Parry(const FVector& From, bool bProjectile = true);
+	bool Parry(const FVector& From, bool bProjectile = true, bool bPractice = false);
 	void TriggerClasp();
 	void TriggerRotor();
+	static FVector MeleeBearing(const ARogueliteEnemy& Enemy, const FVector& Offset, const FVector& Facing);
 	void SkillStrike(const FVector& Center, bool bMelee);
 	void BladeWave(float Damage, ERogueSecondary Source = ERogueSecondary::Burst);
 	void BeginWeaponStrike(const FVector& Origin);
@@ -331,7 +339,10 @@ private:
 	void ResolveElements(ARogueliteEnemy* Enemy);
 	TArray<ARogueliteEnemy*> NearbyTargets(const FVector& From, const ARogueliteEnemy* Ignore, float Range) const;
 	int32 MissingWeapon(int32 Preferred) const;
-	void RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger, bool bDirect = true);
+	float RecordTraining(ARogueliteEnemy* Enemy, float Damage, float Stagger, bool bDirect = true);
+	// A practice magazine may demonstrate Echo, but its hits cannot prime a real shot.
+	int32 PracticePistolHeads = 0;
+	bool bPracticePistolEcho = false;
 	void OnKnifeContact(ARogueliteEnemy* Enemy);
 	void OnSwingFinished();
 	void OnDirectShot(ARogueliteEnemy* Enemy, bool bHeadshot, float Distance);
@@ -515,6 +526,10 @@ public:
 	static FString SpeciesName(ERogueliteEnemyType Type);
 	static FString SpeciesCounter(ERogueliteEnemyType Type);
 	bool IsTrainingDummy() const { return bTrainingDummy; }
+	bool IsSpeciesPreview() const { return bPreviewSpecies; }
+	FString GetPracticePrompt() const;
+	bool HasPracticeSuccess() const;
+	void AdjustPracticeHit(const AActor* Source, float& Damage, float& Stagger) const;
 	void ReceiveDamage(float Damage, AActor* DamageCauser);
 	void ApplyRouteSlow(float Fraction, float Duration);
 	void SetDrenched(float Fraction, float Duration);
@@ -527,6 +542,7 @@ public:
 	float GetBarrier() const;
 	bool CanTakeCombatHit() const;
 	bool IsPlayerThreatened(const FVector& Position) const;
+	bool IsVisibleHazardAt(const FVector& Position) const;
 	bool IsElite() const { return EnemyType >= ERogueliteEnemyType::BannerBulwark && EnemyType <= ERogueliteEnemyType::MasterMender; }
 	bool IsHeavy() const;
 	bool IsDevice() const { return EnemyType == ERogueliteEnemyType::Device; }
@@ -538,7 +554,12 @@ public:
 	bool RequiresWedgeRelease() const { return bWedgeLit && bRequireRelease && !bDead; }
 	bool IsArmorExposed() const;
 	bool HasActiveHazard() const;
-	bool HasVisibleWarning() const { return IsTelegraphing() || (bAttackReserved && !bReleaseRecorded && ActiveTelegraph.IsValid()); }
+	bool IsOffensiveAction() const;
+	bool HasVisibleWarning() const
+	{
+		return IsTelegraphing() || (bPreviewSpecies && Practice.ContactAt >= 0.f) ||
+			(bAttackReserved && !bReleaseRecorded && ActiveTelegraph.IsValid());
+	}
 	FVector GetWarningLocation() const;
 	bool IsWithinWedge() const;
 	bool GetWedgeTarget(FVector& OutLocation) const;
@@ -574,9 +595,16 @@ private:
 	friend class FRogueV8RangedHandoffTest;
 	friend class ARogueliteFoeVerification;
 	friend class FRogueEncounterTest;
+	friend class FRoguePracticeTest;
 	friend class ARoguelitePressureVerification;
 	enum class EPattern : uint8 { None, Roots, Seed, Spikes, Emerge, Ward, Repair, Fog, Banner, Arc, Vent, Beam, Leg, Step, Roll };
-	enum class EDevice : uint8 { None, Spikes, Lamp, Flag };
+	enum class EDevice : uint8 { None, Spikes, Lamp, Flag, PracticeWedge };
+	enum class ECoreMove : uint8 { Slam, Sweep, Fan, Beam, Leg };
+	ECoreMove NextCoreMove() const;
+	void RecordProjectileLaunch() const;
+	void RecordOffensiveWarning() const;
+	bool InWarningArea(const FVector& Position) const;
+	bool IsFrontalShieldHit(const AActor* Source) const;
 	float StaggerLimit() const;
 	void Stagger();
 	void TickDebuffs(float Now, float DeltaSeconds);
@@ -590,7 +618,42 @@ private:
 	void TryHitEscort(const FVector& Origin, float Radius, float HalfAngle);
 	bool ReadyForRelease() const;
 	bool DelayRelease(void (ARogueliteEnemy::*Callback)());
+	// Rehearsals use the same windups, forms and contact shapes. Only the
+	// projection and its owner can react to a simulated hit in the camp.
+	struct FPracticeState
+	{
+		FVector Home = FVector::ZeroVector, Point = FVector::ZeroVector, ReturnFrom = FVector::ZeroVector;
+		FRotator Facing = FRotator::ZeroRotator;
+		float ReturnAt = -1.f, TravelSpeed = 0, SuccessUntil = -1.f;
+		float BoltStart = 0, BoltSpeed = 0, BoltReach = 0, LastTravel = 0;
+		FVector Muzzle = FVector::ZeroVector, SupportAxis = FVector::ForwardVector;
+		TArray<TWeakObjectPtr<UStaticMeshComponent>> Bolts;
+		TArray<FVector> Directions;
+		TWeakObjectPtr<UStaticMeshComponent> Stop, Allies[2];
+		float LinkUntil = -1.f, NextPair = -1.f, ContactAt = -1.f;
+		int32 LinkIndex = 0;
+		FString Result;
+		bool bInPath = false, bTouched = false, bAwaitWedge = false, bDimmed = false;
+	};
+	FPracticeState Practice;
 	void TickPreview(float Now);
+	void BeginPreview(float Now);
+	void ReleasePreview(float Now);
+	void TickPracticeFlight(float Now);
+	void FinishPracticeCharge(float Now);
+	void FinishPracticeStrike(float Now);
+	void StartPracticeVolley(float Now);
+	void TickPracticeVolley(float Now);
+	void ClearPracticeVolley();
+	void PracticeCounter(const TCHAR* Message);
+	void PracticeHit(const AActor* Source);
+	void PracticeInterrupted();
+	void PracticeDeviceHit(ARogueliteEnemy& Device);
+	void ShowPracticeWedge();
+	void UpdatePracticeSupport(float Now);
+	void ShowPracticeStop();
+	void UpdatePracticeContact(const FVector& From, const FVector& To, float Radius);
+	void ResolvePracticeContact();
 	void MakeSpeciesModel();
 	bool HasCounterOpening() const;
 	void AnimateSpecies(float Now, float DeltaSeconds, float Windup, float Strike, float Hit, bool bCounter);

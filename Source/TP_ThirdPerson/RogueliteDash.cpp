@@ -18,6 +18,13 @@ void URogueliteDashMovement::PerformMovement(float DeltaSeconds)
 	ARoguelitePlayerCharacter* Player = Cast<ARoguelitePlayerCharacter>(CharacterOwner);
 	if (Player && DeltaSeconds > UE_SMALL_NUMBER)
 	{
+		if (Player->Combat.bSkillMoving)
+		{
+			// The swept skill offset owns XY for its 0.2 s window. Keep
+			// gravity, floor checks and the next frame of held input intact.
+			Velocity.X = Velocity.Y = 0;
+			Acceleration.X = Acceleration.Y = 0;
+		}
 		Player->PrepareDashMovement(DeltaSeconds);
 	}
 	Super::PerformMovement(DeltaSeconds);

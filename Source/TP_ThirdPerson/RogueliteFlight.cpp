@@ -282,7 +282,10 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			bMeleeTelegraph = false;
 			// Spawn at the body so the projectile sweep also tests nearby cover.
 			if (auto* Bolt = GetWorld()->SpawnActor<ARogueliteHostileProjectile>(GetActorLocation(),ShotDirection.Rotation()))
+			{
 				Bolt->Launch(this,ShotDirection,630,TouchDamage);
+				RecordProjectileLaunch();
+			}
 		}
 		AirPhase = EAirPhase::Descent;
 		AirOrigin = GetActorLocation(); AirPhaseEnd = Now + .46f;
@@ -329,6 +332,7 @@ void ARogueliteEnemy::TickFlight(float Dt, ARoguelitePlayerCharacter& Player)
 			WindupDuration + (bArcher ? 0.f : .46f), bArcher));
 		if (bArcher) AddWarning(ARoguelitePresentation::Telegraph(GetWorld(), AirEndpoint - FVector(0, 0, RestHeight - 3),
 			Forward, 43.f, 180, WindupDuration + .46f, RogueEnemySignals::EMarker::Perch));
+		RecordOffensiveWarning();
 		RogueExpedition::Sound(this, bArcher ? TEXT("Bow") : TEXT("Dive"), Here);
 		return;
 	}

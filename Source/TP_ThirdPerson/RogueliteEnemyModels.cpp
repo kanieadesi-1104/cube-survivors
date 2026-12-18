@@ -51,12 +51,14 @@ UStaticMeshComponent* ARogueliteEnemy::AddModelBlock(USceneComponent* Parent, co
 
 void ARogueliteEnemy::ResetModel()
 {
-	// Flight rehearsals may be selected again while the old dummy is still
-	// in the air. Restore its fixed station before changing capsule height.
-	if (bPreviewSpecies && IsAirborneFoe())
+	// Switching species can interrupt a dive, charge, volley or device
+	// lesson. Put the physical target back before restoring the base mesh.
+	if (bPreviewSpecies)
 	{
 		ClearTelegraph();
-		SetActorLocation(AirOrigin, false, nullptr, ETeleportType::TeleportPhysics);
+		ClearPracticeVolley();
+		SetActorLocationAndRotation(Practice.Home, Practice.Facing, false, nullptr, ETeleportType::TeleportPhysics);
+		Practice = FPracticeState{};
 	}
 	if (!Decorations.IsEmpty() || bFlightMesh)
 	{

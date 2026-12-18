@@ -264,6 +264,8 @@ void ARoguelitePlayerCharacter::SetRole(ERogueliteRole NewRole)
 	ShieldPerSecond = 1;
 	StaminaPerSecond = 20;
 	HeadshotCount = DeflectedCount = 0;
+	PracticePistolHeads = 0;
+	bPracticePistolEcho = false;
 	LastHitDamage = 0;
 	UnlockedWeapons = 0;
 	for (int32& Stored : StoredMagazines) Stored = 0;
@@ -314,8 +316,7 @@ void ARoguelitePlayerCharacter::ReceiveEnemyHit(float Damage, AActor* Source, bo
 {
 	if (bDead || Damage <= 0 || !GetWorld() || GetWorld()->IsPaused()) return;
 	if (bParryable && IsValid(Source) && Parry(Source->GetActorLocation(), !Source->IsA<ARogueliteEnemy>())) return;
-	if (CombatTime() < InvulnerableUntil && CombatTime() < DashStartTime + .18f)
-		RecordDodge(Source, bRay);
+	if (IsInDashProtection()) RecordDodge(Source, bRay);
 	ApplyIncomingDamage(Damage, GetWorld()->GetTimeSeconds(), true);
 }
 
@@ -760,6 +761,15 @@ void ARoguelitePlayerCharacter::StrikeKnifeTarget()
 	}
 }
 
+FVector ARoguelitePlayerCharacter::MeleeBearing(const ARogueliteEnemy& Enemy, const FVector& Offset, const FVector& Facing)
+{
+	// Fliers can overlap a pawn while low. Once the origin is inside the
+	// capsule footprint, every forward ray starts in contact. Test the
+	// centre of the swing instead of converting zero XY to world yaw zero.
+	const float Radius = Enemy.GetCapsuleComponent()->GetScaledCapsuleRadius();
+	return Offset.SizeSquared2D() <= FMath::Square(Radius) ? Facing : Offset.GetSafeNormal2D();
+}
+
 void ARoguelitePlayerCharacter::SwordSweep(float PreviousAngle, float CurrentAngle)
 {
 	int32 HitCount = SwordHitTargets.Num();
@@ -772,7 +782,8 @@ void ARoguelitePlayerCharacter::SwordSweep(float PreviousAngle, float CurrentAng
 			continue;
 		}
 		const FVector ToEnemy = Enemy->GetActorLocation() - (IsForm(0, 1) ? Combat.Strike.Origin : GetActorLocation());
-		const float TargetAngle = FMath::FindDeltaAngleDegrees(Forward.Rotation().Yaw, ToEnemy.Rotation().Yaw);
+		const FVector Bearing = MeleeBearing(*Enemy, ToEnemy, Forward);
+		const float TargetAngle = FMath::FindDeltaAngleDegrees(Forward.Rotation().Yaw, Bearing.Rotation().Yaw);
 		if (TargetAngle < PreviousAngle - 12.0f || TargetAngle > CurrentAngle + 12.0f
 			|| ToEnemy.Size2D() > GetSwordRange() || FMath::Abs(ToEnemy.Z) > 140.0f)
 		{
@@ -793,7 +804,7 @@ void ARoguelitePlayerCharacter::SwordSweep(float PreviousAngle, float CurrentAng
 		SwordHitTargets.Add(Enemy);
 		DirectHit(Enemy, IsForm(0, 1) ? (Combat.Strike.bReturn ? .35f : .8f) : 1.f);
 		if (Enemy->IsAlive() && !Enemy->IsHeavy() && !Enemy->IsTrainingDummy() && !Enemy->IsDevice() && (!IsForm(0, 1) || Combat.Strike.bReturn))
-			Enemy->PushBy(ToEnemy.GetSafeNormal2D() * (WeaponIndex == 0 ? 34.f : 18.f) * (Combat.Relic == 1 ? 1.25f : 1.f));
+			Enemy->PushBy(Bearing * (WeaponIndex == 0 ? 34.f : 18.f) * (Combat.Relic == 1 ? 1.25f : 1.f));
 		++HitCount;
 	}
 }
@@ -824,7 +835,8 @@ void ARoguelitePlayerCharacter::RifleShot(const FVector& AimPoint)
 	const bool bRicochet = bCountRound && ++Combat.MasteryShots % 5 == 0;
 	Combat.Strike.bEcho = IsForm(3, 1) && Combat.bPistolEcho;
 	Combat.Strike.bRepel = IsForm(3, 2) && Combat.bPistolRepel;
-	if (WeaponIndex == 3) Combat.bPistolEcho = Combat.bPistolRepel = false;
+	const bool bPracticeEcho = IsForm(3, 1) && bPracticePistolEcho;
+	if (WeaponIndex == 3) Combat.bPistolEcho = Combat.bPistolRepel = bPracticePistolEcho = false;
 	Combat.Strike.bCalibrated = IsForm(5, 2) && Combat.bCalibratedShot && GetVelocity().SizeSquared2D() < 25;
 	if (Combat.Strike.bCalibrated) { Combat.bCalibratedShot = false; Combat.CalibrationAt = -2; }
 	RogueExpedition::Sound(this, FName(*FString::Printf(TEXT("Weapon%d"), WeaponIndex)), Start);
@@ -872,14 +884,23 @@ void ARoguelitePlayerCharacter::RifleShot(const FVector& AimPoint)
 		FVector Head;
 		const bool bHeadshot = !HitEnemy->IsDevice() && HitEnemy->TraceHeadZone(Start, End, Head);
 		const bool bTarget = !HitEnemy->IsDevice() && !HitEnemy->IsTrainingDummy();
+		const bool bEcho = bTarget ? Combat.Strike.bEcho : HitEnemy->IsTrainingDummy() && !HitEnemy->IsDevice() && bPracticeEcho;
 		const float Falloff = GunDamageAtDistance(Hit.Distance) / FMath::Max(.01f, GetWeaponDamage());
 		const float Scale = Falloff * (Index == 0 ? 1.f : .65f) * (Combat.Strike.bCalibrated ? 1.35f : 1.f)
-			* (bHeadshot ? 2.f : Combat.Strike.bEcho ? 1.4f : 1.f);
+			* (bHeadshot ? 2.f : bEcho ? 1.4f : 1.f);
 		DirectHit(HitEnemy, Scale, bHeadshot);
-		if (bHeadshot)
+		if (bHeadshot && LastHitDamage > 0)
 		{
 			if (bTarget) ++HeadshotCount;
-			if (IsForm(3, 1) && ++Combat.PistolHeads == 3) Combat.bPistolEcho = true;
+			if (IsForm(3, 1))
+			{
+				int32& Hits = bTarget ? Combat.PistolHeads : PracticePistolHeads;
+				if (++Hits == 3)
+				{
+					if (bTarget) Combat.bPistolEcho = true;
+					else bPracticePistolEcho = true;
+				}
+			}
 			RogueExpedition::Sound(this, TEXT("Headshot"), Impact);
 			SetCombatFeedback(FString::Printf(TEXT("爆头 · %.1f"), LastHitDamage));
 		}

@@ -6,6 +6,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/AudioComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -644,7 +645,7 @@ void RogueExpedition::Sound(const UObject* Context, FName Cue, const FVector& Po
 void ARoguelitePresentation::Sound(UWorld* World, FName Cue, const FVector& Location, float Volume)
 {
     LastDispatchedSound.Reset();
-    if (!World || World->bIsTearingDown || Volume <= 0) return;
+    if (!World || World->bIsTearingDown || Volume <= 0 || !World->bAllowAudioPlayback || !GEngine || !GEngine->UseSound()) return;
     // A multi-target sweep should sound like one contact, not several stacked copies.
     static TWeakObjectPtr<UWorld> LastWorld;
     static TMap<FName, float> LastPlayback;

@@ -357,19 +357,34 @@ void ARogueliteGameMode::StageCamp()
     }
 }
 
+ARogueliteEnemy* ARogueliteCamp::ArrangeTraining(ERogueliteEnemyType Type)
+{
+    // Only the original two targets belong to the camp. A rehearsal may
+    // spawn temporary targets, which must never replace the wooden pair.
+    ARogueliteEnemy* Partner=nullptr;
+    int32 Slot=0;
+    const bool Preview=Type!=ERogueliteEnemyType::Device;
+    for (AActor* Prop:Props)
+    {
+        auto* Target=Cast<ARogueliteEnemy>(Prop);
+        if (!IsValid(Target) || Target->IsDevice() || !Target->IsTrainingDummy()) continue;
+        const int32 Side=Preview ? (Slot ? 465 : 0) : (Slot ? 85 : -85);
+        Target->ConfigureTrainingDummy();
+        Target->SetActorLocationAndRotation(Origin()+FVector(150,Side,95),FRotator(0,180,0),false,nullptr,ETeleportType::TeleportPhysics);
+        if (Preview && !Slot) Partner=Target;
+        ++Slot;
+    }
+    if (Partner) Partner->PreviewSpecies(Type);
+    return Partner;
+}
+
 void ARogueliteGameMode::StartTraining(ERogueliteEnemyType Type)
 {
     if (!bInCamp || !IsValid(Camp)) return;
     auto* Hero = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
     if (!Hero || Type>ERogueliteEnemyType::Device) return;
-    int32 Count=0;
-    for (TActorIterator<ARogueliteEnemy> It(GetWorld()); It; ++It)
-    {
-        if (!It->IsTrainingDummy() || FVector::Dist2D(It->GetActorLocation(),ARogueliteCamp::Origin())>1800) continue;
-        if (Type==ERogueliteEnemyType::Device || Count) It->ConfigureTrainingDummy();
-        else It->PreviewSpecies(Type);
-        ++Count;
-    }
+    auto* Partner=Camp->ArrangeTraining(Type);
+    if (auto* J=RogueJourney::Get(this)) J->PracticeTarget=Partner;
     Hero->GetCharacterMovement()->StopMovementImmediately();
     Hero->SetActorLocation(ARogueliteCamp::Arrival(),false,nullptr,ETeleportType::TeleportPhysics);
     Hero->SetActorRotation(FRotator::ZeroRotator);

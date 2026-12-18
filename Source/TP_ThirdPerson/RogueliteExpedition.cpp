@@ -497,9 +497,17 @@ namespace RogueExpedition
         auto* Hero = RogueSession::Player(C);
         if (!J || !Hero || (Absorbed<=0 && Lost<=0)) return;
         J->ImpactTime = C->GetWorld()->GetTimeSeconds();
-        if (J->ImpactTime-J->ThreatTime > .06f || J->ThreatLabel.IsEmpty())
+        const bool Sourced=J->ImpactTime-J->ThreatTime<=.06f && !J->ThreatLabel.IsEmpty();
+#if !UE_BUILD_SHIPPING
+        UE_LOG(LogTemp,Display,TEXT("SURVEY_HIT time=%.3f source=\"%s\" attack=\"%s\" hp=%.2f->%.2f shield=%.2f->%.2f stamina=%.2f protected_until=%.3f hero=%s origin=%s"),
+            J->ImpactTime,Sourced?*J->ThreatLabel:TEXT("环境"),Sourced?*J->LastAttack:TEXT(""),
+            Hero->GetHealth()+Lost,Hero->GetHealth(),Hero->GetShield()+Absorbed,Hero->GetShield(),Hero->GetStamina(),
+            Hero->GetHitProtectionUntil(),*Hero->GetActorLocation().ToCompactString(),
+            Sourced?*J->ThreatOrigin.ToCompactString():TEXT("unknown"));
+#endif
+        if (!Sourced)
         {
-            J->LastDamage = TEXT("环境伤害耗尽了生命。留意地面预警，及时离开危险区。");
+            J->LastDamage = TEXT("受到环境伤害。留意地面预警，及时离开危险区。");
             J->LastImpact = Hero->GetActorLocation();
         }
         else
@@ -508,11 +516,18 @@ namespace RogueExpedition
             const float Bearing = FRotator::NormalizeAxis((J->LastImpact-Hero->GetActorLocation()).Rotation().Yaw-Hero->GetControlRotation().Yaw);
             const TCHAR* Side = FMath::Abs(Bearing)<48 ? TEXT("正面") : FMath::Abs(Bearing)>132 ? TEXT("身后") : Bearing>0 ? TEXT("右侧") : TEXT("左侧");
             const bool bShot = J->LastAttack.Contains(TEXT("射")) || J->LastAttack.Contains(TEXT("箭")) || J->LastAttack.Contains(TEXT("弹"));
+            const TCHAR* Advice=bShot ? TEXT("下次先借柱子挡住射线，再从侧面接近。") :
+                TEXT("等预警锁定再向侧面闪避，利用收招空隙还击。");
+            if (J->LastAttack.Contains(TEXT("圆震")))
+                Advice=TEXT("脚下圆环锁定后，沿最近的边缘冲出去。护盾破裂时先留一次闪避。");
+            else if (J->LastAttack.Contains(TEXT("支腿")))
+                Advice=TEXT("机臂落下前，横穿条形预警的短边。留意下一次脚下圆震。");
+            else if (J->LastAttack.Contains(TEXT("横扫")))
+                Advice=TEXT("看到扇面先退到外沿，来不及撤离时迎着攻击闪避。");
             J->LastDamage = FString::Printf(TEXT("%s的%s从%s命中。%s，损失 %s 生命。\n%s"),
                 *J->ThreatLabel,J->LastAttack.IsEmpty() ? TEXT("攻击") : *J->LastAttack,Side,
                 Absorbed>0 ? (Hero->GetShield()<=0 ? TEXT("护盾被击穿") : TEXT("护盾吸收伤害")) : TEXT("护盾尚未恢复"),
-                *RogueJourney::ResourceText(Lost),bShot ? TEXT("下次先借柱子挡住射线，再从侧面接近。") :
-                TEXT("等预警锁定再向侧面闪避，利用收招空隙还击。"));
+                *RogueJourney::ResourceText(Lost),Advice);
         }
         J->LastImpactDirection = (J->LastImpact-Hero->GetActorLocation()).GetSafeNormal2D();
         J->ThreatTime = -100;

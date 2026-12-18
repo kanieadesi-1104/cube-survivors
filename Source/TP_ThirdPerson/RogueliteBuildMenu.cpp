@@ -111,7 +111,7 @@ namespace RogueBuildMenu
         Page.Add(TEXT("当前效果"), Hero.GetRouteRules(), Hero.GetAdvance() ? TEXT("已进阶") : TEXT("待进阶"));
         if (Hero.GetRole() == ERogueliteRole::Gunner)
         {
-            Page.Add(TEXT("精准"), TEXT("手枪、步枪手瞄爆头后，在提示时间内\n主动换弹。换弹完成才兑现收益。\n切换到不兼容的家族会中止准备。"));
+            Page.Add(TEXT("精准"), TEXT("手枪、步枪手瞄爆头后，在提示时间内\n主动换弹。换弹完成才兑现收益。\n换武器或打断快速换弹都会\n失去本次机会。"));
             Page.Add(TEXT("游击"), TEXT("冲锋枪在近距离连续命中目标，\n利用短暂的移速加成改变射击位置。"));
         }
         else

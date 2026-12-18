@@ -137,7 +137,8 @@ void ARogueliteEnemy::UpdateBarriers()
 
 bool ARogueliteEnemy::PlaceDevice(EDevice Kind, const FVector& Floor)
 {
-	if (bTrainingDummy || bDead || Kind == EDevice::None) return false;
+	if ((bTrainingDummy && !bPreviewSpecies) || bDead || Kind == EDevice::None ||
+		(Kind == EDevice::PracticeWedge && !bPreviewSpecies)) return false;
 	ClearDevice();
 	FActorSpawnParameters Params;
 	Params.Owner = this;
@@ -155,6 +156,7 @@ void ARogueliteEnemy::ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind)
 	Configure(ERogueliteEnemyType::Device);
 	SetOwner(&Source);
 	DeviceKind = Kind;
+	bTrainingDummy = Source.IsSpeciesPreview();
 	GetCharacterMovement()->DisableMovement();
 	if (auto* AI = Cast<AAIController>(GetController())) { AI->UnPossess(); AI->Destroy(); }
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -164,7 +166,7 @@ void ARogueliteEnemy::ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind)
 	GetCapsuleComponent()->SetCanEverAffectNavigation(false);
 	HeadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	for (auto& Part : VisualParts) Part->SetVisibility(false);
-	Health = MaxHealth = Kind == EDevice::Spikes ? 10.f : Kind == EDevice::Lamp ? 25.f : 36.f;
+	Health = MaxHealth = bTrainingDummy ? 1.f : Kind == EDevice::Spikes ? 10.f : Kind == EDevice::Lamp ? 25.f : 36.f;
 	const FLinearColor Metal(.12f,.16f,.19f), Brass(.73f,.43f,.12f);
 	const auto Style = RogueEnemySignals::Read(GetWorld());
 	const FLinearColor Glow = Kind == EDevice::Spikes ? Style.Threat() :
@@ -177,7 +179,21 @@ void ARogueliteEnemy::ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind)
 	};
 	Part({0,0,-51},{83,83,17},Metal,FRotator(0,45,0));
 	Part({0,0,-41},{63,63,7},Brass);
-	if (Kind == EDevice::Flag)
+	if (Kind == EDevice::PracticeWedge)
+	{
+		// A small, pointed copy of the lit platform. One to three brass
+		// teeth identify it without relying on hue or sound.
+		ActionVisual = Part({0,0,29},{37,37,77},Glow,FRotator(0,45,0),true);
+		Part({0,0,84},{35,35,35},Glow,FRotator(45,0,45),true);
+		for (int32 I=0; I<=Source.GetLockedWedges(); ++I)
+			Part({0,0,-28+I*14.},{59,59,7},Brass,FRotator(0,45,0));
+		for (int32 I=0; I<12; ++I)
+		{
+			const FRotator Angle(0,I*30.f,0);
+			Part(Angle.Vector()*88 + FVector(0,0,-53),{8,40,5},Glow,Angle,true);
+		}
+	}
+	else if (Kind == EDevice::Flag)
 	{
 		Part({0,0,39},{11,11,159},Brass);
 		Part({0,0,121},{20,20,20},Glow,FRotator(0,45,45),true);
@@ -201,7 +217,8 @@ void ARogueliteEnemy::ConfigureDevice(ARogueliteEnemy& Source, EDevice Kind)
 		for (int32 I=0; I<16; ++I)
 		{
 			const FRotator Angle(0,I*22.5f,0);
-			Part(Angle.Vector()*RogueSupport::MistRadius + FVector(0,0,-54), {8,109,4}, Glow, Angle, true);
+			const float Radius = bTrainingDummy ? 180.f : RogueSupport::MistRadius;
+			Part(Angle.Vector()*Radius + FVector(0,0,-54), {8,bTrainingDummy ? 61. : 109.,4}, Glow, Angle, true);
 		}
 	}
 	else
@@ -255,7 +272,7 @@ void ARogueliteEnemy::UpdateDevice(float Now)
 	else
 	{
 		ActionVisual->SetRelativeRotation(FRotator(0, Now*63.f, 0));
-		if (Now < NextAuraTick) return;
+		if (bTrainingDummy || Now < NextAuraTick) return;
 		NextAuraTick = Now + .09f;
 		const auto* Hero = UGameplayStatics::GetPlayerCharacter(this,0);
 		if (!Hero || FVector::DistSquared2D(Hero->GetActorLocation(),GetActorLocation()) > FMath::Square(RogueSupport::MistRadius)) return;

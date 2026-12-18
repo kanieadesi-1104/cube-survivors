@@ -93,7 +93,7 @@ FString ARoguelitePlayerCharacter::GetCombatFeedback() const
     if (Combat.FeedbackUntil > CombatTime()) return Combat.Feedback;
     if (Combat.CounterUntil > CombatTime()) return TEXT("反击 · 下次失衡 +30%");
     if (Combat.bCalibratedShot && IsForm(5, 2)) return TEXT("已校准 · 下一发 +35%");
-    if (Combat.bPistolEcho && IsForm(3, 1)) return TEXT("余响 · 下一发躯干 +40%");
+    if ((Combat.bPistolEcho || bPracticePistolEcho) && IsForm(3, 1)) return TEXT("余响 · 下一发躯干 +40%");
     if (Combat.bPistolRepel && IsForm(3, 2)) return TEXT("护路 · 下一发击退轻敌");
     if (Combat.ShadowUntil > CombatTime() && IsForm(1, 1)) return TEXT("追影 · 首刺加长，伤害 +30%");
     if (IsForm(2, 2) && Combat.KatanaHits % 3 == 2) return TEXT("沉月 · 下一斩 140°");
@@ -102,7 +102,8 @@ FString ARoguelitePlayerCharacter::GetCombatFeedback() const
     if (Combat.PhaseUntil > CombatTime()) return TEXT("换相 · 首击强化");
     if (Combat.FurnaceUntil > CombatTime()) return TEXT("炉息 · 直击追加伤害");
     if (Combat.bClaspReady) return FString::Printf(TEXT("双纹扣 · 闪避耗 %.0f"), GetRouteDashCost());
-    return GetRouteFeedback();
+    // Precision has a dedicated magazine prompt that remains legible alongside headshots.
+    return Route == ERogueRoute::Precision ? FString() : GetRouteFeedback();
 }
 
 void ARoguelitePlayerCharacter::UseSkill()
@@ -185,13 +186,14 @@ void ARoguelitePlayerCharacter::SkillStrike(const FVector& Center, bool bMelee)
         ARogueliteEnemy* Enemy = *It;
         if (!IsValidCombatEnemy(Enemy) || !Enemy->CanTakeCombatHit()) continue;
         const FVector Offset = Enemy->GetActorLocation() - Center;
-        if (Offset.SizeSquared() > FMath::Square(Radius) ||
-            (bMelee && FVector::DotProduct(Offset.GetSafeNormal2D(), Combat.SkillFacing) < .5)) continue;
+        if (Offset.SizeSquared() > FMath::Square(Radius)) continue;
+        const FVector Bearing = bMelee ? MeleeBearing(*Enemy, Offset, Combat.SkillFacing) : FVector::ZeroVector;
+        if (bMelee && FVector::DotProduct(Bearing, Combat.SkillFacing) < .5) continue;
         FHitResult Obstacle;
         if (GetWorld()->LineTraceSingleByChannel(Obstacle, Center, Enemy->GetActorLocation(), ECC_Visibility, Query)) continue;
         const float Stagger = bMelee ? 30.f : 10.f;
         const float Damage = (bMelee ? 20.f : 8.f) * Combat.SkillPower;
-        if (Enemy->IsTrainingDummy()) RecordTraining(Enemy, Damage, Stagger);
+        if (Enemy->IsTrainingDummy() && !Enemy->IsDevice() && RecordTraining(Enemy, Damage, Stagger) <= 0) continue;
         const float Before = Enemy->GetHealth() + Enemy->GetBarrier();
         Enemy->ReceiveDamage(Damage, this);
         if (Enemy->IsDevice()) continue;
@@ -199,7 +201,7 @@ void ARoguelitePlayerCharacter::SkillStrike(const FVector& Center, bool bMelee)
         {
             Enemy->AddStagger(Stagger);
             if (!bMelee) Enemy->ApplyRouteSlow(.25f, 2);
-            else if (!Enemy->IsHeavy()) Enemy->PushBy(Offset.GetSafeNormal2D() * 75.f);
+            else if (!Enemy->IsHeavy()) Enemy->PushBy(Bearing * 75.f);
         }
         if (Enemy->IsTrainingDummy()) continue;
         Combat.SkillDamage += FMath::Max(0.f, Before - Enemy->GetHealth() - Enemy->GetBarrier());
@@ -350,11 +352,12 @@ void ARoguelitePlayerCharacter::ActivateBurst()
     RogueExpedition::Sound(this, TEXT("Burst"), GetActorLocation());
 }
 
-bool ARoguelitePlayerCharacter::Parry(const FVector& From, bool bProjectile)
+bool ARoguelitePlayerCharacter::Parry(const FVector& From, bool bProjectile, bool bPractice)
 {
     if (Combat.ParryUntil <= CombatTime() || Role != ERogueliteRole::Swordfighter || !bRunActive || bDead) return false;
     if (FVector::DotProduct(Combat.SkillFacing, (From - GetActorLocation()).GetSafeNormal2D()) < .5) return false;
     Combat.ParryUntil = Combat.SkillLockUntil = -1;
+    if (bPractice) return true;
     Combat.CounterUntil = CombatTime() + 2.f;
     RecordDeflection(GetActorLocation() + Combat.SkillFacing * 65.f, bProjectile);
     return true;
