@@ -17,12 +17,14 @@ param(
     [switch]$MenuKeys,
     [switch]$RegionAudit,
     [switch]$EventAudit,
+    [switch]$TerrainAudit,
     [switch]$StoryFrames,
     [switch]$WeaponPortraits,
     [switch]$Detour,
     [switch]$BranchInput,
     [switch]$PrecisionInput,
     [switch]$WeaponInput,
+    [switch]$WeaponTactics,
     [switch]$Rendered,
     [ValidateRange(0,240)][int]$Fps = 0,
     [string]$Report = 'CampaignV3',
@@ -48,6 +50,7 @@ $role = if ($Gunner) { 'Gunner' } else { 'Sword' }
 $display = if ($Rendered) { 'Rendered' } else { 'Headless' }
 if ($PadInput) { $JourneyInput = $true }
 if ($WeaponInput -and !$JourneyInput) { throw 'WeaponInput requires JourneyInput or PadInput.' }
+if ($WeaponTactics -and !$WeaponInput) { throw 'WeaponTactics requires WeaponInput.' }
 if ($PrecisionInput -and (!$Gunner -or !$JourneyInput)) {
     throw 'PrecisionInput requires Gunner and JourneyInput or PadInput for the full campaign.'
 }
@@ -70,6 +73,12 @@ if ($KnifeFixture) {
     $role = 'Knife'
 }
 $name = "$Suite-$Seed-$role-$display"
+if ($TerrainAudit) {
+    if ($Suite -ne 'Campaign' -or $StoryFrames -or $RegionAudit -or $EventAudit) {
+        throw 'Run TerrainAudit on its own in the Campaign suite.'
+    }
+    $name += '-Terrain'
+}
 if ($StoryFrames) {
     if (!$RegionAudit -or $EventAudit -or $Suite -ne 'Campaign' -or !$Rendered) { throw 'Use StoryFrames with Campaign -RegionAudit -Rendered.' }
     $name += '-Stories'
@@ -84,6 +93,7 @@ elseif ($JourneyInput) { $name += '-JourneyInput' }
 if ($BranchInput) { $name += '-Branch' }
 if ($PrecisionInput) { $name += '-Precision' }
 if ($WeaponInput) { $name += '-Weapons' }
+if ($WeaponTactics) { $name += '-Tactics' }
 if ($AbilityInput) {
     if ($Suite -ne 'Input' -or !$FullInput -or $FirstFloor -or $BossOnly -or $RestartFixture -or $Route) {
         throw 'AbilityInput expects a full input campaign with ordinary combat, without a route, boss or restart fixture.'
@@ -135,7 +145,7 @@ $settings = @{
 }[$Suite]
 $log = Join-Path $out "$name.log"
 if (Test-Path -LiteralPath $log) { throw "Existing evidence at $log. Use a new Report directory." }
-if (($JourneyInput -or $WeaponPortraits -or $StoryFrames) -and (Test-Path -LiteralPath (Join-Path $out ($name+'-Profile')))) {
+if (($JourneyInput -or $WeaponPortraits -or $StoryFrames -or $TerrainAudit) -and (Test-Path -LiteralPath (Join-Path $out ($name+'-Profile')))) {
     throw 'The input campaign requires an unused profile directory. Choose a new Report directory.'
 }
 $binaryHash = (Get-FileHash -LiteralPath $Executable).Hash
@@ -158,6 +168,7 @@ if ($PadInput) { $arguments += '-padinput' }
 if ($BranchInput) { $arguments += '-branchinput' }
 if ($PrecisionInput) { $arguments += '-precisioninput' }
 if ($WeaponInput) { $arguments += '-weaponinput' }
+if ($WeaponTactics) { $arguments += '-weapontactics' }
 if ($FirstFloor) { $arguments += '-v8firstfloor' }
 if ($BalanceFixture) { $arguments += '-v8foechecks' }
 if ($FlightFurnace) { $arguments += '-v8flightfurnace' }
@@ -168,6 +179,7 @@ if ($RegionAudit) {
 if ($StoryFrames) { $arguments += '-storyframes' }
 if ($WeaponPortraits) { $arguments += '-weaponportraits' }
 if ($EventAudit) { $arguments += '-eventaudit' }
+if ($TerrainAudit) { $arguments += '-terrainaudit' }
 if ($Detour) { $arguments += '-v7detour' }
 if ($MenuKeys) { $arguments += '-v6menukeys' }
 if ($BodyRange) { $arguments += '-v6bodyrange' }
@@ -183,14 +195,14 @@ if ($Fps) { $arguments += "-ExecCmds=`"t.MaxFPS $Fps`"" }
 if ($Fallback) { $arguments += '-fallbackmap' }
 if ($Rendered) {
     $captures = Join-Path $out "$name-Images"
-    if (($WeaponPortraits -or $StoryFrames) -and (Test-Path -LiteralPath $captures)) { throw "Existing capture directory: $captures" }
+    if (($WeaponPortraits -or $StoryFrames -or $TerrainAudit) -and (Test-Path -LiteralPath $captures)) { throw "Existing capture directory: $captures" }
     $arguments += '-ForceRes'
     $arguments += @('-RenderOffScreen','-windowed','-ResX=1280','-ResY=720',"-capturefolder=`"$captures`"")
 } else { $arguments += '-nullrhi' }
 if ($EventAudit -and $Rendered) { $eventLaunchUtc = [DateTime]::UtcNow }
 $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$timeout = if ($StoryFrames) { 410 } elseif ($WeaponPortraits) { 255 } elseif ($BranchInput) { 2540 } elseif ($JourneyInput) { 2170 } elseif ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
+$timeout = if ($TerrainAudit) { 270 } elseif ($StoryFrames) { 410 } elseif ($WeaponPortraits) { 255 } elseif ($BranchInput) { 2540 } elseif ($JourneyInput) { 2170 } elseif ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
 $timedOut = !$process.WaitForExit(1000 * $timeout)
 if ($timedOut) { $process.Kill(); $process.WaitForExit() }
 $content = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw -Encoding UTF8 } else { '' }
@@ -247,6 +259,16 @@ if ($JourneyInput) {
             $result.Failures += 'Expected direct damage with three different families, followed by the original loadout.'
             $result.Failures += @([regex]::Matches($content,'WEAPON_INPUT FAIL [^\r\n]*') | ForEach-Object Value)
         }
+        $mode = if ($WeaponTactics) { 'adaptive' } else { 'control' }
+        $checker = Join-Path $PSScriptRoot 'CompareWeapons.py'
+        $result['WeaponTactics'] = [bool]$WeaponTactics
+        $result['WeaponAnalysisHash'] = (Get-FileHash -LiteralPath $checker).Hash
+        $audit = python -X utf8 $checker audit $log $mode $expectedRole ($expectedChests+1)
+        if ($LASTEXITCODE) {
+            $result.Passed = $passed = $false
+            $result.Failures += @($audit)
+            $result.Failures += @([regex]::Matches($content,'WEAPON_TACTICS (?:FAIL|UNREQUESTED) [^\r\n]*') | ForEach-Object Value)
+        } else { $result['WeaponAnalysis'] = $audit | ConvertFrom-Json }
     }
     if ($PrecisionInput) {
         $exercises = [regex]::Matches($content,'PRECISION_INPUT COMPLETE aim=1 head=1 manual=1 enhanced=1 completed=1 [^\r\n]+')
@@ -301,7 +323,39 @@ if ($JourneyInput) {
         $result.Failures += @([regex]::Matches($content,'JOURNEY_INPUT FAIL [^\r\n]*') | ForEach-Object Value)
     }
 }
-if ($WeaponPortraits -or $StoryFrames) {
+if ($TerrainAudit) {
+    $receipt = [regex]::Matches($content,'TERRAIN_VERIFY COMPLETE failures=0 ordinary=24 elite=6 guardians=3 rooms=33 doors=([1-9]\d*) ramps=([1-9]\d*) bridges=13 spawns=660 cover=([1-9]\d*) first_waves=([1-9]\d*)\b')
+    $coverage = [regex]::Matches($content,'TERRAIN_ROOM floor=([1-3]) kind=(ordinary|elite|guardian) template=(\d+) room=(\d+) seed=(-?\d+) fallback=([01]) width=(\d+) depth=(\d+)\b')
+    $terrainFiles = @()
+    $rooms = @{}
+    $issues = @()
+    $result['TerrainAudit'] = $true
+    $result['TerrainSummary'] = @($receipt | ForEach-Object Value)
+    $result['TerrainRooms'] = @($coverage | ForEach-Object Value)
+    foreach ($entry in $coverage) {
+        $g = $entry.Groups
+        $slot = "$($g[1].Value)-$($g[2].Value)-$($g[3].Value)"
+        if ($rooms.ContainsKey($slot)) { $issues += "Duplicate room $slot" }
+        $rooms[$slot] = $true
+        $terrainFiles += "floor-$($g[1].Value)-room-$($g[4].Value)-terrain-$($g[2].Value)-$($g[3].Value).png"
+    }
+    foreach ($floor in 1..3) {
+        foreach ($kind in 'ordinary','elite','guardian') {
+            $last = @{ordinary=7;elite=1;guardian=0}[$kind]
+            foreach ($index in 0..$last) {
+                if (!$rooms["$floor-$kind-$index"]) { $issues += "Missing $floor-$kind-$index" }
+            }
+        }
+    }
+    if ($receipt.Count -ne 1 -or [int]$receipt[0].Groups[4].Value -lt 33 -or
+        $coverage.Count -ne 33 -or $content -match 'TERRAIN_FAIL' -or $done.Value -notmatch 'chests=0 bosses=0\b' -or
+        ($Rendered -and $content -notmatch 'TERRAIN_MEDIA shoulder views captured=33/33\b')) {
+        $issues += 'Incomplete terrain survey, traversal or first-wave coverage.'
+        $issues += @([regex]::Matches($content,'TERRAIN_FAIL [^\r\n]*') | ForEach-Object Value)
+    }
+    if ($issues.Count) { $result.Failures += $issues; $result.Passed=$passed=$false }
+}
+if ($WeaponPortraits -or $StoryFrames -or ($TerrainAudit -and $Rendered)) {
     Add-Type -AssemblyName System.Drawing
     $checks=@()
     $files=@()
@@ -321,6 +375,8 @@ if ($WeaponPortraits -or $StoryFrames) {
         if ($content -notmatch 'WEAPON_PORTRAIT COMPLETE saved=18 families=6 actions=18\b') {
             $issues+='Weapon coverage is incomplete.'
         }
+    } elseif ($TerrainAudit) {
+        $files = $terrainFiles
     } else {
         foreach ($floor in 1..3) {
             foreach ($room in 0,7,3) {
@@ -350,7 +406,7 @@ if ($WeaponPortraits -or $StoryFrames) {
     }
     if ($issues.Count) { $result.Failures+=$issues; $result.Passed=$passed=$false }
 }
-if ($RegionAudit -or $EventAudit) {
+if ($RegionAudit -or $EventAudit -or $TerrainAudit) {
     $sweep = [regex]::Match($content,'REGION_V7 live maps ordinary_and_elite=30 links=(\d+) slopes=(\d+)')
     $sample = [regex]::Match($content,'REGION_V7 seeds=100 levels=3 deterministic_loops=300 distinct=\d+ fallback_uses=\d+ forced_loops=300')
     $result['RegionAudit'] = $true
