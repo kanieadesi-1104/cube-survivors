@@ -14,6 +14,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundAttenuation.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace
 {
@@ -312,7 +314,10 @@ void ARoguelitePresentation::Tracer(UWorld* World, const FVector& A, const FVect
 
 void ARoguelitePresentation::AddArc(float Radius, float FromAngle, float ToAngle, float Width, const FLinearColor& Color, float Height)
 {
-    const int32 Segments = FMath::Clamp(FMath::CeilToInt(FMath::Abs(ToAngle - FromAngle) / 7.5f), 1, 64);
+    // Pooled pulses have a fixed topology. Never infer its size by rounding a
+    // floating point division, even under the packaged build's FP options.
+    const int32 Segments = bPulse ? RogueEffects::RingSegments :
+        FMath::Clamp(FMath::CeilToInt(FMath::Abs(ToAngle - FromAngle) / 7.5f), 1, 64);
     for (int32 Index = 0; Index < Segments; ++Index)
     {
         const FVector Start = Radial(FMath::Lerp(FromAngle, ToAngle, float(Index) / Segments)) * Radius + FVector(0, 0, Height);
@@ -612,6 +617,19 @@ void ARoguelitePresentation::Pulse(UWorld* World, const FVector& Location, float
     Effect->RingRadius=Radius;
     Effect->AddArc(Radius,0,360,3.f,Color,0);
     Effect->FinishRewrite();
+#if !UE_BUILD_SHIPPING
+    static bool bSampled=false;
+    if (!bSampled)
+    {
+        bSampled=true;
+        if (FParse::Param(FCommandLine::Get(),TEXT("pressureaudit")))
+        {
+            UE_LOG(LogTemp,Display,TEXT("PULSE_LAYOUT segments=%d groups=%d pieces=%d valid=%d"),
+                Effect->Visuals.Num(),Effect->Pieces.Num(),Effect->GetVisiblePieceCount(),
+                int32(Effect->LayoutIsIntact(RogueEffects::RingSegments)));
+        }
+    }
+#endif
 }
 
 void ARoguelitePresentation::Tick(float DeltaSeconds)

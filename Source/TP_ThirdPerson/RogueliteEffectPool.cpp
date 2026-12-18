@@ -55,7 +55,20 @@ bool URogueliteEffectPool::Return(ARoguelitePresentation& Effect)
 {
     const int32 Layout = Effect.ReusableLayout;
     if (bClosing || Layout < 2 || Layout >= int32(UE_ARRAY_COUNT(Idle)) || Effect.bIdle ||
-        !GetWorld() || GetWorld()->bIsTearingDown || !Effect.LayoutIsIntact(Layout)) return false;
+        !GetWorld() || GetWorld()->bIsTearingDown) return false;
+    if (!Effect.LayoutIsIntact(Layout))
+    {
+#if !UE_BUILD_SHIPPING
+        static bool bReportedRing=false;
+        if (Layout==RogueEffects::RingSegments && !bReportedRing)
+        {
+            bReportedRing=true;
+            UE_LOG(LogTemp,Warning,TEXT("PULSE_LAYOUT rejected ring segments=%d groups=%d materials=%d visible=%d"),
+                Effect.Visuals.Num(),Effect.Pieces.Num(),Effect.Materials.Num(),Effect.GetVisiblePieceCount());
+        }
+#endif
+        return false;
+    }
     auto& Free = Idle[Layout];
     const int32 Limit = Layout==RogueEffects::RingSegments ? 192 :
         Layout==2 ? 128 : Layout==3 || Layout==7 ? 144 : 12;
