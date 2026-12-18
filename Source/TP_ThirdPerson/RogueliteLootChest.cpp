@@ -107,7 +107,7 @@ void ARogueliteChest::BeginPlay()
     FVector Approach = -FVector::ForwardVector;
     if (const auto* Controller = GetWorld()->GetFirstPlayerController())
     {
-        if (const auto* Pawn = Controller->GetPawn())
+        if (const APawn* Pawn = Controller->GetPawn())
         {
             const FVector ToHero = Pawn->GetActorLocation() - GetActorLocation();
             if (ToHero.SizeSquared2D() > FMath::Square(90.))
