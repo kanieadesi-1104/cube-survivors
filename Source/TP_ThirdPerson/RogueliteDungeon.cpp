@@ -1,5 +1,6 @@
 #include "RogueliteDungeon.h"
 #include "RogueliteExpedition.h"
+#include "RogueliteRegionArt.h"
 #include "RogueliteRegionPlans.h"
 #include "RogueliteBalanceV8.h"
 #include "RogueliteEnemyTuningV8.h"
@@ -304,6 +305,57 @@ int32 ARogueliteDungeon::FindRoom(const FVector& Position, float Margin) const
     return INDEX_NONE;
 }
 
+int32 ARogueliteDungeon::FindApproach(const FRogueliteRoom& Room,const FVector& Position) const
+{
+    // Test actual connectors. Adjacent grid cells may have a solid wall,
+    // and opposite ends of a connector often have different room widths.
+    const FVector Local=Position-Room.Center;
+    for (int32 Id : Room.Neighbors)
+    {
+        const auto& Other=Rooms[Id];
+        const FVector Out=(Other.Center-Room.Center).GetSafeNormal2D();
+        const bool AlongX=FMath::Abs(Out.X)>.5;
+        const double Here=AlongX ? Room.HalfExtent.X : Room.HalfExtent.Y;
+        const double There=AlongX ? Other.HalfExtent.X : Other.HalfExtent.Y;
+        const double Forward=FVector::DotProduct(Local,Out);
+        if (Forward>=Here-230. && Forward<=Spacing-There+65. &&
+            FMath::Abs(AlongX ? Local.Y : Local.X)<=DoorHalfWidth-30.) return Id;
+    }
+    return INDEX_NONE;
+}
+
+FVector ARogueliteDungeon::GetRouteWaypoint(int32 ToRoom,const FVector& From) const
+{
+    if (!Rooms.IsValidIndex(CurrentRoomId) || !Rooms[CurrentRoomId].Neighbors.Contains(ToRoom)) return From;
+    const auto& Room=Rooms[CurrentRoomId];
+    const int32 Passage=FindApproach(Room,From);
+    if (Passage!=INDEX_NONE)
+    {
+        const auto& Neighbor=Rooms[Passage];
+        const FVector Out=(Neighbor.Center-Room.Center).GetSafeNormal2D();
+        const bool AlongX=FMath::Abs(Out.X)>.5;
+        const double Here=AlongX ? Room.HalfExtent.X : Room.HalfExtent.Y;
+        const double There=AlongX ? Neighbor.HalfExtent.X : Neighbor.HalfExtent.Y;
+        const FVector Delta=From-Room.Center;
+        const double Along=FVector::DotProduct(Delta,Out);
+        if (Passage==ToRoom && (FMath::Abs(AlongX ? Delta.Y : Delta.X)<185. || Along>Here-95.))
+            return Neighbor.Center-Out*(There-165.);
+        // A new pin while out on a side bridge may require turning back.
+        // Re-enter through the same door before turning towards another.
+        if (Along>Here-95.) return Room.Center+Out*(Here-225.);
+    }
+    // Do not rebuild the local visibility graph for repeated HUD reads or
+    // tiny camera adjustments. Only the current gate's marker is cached.
+    if (RouteGuide.Room==CurrentRoomId && RouteGuide.To==ToRoom &&
+        FVector::DistSquared2D(From,RouteGuide.From)<FMath::Square(22.)) return RouteGuide.Waypoint;
+    const FVector Out=(Rooms[ToRoom].Center-Room.Center).GetSafeNormal2D();
+    const FVector Local=From-Room.Center;
+    const auto Path=RogueRegionArt::GateTrail(Room,FloorNumber,Out,&Local);
+    const FVector Goal=Path.Num()>=2 ? Room.Center+Path[1] : Room.Center;
+    RouteGuide={CurrentRoomId,ToRoom,From,Goal};
+    return Goal;
+}
+
 void ARogueliteDungeon::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
@@ -350,26 +402,46 @@ void ARogueliteDungeon::Tick(float DeltaSeconds)
         bStationReminder = true;
         Player->SetStatusMessage(TEXT("驿站还有一次免费治疗，随时可折返"));
     }
-    if (Inside != INDEX_NONE) CurrentRoomId = Inside;
+    const int32 SafeInside=FindRoom(Player->GetActorLocation(),60);
+    if (SafeInside != INDEX_NONE && SafeInside != CurrentRoomId)
+    {
+        // A detour may return through several cleared rooms before the next
+        // fight. Commit once inside the safe room, never out on the bridge.
+        if (Rooms[SafeInside].State==ERogueliteRoomState::Cleared) bNeedsCheckpoint=true;
+        CurrentRoomId = SafeInside;
+    }
     for (FRogueliteRoom& Room:Rooms) if (Room.bRetryNeedsExit && Inside!=Room.Id) Room.bRetryNeedsExit=false;
     if (ActiveRoomId==INDEX_NONE)
     {
         for (auto& Room : Rooms)
         {
-            const FVector Delta = Player->GetActorLocation() - Room.Center;
-            if (Room.Type == ERogueliteRoomType::Combat && Room.State == ERogueliteRoomState::Unvisited
-                && Room.Enemies.IsEmpty() && !Room.bRetryNeedsExit
-                && FMath::Abs(Delta.X) < Room.HalfExtent.X + 850 && FMath::Abs(Delta.Y) < Room.HalfExtent.Y + 850)
+            if (Room.Type!=ERogueliteRoomType::Combat || Room.State!=ERogueliteRoomState::Unvisited ||
+                Room.bRetryNeedsExit) continue;
+            const FVector At=Player->GetActorLocation();
+            const FVector Delta=(At-Room.Center).GetAbs();
+            if (Delta.X>=Room.HalfExtent.X+850 || Delta.Y>=Room.HalfExtent.Y+850) continue;
+            const int32 Approach=FindApproach(Room,At);
+            if (Approach==INDEX_NONE && Inside!=Room.Id) continue;
+            // A glimpse from one loop must not fix deployment at the wrong
+            // entrance after returning around the other side of the loop.
+            if (!Room.Enemies.IsEmpty() && Approach!=INDEX_NONE && Room.StagedFrom!=Approach)
+            {
+                for (auto& Staged : Room.Enemies) if (Staged.IsValid()) Staged->Destroy();
+                Room.Enemies.Reset();
+            }
+            if (Room.Enemies.IsEmpty())
+            {
+                Room.StagedFrom=Approach;
                 StageFirstWave(Room);
+            }
         }
         // Wait until the player's capsule clears the room threshold before raising its gates.
-        const int32 SafeInside=FindRoom(Player->GetActorLocation(),60);
         if (Rooms.IsValidIndex(SafeInside))
         {
             FRogueliteRoom& Room=Rooms[SafeInside]; Room.bDiscovered=true;
             if (Room.State == ERogueliteRoomState::Unvisited && !Room.bRetryNeedsExit && !IsFinalArena())
                 ActivateRoom(SafeInside,Player);
-            if (bNeedsCheckpoint && IsSafeToSave())
+            if (bNeedsCheckpoint && IsSafeToSave() && Player->GetCharacterMovement()->IsMovingOnGround())
             {
                 bNeedsCheckpoint = false;
                 RogueExpedition::Checkpoint(this);
@@ -455,21 +527,21 @@ void ARogueliteDungeon::ActivateRoom(int32 RoomId, ARoguelitePlayerCharacter* Pl
     {
         Room.State = ERogueliteRoomState::Cleared;
         if (auto* Target = RogueRegion::SpawnPracticeTarget(GetWorld(),Room)) Geometry.Add(Target);
+        bNeedsCheckpoint = true;
         if (Room.Type == ERogueliteRoomType::Shop)
         {
             Restock(*Player);
-            bNeedsCheckpoint = true;
         }
         if (Room.Type == ERogueliteRoomType::Event)
         {
             PrepareEventChoices(Room,*Player);
-            bNeedsCheckpoint = true;
         }
         return;
     }
     PrepareWave(Room, 1);
     if(Room.Type==ERogueliteRoomType::Boss && !IsBossUnlocked()) { Player->SetStatusMessage(TEXT("先清理三个主路战斗房，再挑战守卫")); return; }
 
+    bNeedsCheckpoint = false;
     ResetHazards();
     Player->BeginCombatRoom(Room.Type == ERogueliteRoomType::Combat && !Room.bElite);
     if (auto* J=RogueJourney::Get(this); J && J->IsRecording()) J->BeginTrials(FloorNumber,RoomId);
@@ -628,6 +700,7 @@ bool ARogueliteDungeon::FindPressurePoint(const FRogueliteRoom& Room, int32 Inde
         for (int32 DoorId : Room.DoorIds)
         {
             const auto* Door = Doors[DoorId].Get();
+            if (Room.StagedFrom!=INDEX_NONE && Door->RoomA!=Room.StagedFrom && Door->RoomB!=Room.StagedFrom) continue;
             if (!EntryDoor || FVector::DistSquared2D(Anchor, Door->Ground) < FVector::DistSquared2D(Anchor, EntryDoor->Ground))
                 EntryDoor = Door;
         }
@@ -1051,6 +1124,7 @@ void ARogueliteDungeon::DestroyFloor()
     LastFailure.Empty();
     StateElapsed = RecoveryTimer = 0;
     Rooms.Reset();
+    RouteGuide={};
     MovingProps.Reset();
     AttackReservations.Reset();
     AttackQueue.Reset();

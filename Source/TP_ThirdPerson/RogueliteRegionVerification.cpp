@@ -374,6 +374,7 @@ void ARogueliteCampaignVerification::AuditCrossings()
     int32 Links = 0, Slopes = 0, Wanted = 0;
     int32 ClearViews = 0, ServiceRoutes = 0;
     int32 Trails = 0, TrailCount = 0, Bends = 0;
+    int32 Guided = 0, SignedBridges = 0;
     const auto& Rooms = Dungeon->GetRooms();
     // Probe both shoulder views at every portal while its gate is open.
     // A wall behind the spring arm may shorten it, but the player's head and
@@ -389,6 +390,59 @@ void ARogueliteCampaignVerification::AuditCrossings()
         else UE_LOG(LogTemp, Warning, TEXT("REGION_V7 blocked camera seed=%d floor=%d pivot=%s distance=%.1f actor=%s"),
             Dungeon->RunSeed,Floor,*Pivot.ToCompactString(),Hit.Distance,*GetNameSafe(Hit.GetActor()));
     };
+    auto GuideThrough = [&](const FRogueliteRoom& Source,const FRogueliteRoom& Destination)
+    {
+        const TGuardValue<int32> Pin(Dungeon->CurrentRoomId,Source.Id);
+        const FVector Out=(Destination.Center-Source.Center).GetSafeNormal2D();
+        const FVector Side(-Out.Y,Out.X,0);
+        const bool AlongX=FMath::Abs(Out.X)>.5;
+        const FVector Enter=Source.Center+Out*(AlongX ? Source.HalfExtent.X : Source.HalfExtent.Y);
+        const FVector Leave=Destination.Center-Out*(AlongX ? Destination.HalfExtent.X : Destination.HalfExtent.Y);
+        // The midpoint is behind the player for the last two samples.
+        // Re-pinning a different exit must lead back into the current room.
+        bool Corridor=true;
+        for (double T : {.07,.56,.94}) for (double Offset : {-208.,0.,208.})
+        {
+            const FVector Here=FMath::Lerp(Enter,Leave,T)+Side*Offset+FVector(0,0,93);
+            const FVector Marker=Dungeon->GetRouteWaypoint(Destination.Id,Here);
+            Corridor &= Dungeon->FindApproach(Source,Here)==Destination.Id &&
+                FVector::DotProduct(Marker-Here,Out)>120 && Dungeon->FindRoom(Marker,120)==Destination.Id;
+            if (Source.Neighbors.Num()>1)
+            {
+                const int32 Other=Source.Neighbors[0]!=Destination.Id ? Source.Neighbors[0] : Source.Neighbors[1];
+                const FVector Back=Dungeon->GetRouteWaypoint(Other,Here);
+                Corridor &= FVector::DotProduct(Back-Here,Out)<-120 && Dungeon->FindRoom(Back,120)==Source.Id;
+            }
+        }
+        SignedBridges+=Corridor;
+
+        // Steer the possessed pawn only by the waypoint that the map pin
+        // exposes. This probes the moving guide, including changes at bends.
+        auto* Movement=Player->GetCharacterMovement();
+        Place(Source.Center+FVector(0,0,Floor==2 ? 10 : 0));
+        Movement->SetMovementMode(MOVE_Walking);
+        Movement->FindFloor(Player->GetActorLocation(),Movement->CurrentFloor,false);
+        Movement->AdjustFloorHeight();
+        FVector Waypoint=FVector::ZeroVector;
+        bool Entered=false;
+        for (int32 MoveIndex=0; MoveIndex<520; ++MoveIndex)
+        {
+            const FVector Here=Player->GetActorLocation();
+            Waypoint=Dungeon->GetRouteWaypoint(Destination.Id,Here);
+            if (Waypoint.ContainsNaN()) break;
+            Movement->Velocity=(Waypoint-Here).GetSafeNormal2D()*465.;
+            Movement->StartNewPhysics(.025f,0);
+            const FVector Now=Player->GetActorLocation();
+            if (Dungeon->FindRoom(Now,75)==Destination.Id) { Entered=true; break; }
+            if (!Movement->IsMovingOnGround() || FVector::DistSquared2D(Now,Here)<.01) break;
+        }
+        Movement->StopMovementImmediately();
+        Guided+=Entered;
+        if (!Entered || !Corridor)
+            UE_LOG(LogTemp,Warning,TEXT("REGION_V7 pin route seed=%d level=%d from=%d to=%d connector=%d at=%s marker=%s"),
+                Dungeon->RunSeed,Floor,Source.Id,Destination.Id,Corridor,*Player->GetActorLocation().ToCompactString(),
+                *Waypoint.ToCompactString());
+    };
     for (auto& Door : Dungeon->GetDoors())
     {
         const auto& A = Rooms[Door->RoomA];
@@ -399,6 +453,8 @@ void ARogueliteCampaignVerification::AuditCrossings()
         const FVector Exit = B.Center - Dir*((AlongX ? B.HalfExtent.X : B.HalfExtent.Y)-85);
         const bool Locked = Door->IsSealed();
         if (Locked) Door->SetSealed(false,true);
+        GuideThrough(A,B);
+        GuideThrough(B,A);
         CheckView(Exit,Dir);
         CheckView(Entry,-Dir);
         if (SweepLane(Entry,Exit,0) && SweepLane(Exit,Entry,0)) ++Links;
@@ -550,12 +606,53 @@ void ARogueliteCampaignVerification::AuditCrossings()
             ClearViews,2*Dungeon->GetDoors().Num(),ServiceRoutes,Dungeon->RunSeed));
     Check(Trails==TrailCount && Trails>0,FString::Printf(TEXT("REGION_V7 playable painted trails=%d/%d bends=%d seed=%d"),
         Trails,TrailCount,Bends,Dungeon->RunSeed));
+    Check(Guided==2*Links && SignedBridges==2*Links && Links>0,
+        FString::Printf(TEXT("REGION_V7 pin-guided pawn routes=%d/%d bridge turns=%d/%d seed=%d"),
+            Guided,2*Links,SignedBridges,2*Links,Dungeon->RunSeed));
     TraversedDoors += Links;
     TraversedSlopes += Slopes;
 
     // Exercise the optional hazard tests after the route walk. Fallen stones
     // temporarily modify collision, so no route test can inherit the debris.
     if (!bEventAudit) return;
+    if (Dungeon->HasUsedFallback())
+    {
+        // Look through one entrance, then reach the same room through the
+        // side loop. The room must stay closed to attacks until admission.
+        auto& Arena=Dungeon->Rooms[1];
+        const FRogueliteRoom Before=Arena;
+        const TGuardValue<bool> Running(Dungeon->bStarted,true);
+        const TGuardValue<int32> Cursor(Dungeon->CurrentRoomId,0);
+        const TGuardValue<bool> Pending(Dungeon->bNeedsCheckpoint,false);
+        auto Peek=[&](int32 Via)
+        {
+            Dungeon->CurrentRoomId=Via;
+            const FVector Axis=(Rooms[Via].Center-Arena.Center).GetSafeNormal2D();
+            const double Edge=FMath::Abs(Axis.X)>.5 ? Arena.HalfExtent.X : Arena.HalfExtent.Y;
+            Place(Arena.Center+Axis*(Edge+270));
+            Dungeon->Tick(.016f);
+            bool Valid=Arena.StagedFrom==Via && Arena.State==ERogueliteRoomState::Unvisited &&
+                !Arena.bDiscovered && !Arena.Enemies.IsEmpty() && Arena.EnemyTypes==Before.EnemyTypes &&
+                Dungeon->ActiveRoomId==INDEX_NONE && !Dungeon->IsSafeToSave();
+            for (const auto& Foe : Arena.Enemies)
+                Valid &= Foe.IsValid() && !Foe->IsActorTickEnabled() && !Dungeon->IsEnemyActiveForPlayer(Foe.Get());
+            return Valid;
+        };
+        const FVector Wall=(Arena.Center-Rooms[5].Center).GetSafeNormal2D();
+        Place(Arena.Center+Wall*((FMath::Abs(Wall.X)>.5 ? Arena.HalfExtent.X : Arena.HalfExtent.Y)+270));
+        Dungeon->Tick(.016f);
+        const bool NoLeak=Arena.Enemies.IsEmpty();
+        const bool First=Peek(0);
+        const auto Old=Arena.Enemies;
+        const bool Returned=Peek(5);
+        const bool Replaced=!Old.ContainsByPredicate([](const auto& Foe){ return Foe.IsValid(); });
+        Check(NoLeak && First && Returned && Replaced,
+            FString::Printf(TEXT("REGION_V7 staging floor=%d solid_wall=%d entry=%d detour=%d retired=%d"),
+                Floor,NoLeak,First,Returned,Replaced));
+        for (auto& Foe : Arena.Enemies) if (Foe.IsValid()) Foe->Destroy();
+        Arena=Before;
+        Place(Rooms[0].Center);
+    }
     for (auto& Room : Dungeon->Rooms)
     {
         if (Room.Type!=ERogueliteRoomType::Combat || Room.bElite || Room.TemplateIndex!=6) continue;

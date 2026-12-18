@@ -122,6 +122,9 @@ void ARogueliteCampaignVerification::ObserveService()
         if (!Selectable(Option) && Room.EventId == 6)
         {
             Pick(2);
+            Check(Room.EventState==ERogueEventState::Available && PC->Page && PC->Page->Focus==0,
+                TEXT("decline initially retains the forge for a later visit"));
+            Pick(1);
             Check(Room.EventState == ERogueEventState::Abandoned && BalanceAtService==Player->GetGold(),
                 TEXT("forging can be declined without payment if no eligible upgrade remains"));
             break;
@@ -222,7 +225,9 @@ void ARogueliteCampaignVerification::CompleteService()
         Dungeon->GetActiveRoomId() == INDEX_NONE && Dungeon->IsSafeToSave(),
         FString::Printf(TEXT("event=%d returns to a safe room"), Room.EventId));
     if (PC->Page) PC->BackPage();
-    const bool Summary = Dungeon->TryInteract(Player) && PC->Page && PC->Page->Items.Num()==1;
+    const bool Chart=Room.EventId==5 && State==ERogueEventState::Complete && Room.ResultIndex==1;
+    bool Summary = Dungeon->TryInteract(Player) && PC->Page && PC->Page->Items.Num()==(Chart ? 5 : 1) && Selectable(0);
+    for (int32 I=1; Summary && I<PC->Page->Items.Num(); ++I) Summary=!Selectable(I);
     Check(Summary && Pick(0) && !PC->Page && Player->GetGold()==Wallet && Room.EventState==State,
         TEXT("completed event only displays its receipt on a second interaction"));
     if (!Summary) { Finish(); return; }

@@ -45,6 +45,7 @@ struct FRogueliteRoom
     float SpawnAt = 0;
     int32 FirstPocket = 0;
     TArray<TWeakObjectPtr<ARogueliteEnemy>> Enemies;
+    int32 StagedFrom = INDEX_NONE; // Unvisited rooms can be approached from either side.
     TWeakObjectPtr<ARogueliteChest> RewardChest;
     TArray<uint8> EnemyTypes;
     int32 WaveNumber = 0;
@@ -109,6 +110,7 @@ public:
     int32 GetDepth() const { return Depth; }
     void ContinueAfterRegion();
     void StayInRegion();
+    bool IsCheckpointLocation(const FVector& Position) const;
     bool IsSafeToSave() const;
     void SerializeExpedition(FArchive& Ar);
     bool TryInteract(ARoguelitePlayerCharacter* Player);
@@ -138,6 +140,7 @@ public:
     const TCHAR* GetPlaceName(const FRogueliteRoom& Room) const;
     int32 GetActiveRoomId() const { return ActiveRoomId; }
     int32 GetCurrentRoomId() const { return CurrentRoomId; }
+    FVector GetRouteWaypoint(int32 ToRoom,const FVector& From) const;
     const TArray<FRogueliteRoom>& GetRooms() const { return Rooms; }
     const TArray<TObjectPtr<ARogueliteRoomDoor>>& GetDoors() const { return Doors; }
     int32 GetAliveEnemyCount(int32 RoomId) const;
@@ -224,7 +227,7 @@ private:
     void ApplySceneryDetail(bool bEnabled);
     void CancelInvalidEscorts(FRogueliteRoom& Room);
     void Restock(ARoguelitePlayerCharacter& Player);
-    void OpenStation(int32 Page = 0, FString Message = {});
+    void OpenStation(int32 Page = 0, FString Message = {}, int32 InitialIndex = 0);
     void OpenEvent(FRogueliteRoom& Room);
     void StartEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player);
     void EventPrize(FRogueliteRoom& Room, ARoguelitePlayerCharacter& Player);
@@ -251,6 +254,7 @@ private:
     bool FindFormationPoint(const FRogueliteRoom& Room, int32 Index, FVector& OutLocation, TConstArrayView<FVector> Reserved, bool bStaging) const;
     bool FindPressurePoint(const FRogueliteRoom& Room, int32 Index, FVector& InOutLocation, TConstArrayView<FVector> Reserved, bool bStaging, bool bVanguard) const;
     int32 FindRoom(const FVector& Position, float Margin = 0) const;
+    int32 FindApproach(const FRogueliteRoom& Room,const FVector& Position) const;
     AActor* MakeBox(const FVector& Location, const FVector& Size, float Yaw, const FLinearColor& Color);
     AActor* MakeBox(const FVector& Location, const FVector& Size, FRotator Rotation, const FLinearColor& Color);
     UPROPERTY() TObjectPtr<ARogueliteGameMode> Mode;
@@ -307,6 +311,14 @@ private:
     bool bAwaitingRegionChoice = false;
     int32 ActiveRoomId = INDEX_NONE;
     int32 CurrentRoomId = 0;
+    struct FRouteGuide
+    {
+        int32 Room = INDEX_NONE;
+        int32 To = INDEX_NONE;
+        FVector From = FVector::ZeroVector;
+        FVector Waypoint = FVector::ZeroVector;
+    };
+    mutable FRouteGuide RouteGuide;
     float StateElapsed = 0;
     float RecoveryTimer = 0;
     bool bStarted = false;

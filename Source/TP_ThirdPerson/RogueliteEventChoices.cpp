@@ -35,7 +35,7 @@ namespace RogueEventChoices
             if (Room.ResultIndex == 3) return TEXT("记录员已安全通过，你保留了原有回路。");
             return bOther ? TEXT("已为记录员标记出口，获得 20 金。") : TEXT("记录员已安全通过，回路已领取。");
         case 3: return bOther ? TEXT("右闸已打开，回路已领取。") : TEXT("左闸已打开，治疗已领取。");
-        case 4: return TEXT("沉箱已开启，绞盘停止运转。");
+        case 4: return Room.ResultIndex==3 ? TEXT("沉箱已开启，你保留了原有武器。") : TEXT("沉箱已开启，武器变体已领取。");
         case 5: return bOther ? TEXT("已经在航图上标出炉旁驿站。货船到港后，可以先试用商人的武器。") : TEXT("已标记潮汐精英，遗物池包含岸灯、漂流结、闸轮芯与远潮镜。");
         case 6: return TEXT("过载锻台已冷却，回路已升阶。");
         case 7:
@@ -85,8 +85,19 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
     if (!Hero || Room.Type != ERogueliteRoomType::Event || ActiveRoomId != INDEX_NONE) return;
     if (Room.EventState >= S::Complete)
     {
-        RogueExpedition::Choose(this,GetPlaceName(Room),Result(Room),{{TEXT("继续探索"),TEXT("沿青色双纹回到主路。"),TEXT("返回")}},
-            [](int32){});
+        TArray<FExpeditionOption> Receipt;
+        Receipt.Add({TEXT("继续探索"),TEXT("沿青色双纹回到主路。"),TEXT("返回"),true,ESurveyEmblem::Keep});
+        if (Room.EventId==5 && Room.EventState==S::Complete && Room.ResultIndex==1)
+        {
+            // This is a reference to the whole tidal pool, never an extra
+            // draw. The actual candidates are generated only by the chest.
+            for (int32 Id=4; Id<8; ++Id)
+                Receipt.Add({P::RelicLabel(Id),P::RelicDescription(Id),
+                    Hero->GetRelicId()==Id ? TEXT("当前佩戴") : TEXT("精英遗物"),false,ESurveyEmblem::Relic,Id});
+            Receipt[0].Detail=Rooms[6].bRewardGranted && IsRewardClaimed(6) ? TEXT("本区精英箱已领取。航图仍保留四件遗物的说明。") :
+                TEXT("闸轮和灯塔指向精英房。下列四件为完整奖励池，实际候选以精英箱为准。");
+        }
+        RogueExpedition::Choose(this,GetPlaceName(Room),Result(Room),MoveTemp(Receipt),[](int32){});
         return;
     }
     PrepareEventChoices(Room,*Hero);
@@ -224,19 +235,38 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
         [Weak,At,Region,Event,Before,Relic,Actions=MoveTemp(Actions)](int32 I)
         {
             auto* Self = Weak.Get();
-            if (!Self || !Actions.IsValidIndex(I) || Self->ActiveRoomId != INDEX_NONE || Self->FloorNumber!=Region) return;
+            if (!Self || !Actions.IsValidIndex(I) || Self->ActiveRoomId != INDEX_NONE ||
+                Self->TrialRoom!=INDEX_NONE || Self->FloorNumber!=Region) return;
             auto* Player = Self->HeroInRoom(At);
             if (!Player) return;
             auto& Target = Self->Rooms[At];
             if (Target.EventId != Event || Target.EventState != Before || Before >= S::Complete) return;
+            if (Before==S::Available && !Self->IsNearService(Target,Player->GetActorLocation())) return;
             const int32 Id = Actions[I].Value;
             auto Complete = [&](const FString& Text,uint8 Choice=1)
                 { Self->ResolveEvent(Target,S::Complete,Text,Choice); };
             switch (Actions[I].Kind)
             {
-            case A::GiveUp:
-                Self->ResolveEvent(Target,S::Abandoned,TEXT("本次事件已结束，通路开放"));
+            case A::GiveUp: case A::Keep:
+            {
+                const bool Keep=Actions[I].Kind==A::Keep;
+                RogueExpedition::Choose(Self,Self->GetPlaceName(Target),
+                    Before==S::Prize ? TEXT("结束后将失去待领奖励。已支付的费用不会退还。") :
+                        TEXT("结束后本次远征不能重试。稍后再来仍可保留选择。"),
+                    {{TEXT("稍后决定"),TEXT("先返回场景，保留本次选择。"),TEXT("返回"),true,ESurveyEmblem::Keep},
+                     {Keep ? TEXT("保留原有装备") : TEXT("放弃本次事件"),
+                      Keep ? TEXT("不领取新的装备，结束事件。") : TEXT("结束事件，继续探索。"),TEXT("确认结束")}},
+                    [Weak,At,Region,Before,Event,Keep](int32 Confirm)
+                    {
+                        if (Confirm!=1 || !Weak.IsValid() || Weak->FloorNumber!=Region ||
+                            Weak->ActiveRoomId!=INDEX_NONE || Weak->TrialRoom!=INDEX_NONE || !Weak->HeroInRoom(At)) return;
+                        auto& Current=Weak->Rooms[At];
+                        if (Current.EventState!=Before || Current.EventId!=Event) return;
+                        if (Keep) Weak->ResolveEvent(Current,S::Complete,TEXT("已保留原有装备"),3);
+                        else Weak->ResolveEvent(Current,S::Abandoned,TEXT("本次事件已结束，通路开放"));
+                    });
                 return;
+            }
             case A::Start:
                 Self->StartEvent(Target,*Player);
                 return;
@@ -247,9 +277,6 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
                 return;
             case A::TakeWeapon:
                 if (Player->GrantVariant(Id/3,Id%3)) Complete(TEXT("已带走 ")+P::WeaponLabel(Id/3,Id%3));
-                return;
-            case A::Keep:
-                Complete(TEXT("已保留原有装备"),3);
                 return;
             case A::TakeCircuit:
             {

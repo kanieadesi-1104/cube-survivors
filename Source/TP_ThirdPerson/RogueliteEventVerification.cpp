@@ -251,8 +251,22 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
         if (PC->Page) PC->BackPage();
         Place(RogueRegion::ServicePoint(Room));
         const int32 Wallet = Player->GetGold();
-        Open &= Dungeon->TryInteract(Player) && PC->Page && PC->Page->Items.Num()==1 && Pick(0) &&
-            Wallet==Player->GetGold() && Room.EventState==Result;
+        const bool Chart=Kind==5 && Result==S::Complete && Room.ResultIndex==1;
+        Open &= Dungeon->TryInteract(Player) && PC->Page && PC->Page->Items.Num()==(Chart ? 5 : 1);
+        if (Chart && Open)
+        {
+            const int32 Held=Player->GetRelicId();
+            for (int32 I=1; I<5 && Open; ++I)
+            {
+                const auto& Preview=PC->Page->Items[I];
+                Open &= !Preview.bEnabled && Preview.Motif==3+I && Preview.Emblem==ESurveyEmblem::Relic &&
+                    Preview.Title==Player->RelicLabel(3+I) && Preview.Detail==Player->RelicDescription(3+I);
+                PC->AcceptPage(I);
+                Open &= PC->Page.IsValid() && Player->GetRelicId()==Held;
+            }
+            Check(Open,TEXT("shipping chart lists all four real tidal relic effects without granting an item"));
+        }
+        Open &= PC->Page && Pick(0) && Wallet==Player->GetGold() && Room.EventState==Result;
         Check(Open,FString::Printf(TEXT("event=%d result=%d no retry, duplicate payment, chest or locked exit"),Kind,int32(Result)));
     };
 
@@ -297,6 +311,12 @@ void ARogueliteCampaignVerification::AuditEvent(FRogueliteRoom& Room)
     }
     if (!Dungeon->TryInteract(Player) || !PC->Page) { Check(false,TEXT("event retry after preview")); Reset(); return; }
     Pick(PC->Page->Items.Num()-1);
+    const bool Retained=PC->Page && PC->Page->Items.Num()==2 && PC->Page->Focus==0 && Pick(0) &&
+        !PC->Page && Room.EventState==S::Available && Player->GetGold()==Balance && Player->GetHealth()==Health;
+    Check(Retained,FString::Printf(TEXT("event=%d decline confirmation defaults to an unspent return visit"),Kind));
+    if (!Retained || !Dungeon->TryInteract(Player) || !PC->Page) { Reset(); return; }
+    Pick(PC->Page->Items.Num()-1);
+    Pick(1);
     Ended(Kind==0 ? S::Complete : S::Abandoned);
 
     if (!Begin()) { Reset(); return; }
@@ -640,6 +660,9 @@ void ARogueliteCampaignVerification::AuditTrading()
     Check(!Selectable(0) && Player->GetHealth()==Player->GetMaxHealth() && Player->GetGold()==Wallet+540,
         TEXT("paid treatment costs exactly 60 and caps healing"));
     const int32 Circuit = Dungeon->Station.Circuit, Original = Dungeon->Station.Weapon;
+    Check(Player->CanOfferCircuit(Circuit) && PC->Page && PC->Page->Items.IsValidIndex(1) &&
+        PC->Page->Items[1].Motif==Circuit && PC->Page->Items[1].Rank==1 && PC->Page->Items[1].Tag.Contains(TEXT("60")),
+        TEXT("the station quote matches the eligible circuit, grade and replacement price"));
     Pick(1);
     Check(PC->Page && PC->Page->Items.Num()==3 && Player->GetGold()==Wallet+540 &&
         !Dungeon->Station.bCircuitSold,TEXT("full circuit board shows three comparisons before any charge"));
@@ -658,10 +681,21 @@ void ARogueliteCampaignVerification::AuditTrading()
     Pick(1);
     Pick(1);
     Pick(2);
+    auto ConfirmAgain=[&](int32 Row)
+    {
+        const int32 Gold=Player->GetGold();
+        const float HP=Player->GetHealth();
+        const bool Selected=PC->Page && PC->Page->Focus==Row && !Selectable(Row);
+        if (PC->Page) PC->AcceptPage(PC->Page->Focus);
+        Check(Selected && PC->Page && PC->Page->Focus==Row && Gold==Player->GetGold() && HP==Player->GetHealth(),
+            FString::Printf(TEXT("station row=%d repeat confirm stays on depleted offer"),Row));
+    };
+    ConfirmAgain(1);
     Check(Player->GetGold()==Wallet+480 && !Selectable(1) && Player->GetCircuitRank(Circuit)==1,
         TEXT("merchant equips the displayed rank I circuit for 60"));
     Pick(3);
     const int32 NextWeapon = Dungeon->Station.Weapon;
+    ConfirmAgain(3);
     Check(Player->GetGold()==Wallet+450 && !Selectable(1) && !Selectable(3) && NextWeapon!=Original &&
         Dungeon->Station.Circuit==Circuit,TEXT("refresh replaces only the unsold entry"));
     if (bShipment)
@@ -674,6 +708,7 @@ void ARogueliteCampaignVerification::AuditTrading()
             TEXT("handing back the new loan reopens the same merchant with no charge"));
     }
     Pick(2);
+    ConfirmAgain(2);
     Check(!Selectable(2) && Player->GetWeaponVariant(NextWeapon/3)==NextWeapon%3 &&
         Player->GetGold()==Wallet+360,TEXT("purchased refreshed variant for 90"));
     if (bShipment) Check(!Selectable(4) && Selectable(5),TEXT("selling the weapon also closes its trial"));

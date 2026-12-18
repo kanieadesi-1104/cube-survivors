@@ -331,6 +331,8 @@ namespace RogueRegionArt
                 }
                 break;
             case 9:
+                B.Put(-37,0,698,93,221,94,Slate);
+                B.Put(-92,0,671,31,86,86,Brass,45);
                 for (int32 S : {-1,1})
                 {
                     Tree(B,S*A,412,.85,S);
@@ -744,41 +746,72 @@ namespace RogueRegionArt
         return FBrush{Parts,Position,Turn};
     }
 
-    TArray<FVector> GateTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward)
+    static TArray<FVector> BuildTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward,
+        const FVector* Approach,double Margin)
     {
         // The room is built before Recast has tiles. Use the exact local
         // footprints (including both ramp runs) to route the painted trail.
-        // This is evaluated once per portal, never in the actor tick.
+        // The map marker uses the same footprints from a moving position.
         const double Radius=FMath::Abs(Outward.X)>.5 ? Site.HalfExtent.X : Site.HalfExtent.Y;
-        const FVector Gate=Outward*(Radius-38.);
+        const FVector Gate=Outward*(Radius-(Approach ? 152. : 38.));
+        const FVector Start=Approach ? FVector(Approach->X,Approach->Y,0) : FVector::ZeroVector;
         TArray<FBox,TInlineAllocator<8>> Obstacles;
         auto Cover = [&](FVector At,double Width,double Span)
         {
-            const FVector Half(Width*.5+109,Span*.5+109,20);
+            double Padding=Margin;
+            if (Approach)
+            {
+                // A player may stand against a prop or on top of a platform.
+                // Keep a route out even when the usual shoulder margin would
+                // surround the start point on every side.
+                const FVector Delta=(Start-At).GetAbs();
+                const double Gap=FMath::Max(Delta.X-Width*.5,Delta.Y-Span*.5);
+                if (Gap<=1.) return;
+                Padding=FMath::Min(Padding,Gap-1.);
+            }
+            const FVector Half(Width*.5+Padding,Span*.5+Padding,20);
             Obstacles.Emplace(At-Half,At+Half);
         };
         for (const auto& Part : RogueRegion::Features(Floor,Site))
             Cover(Part.Base,Part.Size.X+2*Part.Ramp,Part.Size.Y);
+        if (Site.Type==R::Start)
+        {
+            const FVector Side(-Outward.Y,Outward.X,0);
+            for (int32 Sign : {-1,1}) Cover(Outward*1110+Side*(Sign*530),213,213);
+        }
         if (Site.Type==R::Shop)
         {
             Cover({461,0,0},94,408);
             if (Floor>=2) Cover({295,-415,0},152,164);
+            else Cover({749,-235,0},115,126);
         }
+        if (Site.Type==R::Shop || Site.EventId==0) Cover({727,741,0},100,100);
         if (Site.EventId==0) Cover({352,0,0},60,403);
         if (Site.EventId==1) Cover({0,485,0},2495,485);
         if (Site.EventId==5) Cover({484,0,0},265,361);
+        if (Site.EventId==7)
+        {
+            // Valve housings are outside the challenge ring, but a player
+            // circling the room after the event may approach from behind.
+            for (int32 Sign : {-1,1})
+            {
+                Cover({1260.*Sign,450.*Sign,0},321,376);
+                Cover({450.*Sign,-1260.*Sign,0},376,321);
+            }
+        }
+        if (Site.EventId==8) Cover({280,-209,0},137,86);
         auto Clear = [&](const FVector& A,const FVector& B)
         {
             for (const FBox& Box : Obstacles)
                 if (FMath::LineBoxIntersection(Box,A,B,B-A)) return false;
             return true;
         };
-        if (Clear(FVector::ZeroVector,Gate)) return {FVector::ZeroVector,Gate};
+        if (Clear(Start,Gate)) return {Start,Gate};
 
         // A short visibility graph connects the gate to the hub around one
         // or more pieces of cover. Include the near corners on both sides
         // so a long furnace cannot steer players into a second obstacle.
-        TArray<FVector,TInlineAllocator<32>> Vertices{FVector::ZeroVector,Gate};
+        TArray<FVector,TInlineAllocator<32>> Vertices{Start,Gate};
         for (const FBox& Box : Obstacles)
         {
             for (int32 X : {-1,1}) for (int32 Y : {-1,1})
@@ -816,7 +849,23 @@ namespace RogueRegionArt
         }
         TArray<FVector> Result;
         for (int32 I=1; I!=INDEX_NONE; I=Parent[I]) Result.Insert(Vertices[I],0);
+        if (Approach && Result.Num()>2 && FVector::DistSquared2D(Start,Result[1])<FMath::Square(90.))
+        {
+            // Move the marker around the corner only when the segment from
+            // the current position still clears the full capsule footprint.
+            const FVector Ahead=Result[1]+(Result[2]-Result[1]).GetClampedToMaxSize(110.);
+            if (Clear(Start,Ahead)) Result[1]=Ahead;
+        }
         return Result;
+    }
+
+    TArray<FVector> GateTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward,const FVector* Approach)
+    {
+        // The broad painted road needs room for two tracks. A single moving
+        // player also fits through the smaller service aisles at either end.
+        auto Path=BuildTrail(Site,Floor,Outward,Approach,Approach ? 63. : 109.);
+        if (Approach && Path.IsEmpty()) return BuildTrail(Site,Floor,Outward,Approach,50.);
+        return Path;
     }
 
     void AtriumTrails(const FRogueliteRoom& Site,TArray<FBlock>& Surface)

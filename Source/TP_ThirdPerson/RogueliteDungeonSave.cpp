@@ -6,8 +6,9 @@
 void FRogueStation::Serialize(FArchive& Ar)
 {
     Ar << Circuit << Weapon << bFreeHeal << bPaidHeal << bCircuitSold << bWeaponSold << bRefreshed;
+    const bool HasVisit=bFreeHeal || bPaidHeal || bCircuitSold || bWeaponSold || bRefreshed;
     if (Circuit < -1 || Circuit >= 18 || Weapon < -1 || Weapon >= 18 || (Weapon>=0 && Weapon%3==0) ||
-        (bCircuitSold && Circuit == -1) || (bWeaponSold && Weapon == -1))
+        ((Circuit==INDEX_NONE)!=(Weapon==INDEX_NONE)) || (HasVisit && Circuit==INDEX_NONE))
         Ar.SetError();
 }
 
@@ -34,13 +35,22 @@ namespace RogueDungeonSave
             // Outcome belongs only to a settled choice. In particular a
             // purchased but unclaimed prize cannot also contain a receipt.
             if (Stage!=S::Complete && Outcome) return false;
+            if (Stage==S::Complete && (Event==1 ? Outcome!=0 : Outcome==0)) return false;
             if (Outcome==3 && Event!=0 && Event!=2 && Event!=4 && Event!=7) return false;
             if (Stage==S::Prize && Event!=2 && Event!=4 && Event!=6 && Event!=7) return false;
             if (Stage==S::Failed && Event!=2 && Event!=4 && Event!=7) return false;
             if (Stage!=S::Available && !bCleared) return false;
             // Only the forge offers a dynamic list of eligible slots after
             // payment. Other pending rewards need their exact saved pair.
-            if (A<0 && B<0) return Stage!=S::Prize || Event==6;
+            if (A<0 && B<0)
+            {
+                if (Stage==S::Prize) return Event==6;
+                // Once the preview is committed, returning to the room
+                // must never be allowed to roll a new pair from a new build.
+                if (Stage==S::Available && bCleared)
+                    return Event==1 || Event==5 || Event==6;
+                return true;
+            }
             if (A<0 || B<0 || A==B) return false;
             switch (Event)
             {
@@ -60,14 +70,24 @@ namespace RogueDungeonSave
     };
 }
 
+bool ARogueliteDungeon::IsCheckpointLocation(const FVector& Position) const
+{
+    // The camp can still exist during load. Use the restored room's actual
+    // footprint, independent of world queries against the outgoing scene.
+    // Capsule centres may be on a ramp, above a repaired bridge or in a jump.
+    if (Position.ContainsNaN() || !Rooms.IsValidIndex(CurrentRoomId) ||
+        FindRoom(Position)!=CurrentRoomId) return false;
+    const FRogueliteRoom& Here = Rooms[CurrentRoomId];
+    return Position.Z>Here.Center.Z && Here.bDiscovered && !Here.bRetryNeedsExit &&
+        (Here.State == ERogueliteRoomState::Cleared || (IsFinalArena() && !bFinalConfirmed));
+}
+
 bool ARogueliteDungeon::IsSafeToSave() const
 {
     if (!Mode || !bStarted || Mode->IsRunOver() || ActiveRoomId != INDEX_NONE ||
-        TrialRoom != INDEX_NONE || bFinalConfirmed || !Rooms.IsValidIndex(CurrentRoomId)) return false;
+        TrialRoom != INDEX_NONE || bFinalConfirmed) return false;
     const auto* Player = Cast<ARoguelitePlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0));
-    if (!Player || Player->IsDead() || FindRoom(Player->GetActorLocation()) != CurrentRoomId) return false;
-    const FRogueliteRoom& Here = Rooms[CurrentRoomId];
-    return Here.bDiscovered && !Here.bRetryNeedsExit && (Here.State == ERogueliteRoomState::Cleared || IsFinalArena());
+    return Player && !Player->IsDead() && IsCheckpointLocation(Player->GetActorLocation());
 }
 
 void ARogueliteDungeon::SerializeExpedition(FArchive& Ar)
@@ -114,6 +134,7 @@ void ARogueliteDungeon::SerializeExpedition(FArchive& Ar)
         }
         Record.Serialize(Ar);
     }
+    if (Stock.Circuit!=INDEX_NONE && (Level==4 || !State[7].bCleared)) Ar.SetError();
     if (Ar.IsSaving() || Ar.IsError()) return;
 
     // Validate a complete candidate before touching the live map. No actor identity is persisted.

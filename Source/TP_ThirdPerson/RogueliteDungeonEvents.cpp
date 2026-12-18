@@ -6,6 +6,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace RogueRegion
 {
@@ -122,6 +123,25 @@ FString ARogueliteDungeon::GetObjectiveText() const
         }
     }
     if (ActiveRoomId != INDEX_NONE) return {};
+    if (!Player && bStarted)
+    {
+        // The map keeps the departure room until the capsule clears the
+        // opposite threshold. Do not keep advertising its shop or event.
+        const auto* Pawn=UGameplayStatics::GetPlayerCharacter(this,0);
+        if (!Pawn) return {};
+        const int32 To=FindApproach(Room,Pawn->GetActorLocation());
+        if (!Rooms.IsValidIndex(To)) return {};
+        const auto& Destination=Rooms[To];
+        if (Destination.Type==ERogueliteRoomType::Boss && !IsBossUnlocked())
+            return FString::Printf(TEXT("守卫门还需清理 %d 间主房"),3-GetClearedMainRooms());
+        if (Destination.bRewardGranted && !IsRewardClaimed(To)) return TEXT("前方有未领宝箱 · 可折返");
+        if (Destination.EventState==ERogueEventState::Prize) return TEXT("前方有未领事件奖励");
+        if (Destination.bElite && !Destination.bDiscovered) return TEXT("锯齿门通往精英支房");
+        if (Destination.bDiscovered || Destination.bCharted)
+            return FString::Printf(TEXT("%s通往%s"),Room.bMainRoute && Destination.bMainRoute ? TEXT("金纹") : TEXT("双纹"),
+                GetPlaceName(Destination));
+        return Room.bMainRoute && Destination.bMainRoute ? TEXT("金纹主路 · 可双向通行") : TEXT("双纹支线 · 可随时折返");
+    }
     if (Room.Type == ERogueliteRoomType::Event)
     {
         if (Room.EventState == ERogueEventState::Complete) return TEXT("事件完成，沿双纹回主路");
@@ -132,6 +152,7 @@ FString ARogueliteDungeon::GetObjectiveText() const
     }
     if (Room.Type == ERogueliteRoomType::Shop)
         return Station.bFreeHeal ? TEXT("金环内练习，沿金纹出发") : TEXT("中央补给台可免费治疗");
+    if (Room.Type == ERogueliteRoomType::Passage) return TEXT("金纹驿道 · 可双向通行");
     if (IsFinalArena()) return TEXT("观察楔台后回起点开战");
     if (Room.Type == ERogueliteRoomType::Boss && bRegionExitReady)
         return FloorNumber == 3 ? TEXT("前往三色楔座，开启界轴中庭") : TEXT("前往金纹出口，继续勘探");
@@ -247,6 +268,12 @@ void ARogueliteDungeon::StartEvent(FRogueliteRoom& Room, ARoguelitePlayerCharact
     if (Room.EventState != ERogueEventState::Available || ActiveRoomId != INDEX_NONE) return;
     const int32 Id = Room.EventId;
     if (Id != 1 && Id != 2 && Id != 4 && Id != 6 && Id != 7) return;
+    if (Id==6)
+    {
+        bool Eligible=false;
+        for (int32 I=0; I<18; ++I) Eligible |= Player.GetCircuitRank(I)==1;
+        if (!Eligible) return;
+    }
     RogueExpedition::Checkpoint(this);
     ResetHazards();
     Room.EventState = ERogueEventState::Running;

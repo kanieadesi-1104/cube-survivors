@@ -9,6 +9,7 @@
 #include "Misc/AutomationTest.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
+#include <limits>
 
 namespace RogueDungeonTests
 {
@@ -112,6 +113,45 @@ namespace RogueDungeonTests
             }
             if (Distance>2.55*Edge) return false;
             Bends+=Points.Num()>2;
+
+            // The moving marker has to work from both shoulders, not only
+            // from the hub where the permanent inlay starts.
+            auto Approach=[&](FVector Here)
+            {
+                const FVector Side(-Out.Y,Out.X,0);
+                for (int32 Iteration=0; Iteration<345; ++Iteration)
+                {
+                    if (FVector::DotProduct(Here,Out)>=Edge-192. &&
+                        FMath::Abs(FVector::DotProduct(Here,Side))<185.) return true;
+                    const auto Guide=RogueRegionArt::GateTrail(Room,Level,Out,&Here);
+                    if (Guide.Num()<2 || Guide[1].ContainsNaN() || !Guide[0].Equals(Here,1.e-3)) return false;
+                    const FVector Delta=(Guide[1]-Here).GetClampedToMaxSize(23.25);
+                    if (Delta.SizeSquared2D()<.01) return false;
+                    Here+=Delta;
+                    for (const auto& Obstacle : Cover)
+                    {
+                        const FVector Offset=(Here-Obstacle.Base).GetAbs();
+                        const double DX=FMath::Max(0.,Offset.X-Obstacle.Size.X*.5-Obstacle.Ramp);
+                        const double DY=FMath::Max(0.,Offset.Y-Obstacle.Size.Y*.5);
+                        if (DX*DX+DY*DY<FMath::Square(46.)) return false;
+                    }
+                }
+                return false;
+            };
+            for (int32 Shoulder : {-1,1})
+            {
+                const FVector Side(-Out.Y,Out.X,0);
+                const double Across=FMath::Abs(Out.X)>.5 ? Room.HalfExtent.Y : Room.HalfExtent.X;
+                if (!Approach(-Out*(Edge-147.)+Side*(167.*Shoulder)) ||
+                    !Approach(Side*((Across-185.)*Shoulder)+Out*167.)) return false;
+            }
+            if (Room.Type==ERogueliteRoomType::Combat && !Room.bElite)
+            {
+                // Narrow walks discovered by sampling free exploration.
+                if (Level==2 && Out.X>0 && Room.TemplateIndex==3 && !Approach({705.823,765.133,0})) return false;
+                if (Level==2 && Out.X>0 && Room.TemplateIndex==4 && !Approach({781.274,-546.226,0})) return false;
+                if (Level==3 && Out.Y<0 && Room.TemplateIndex==7 && !Approach({-988.021,-497.281,0})) return false;
+            }
         }
         return true;
     }
@@ -402,6 +442,22 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
     TestEqual(TEXT("签名不变"),D->GetGenerationSignature(),Signature);
     TestEqual(TEXT("恢复两间主房，支线不抵扣主房"),D->GetClearedMainRooms(),2);
     TestTrue(TEXT("物理门与两条环线一致"),D->ValidateLayout());
+    {
+        const FVector Here=D->Rooms[7].Center;
+        const FVector Other=D->Rooms[2].Center;
+        const FVector Axis=(Other-Here).GetSafeNormal2D();
+        const double Width=FMath::Abs(Axis.X)>.5 ? D->Rooms[7].HalfExtent.X : D->Rooms[7].HalfExtent.Y;
+        const FVector Ground(0,0,96);
+        FVector BrokenPosition=Here+Ground;
+        BrokenPosition.Z=std::numeric_limits<double>::quiet_NaN();
+        TestTrue(TEXT("恢复驿站允许门内、地面、跳跃和高台位置"),
+            D->IsCheckpointLocation(Here+Axis*(Width-2)+Ground) && D->IsCheckpointLocation(Here+Ground) &&
+            D->IsCheckpointLocation(Here+FVector(0,0,428)));
+        TestTrue(TEXT("断点拒绝通道、相邻已清房、场外和无效坐标"),
+            !D->IsCheckpointLocation(Here+Axis*(Width+2)+Ground) && !D->IsCheckpointLocation(Other+Ground) &&
+            !D->IsCheckpointLocation(Here-FVector(0,0,30)) && !D->IsCheckpointLocation(Here+FVector(0,0,655)) &&
+            !D->IsCheckpointLocation(BrokenPosition));
+    }
     TestTrue(TEXT("已领宝箱不重建"),D->IsRewardClaimed(1) && !D->Rooms[1].RewardChest.IsValid());
     TestTrue(TEXT("待领普通箱和精英箱各重建一次"),D->Rooms[2].RewardChest.IsValid() && D->Rooms[6].RewardChest.IsValid() &&
         D->Rooms[2].RewardCount == 1 && !D->SpawnReward(D->Rooms[2]));
@@ -411,7 +467,28 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
         D->Rooms[9].EventState == S::Abandoned && D->Rooms[6].bCharted && D->bChartNextStation);
     {
         TArray<uint8> Invalid;
+        {
+            const TGuardValue<int32> Missing(D->Station.Weapon,INDEX_NONE);
+            FMemoryWriter EmptyShelf(Invalid,true);
+            D->SerializeExpedition(EmptyShelf);
+            TestTrue(TEXT("拒绝已经交易但缺失商品的库存"),EmptyShelf.IsError());
+        }
+        Invalid.Reset();
+        {
+            const TGuardValue<R> Unvisited(D->Rooms[7].State,R::Unvisited);
+            FMemoryWriter PhantomSale(Invalid,true);
+            D->SerializeExpedition(PhantomSale);
+            TestTrue(TEXT("拒绝未访问驿站的交易记录"),PhantomSale.IsError());
+        }
+        Invalid.Reset();
         auto& Corrupt = D->Rooms[8];
+        {
+            const TGuardValue<uint8> Missing(Corrupt.ResultIndex,0);
+            FMemoryWriter EmptyReceipt(Invalid,true);
+            D->SerializeExpedition(EmptyReceipt);
+            TestTrue(TEXT("拒绝缺失选择结果的潮汐事件收据"),EmptyReceipt.IsError());
+        }
+        Invalid.Reset();
         Corrupt.EventState = S::Available;
         {
             FMemoryWriter OldReceipt(Invalid,true);
@@ -492,6 +569,16 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
     }
     D->DestroyFloor();
 
+    D->FloorNumber=4;
+    D->WedgeCount=3;
+    D->CurrentRoomId=0;
+    if (!D->PreviewLayout(D->RunSeed,D->Rooms,D->bUsedFallback,false,4)) return false;
+    const FVector Dock(-1500,0,100);
+    TestTrue(TEXT("中庭启动前能在观察区安全恢复"),D->IsCheckpointLocation(Dock));
+    D->bFinalConfirmed=true;
+    TestFalse(TEXT("启动机枢后不覆盖观察区断点"),D->IsCheckpointLocation(Dock));
+    D->DestroyFloor();
+    D->FloorNumber=1;
     // No player is possessed yet. A resumed level must use the stored
     // offers, not a default pawn class or the title screen's last choice.
     D->WedgeCount = 0;
@@ -506,6 +593,12 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
     D->CurrentRoomId=RackId;
     D->Rooms[RackId].bDiscovered=true;
     D->Rooms[RackId].State=R::Cleared;
+    {
+        TArray<uint8> Missing;
+        FMemoryWriter Write(Missing,true);
+        D->SerializeExpedition(Write);
+        TestTrue(TEXT("拒绝已访问武器架缺少候选后重新抽取"),Write.IsError());
+    }
     for (int32 First : {10,1})
     {
         D->Rooms[RackId].Choices[0]=First;

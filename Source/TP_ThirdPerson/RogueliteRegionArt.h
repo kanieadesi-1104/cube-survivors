@@ -56,7 +56,10 @@ namespace RogueRegionArt
 
     // Floor inlays use local positions, from the room centre to one gate.
     // The same path is checked against the live playable capsule in surveys.
-    TArray<FVector> GateTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward);
+    // A live approach starts at the player and ends just inside the door,
+    // so a lateral approach can line up with the narrow opening.
+    TArray<FVector> GateTrail(const FRogueliteRoom& Site,int32 Floor,const FVector& Outward,
+        const FVector* Approach=nullptr);
     void AtriumTrails(const FRogueliteRoom& Site,TArray<FBlock>& Surface);
 
     // Generate every layer with the same random stream at all quality levels.

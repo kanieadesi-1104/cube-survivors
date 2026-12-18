@@ -35,7 +35,7 @@ namespace RogueRegion
         TArray<int32> Available, Upgrades;
         for (int32 Id=0; Id<18; ++Id)
         {
-            if (Id == Exclude) continue;
+            if (Id == Exclude || !Player.CanOfferCircuit(Id)) continue;
             const int32 Rank = Player.GetCircuitRank(Id);
             if (Rank == 0) Available.Add(Id);
             else if (Rank == 1 && !bNewOnly) Upgrades.Add(Id);
@@ -62,7 +62,8 @@ void ARogueliteDungeon::Restock(ARoguelitePlayerCharacter& Player)
 void ARogueliteDungeon::ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunction<void(bool)> Callback)
 {
     auto* Hero = HeroInRoom(CurrentRoomId);
-    if (!Hero || Id < 0 || Id >= 18 || Hero->GetCircuitRank(Id) >= Rank || Cost < 0 || Hero->GetGold() < Cost)
+    if (!Hero || Id < 0 || Id >= 18 || Hero->GetCircuitRank(Id)+1 != Rank || Cost < 0 || Hero->GetGold() < Cost ||
+        (Cost>0 && (!Hero->CanOfferCircuit(Id) || Cost!=(Rank==1 ? 60 : 100))))
     {
         Callback(false);
         return;
@@ -73,10 +74,12 @@ void ARogueliteDungeon::ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunctio
         return;
     }
     TArray<FExpeditionOption> Slots;
+    TArray<FIntPoint,TInlineAllocator<3>> Seen;
     for (int32 I=0; I<3; ++I)
     {
         const int32 Old = Hero->GetCircuitId(I);
         const int32 Grade = Hero->GetCircuitRank(Old);
+        Seen.Emplace(Old,Grade);
         Slots.Add({TEXT("移除 ")+Hero->CircuitLabel(Old,Grade),Hero->GetCircuitComparison(Id,Rank,I),
             Old >= 18 ? TEXT("放弃组合") : TEXT("替换"),true,ESurveyEmblem::Circuit,Old,Grade});
     }
@@ -85,15 +88,17 @@ void ARogueliteDungeon::ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunctio
     const int32 Level = FloorNumber;
     RogueExpedition::Choose(this,Hero->CircuitLabel(Id,Rank),
         FString::Printf(TEXT("选择要移除的回路 · 余额 %d 金 · 确认支付 %d 金"),Hero->GetGold(),Cost),MoveTemp(Slots),
-        [Weak,At,Level,Id,Rank,Cost,Callback](int32 Slot)
+        [Weak,At,Level,Id,Rank,Cost,Callback,Seen=MoveTemp(Seen)](int32 Slot)
         {
             if (!Weak.IsValid() || Weak->FloorNumber != Level || Slot < 0 || Slot >= 3) return;
             auto* Player = Weak->HeroInRoom(At);
-            if (!Player || Weak->ActiveRoomId != INDEX_NONE || Player->GetCircuitRank(Id) != 0) return;
+            if (!Player || Weak->ActiveRoomId != INDEX_NONE || Player->GetCircuitRank(Id) != 0 ||
+                Player->GetCircuitId(Slot)!=Seen[Slot].X || Player->GetCircuitRank(Seen[Slot].X)!=Seen[Slot].Y) return;
             const FRogueliteRoom& Room = Weak->Rooms[At];
             if (At == 7)
             {
-                if (!Weak->IsNearService(Room,Player->GetActorLocation()) ||
+                if (!Weak->IsNearService(Room,Player->GetActorLocation()) || Weak->TrialRoom!=INDEX_NONE ||
+                    Rank!=1 || Cost!=60 || !Player->CanOfferCircuit(Id) ||
                     Weak->Station.bCircuitSold || Weak->Station.Circuit != Id) return;
             }
             else
@@ -107,7 +112,7 @@ void ARogueliteDungeon::ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunctio
         });
 }
 
-void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
+void ARogueliteDungeon::OpenStation(int32 Page, FString Message, int32 InitialIndex)
 {
     using P = ARoguelitePlayerCharacter;
     using Icon = ESurveyEmblem;
@@ -121,6 +126,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
     const bool bNewWeapon = Weapon >= 0 && Hero->GetWeaponVariant(Weapon/3) != Weapon%3;
     const int32 Rank = Id < 0 ? 3 : Station.bCircuitSold ? FMath::Max(1,Hero->GetCircuitRank(Id)) : Hero->GetCircuitRank(Id)+1;
     const int32 Cost = Rank == 1 ? 60 : 100;
+    const bool bCanOffer=Hero->CanOfferCircuit(Id);
     const auto Profession = Hero->GetRole();
     const int32 Other = 1-Hero->GetSkillIndex();
     const bool SkillReady = Hero->CanEquipSkill(Other);
@@ -155,10 +161,12 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
         Options.Add({Id < 0 ? FString(TEXT("暂无回路")) : P::CircuitLabel(Id,FMath::Min(2,Rank)),
             Station.bCircuitSold ? P::CircuitDescription(Id,Rank) :
                 Rank > 2 ? FString(TEXT("已达最高阶。")) : Hero->GetCircuitComparison(Id,Rank),
-            Price(Cost,Station.bCircuitSold),!Station.bCircuitSold && Rank<=2 && Balance>=Cost,
+            Station.bCircuitSold || bCanOffer ? Price(Cost,Station.bCircuitSold) :
+                FString(Rank>2 ? TEXT("已满阶") : TEXT("缺少前置")),
+            !Station.bCircuitSold && bCanOffer && Balance>=Cost,
             Id>=0 ? Icon::Circuit : Icon::Choice,FMath::Max(0,Id),Id<0 ? 0 : FMath::Min(2,Rank)});
         Options.Add({Weapon < 0 ? FString(TEXT("暂无变体")) : P::WeaponLabel(Weapon/3,Weapon%3),
-            RogueRegion::WeaponTrade(*Hero,Weapon),Price(90,Station.bWeaponSold),
+            RogueRegion::WeaponTrade(*Hero,Weapon),!Station.bWeaponSold && !bNewWeapon ? FString(TEXT("已装备")) : Price(90,Station.bWeaponSold),
             !Station.bWeaponSold && bNewWeapon && Balance>=90,Weapon>=0 ? Icon::Weapon : Icon::Choice,
             FMath::Max(0,Weapon)/3,FMath::Max(0,Weapon)%3});
         Options.Add({TEXT("刷新货架"),TEXT("更换未售出的回路和变体。已购买的商品不会补货。"),
@@ -167,7 +175,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
         if (bShipment)
         {
             Options.Add({Weapon < 0 ? FString(TEXT("暂无试用品")) : TEXT("试用 ")+P::WeaponLabel(Weapon/3,Weapon%3),
-                TEXT("在右侧木靶试招。交互或离站时归还。要带走这件武器，请归还后在货架购买。"),
+                TEXT("到金环中的木靶试招。交互或离站时归还。要带走这件武器，请归还后在货架购买。"),
                 Station.bWeaponSold ? TEXT("已售罄") : bNewWeapon ? TEXT("免费试用") : TEXT("已装备"),
                 !Station.bWeaponSold && bNewWeapon,Weapon>=0 ? Icon::Weapon : Icon::Choice,
                 FMath::Max(0,Weapon)/3,FMath::Max(0,Weapon)%3});
@@ -208,7 +216,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
         Message.IsEmpty() ? TEXT("") : TEXT(" · "),*Message);
     const TWeakObjectPtr<ARogueliteDungeon> Weak(this);
     const int32 Level = FloorNumber;
-    auto Done = [Weak,Page,Level](bool Success,const FString& Label)
+    auto Done = [Weak,Page,Level](bool Success,const FString& Label,int32 Selected)
     {
         if (!Weak.IsValid() || Weak->FloorNumber != Level || !Weak->HeroInRoom(7)) return;
         if (Success)
@@ -217,11 +225,13 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
             RogueExpedition::Sound(Weak.Get(),TEXT("Trade"),Weak->Rooms[7].Center);
             if (Weak->Mode->UsesJourneyFlow() && !RogueExpedition::Checkpoint(Weak.Get()))
             {
-                Weak->OpenStation(Page,TEXT("已生效 · 存档失败，请重试保存"));
+                Weak->OpenStation(Page,TEXT("已生效 · 存档失败，请重试保存"),Selected);
                 return;
             }
         }
-        Weak->OpenStation(Page,Success ? Label : FString(TEXT("未成交 · 请检查资格与余额")));
+        // Keep focus on the completed transaction. Repeated confirmation
+        // must never jump to the first shelf and purchase healing.
+        Weak->OpenStation(Page,Success ? Label : FString(TEXT("未成交 · 请检查资格与余额")),Selected);
     };
     RogueExpedition::Choose(this,MoveTemp(Title),Summary,MoveTemp(Options),
         [Weak,Level,Page,Heal,Id,Rank,Cost,Weapon,Other,bShipment,Done](int32 I)
@@ -237,10 +247,10 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
                 {
                     const bool Ok = !Shop.bFreeHeal && Player->BuyHealing(Heal);
                     Shop.bFreeHeal |= Ok;
-                    Done(Ok,TEXT("免费治疗已领取"));
+                    Done(Ok,TEXT("免费治疗已领取"),I);
                 }
                 else if (I == 1) Self->OpenStation(1);
-                else if (I == 2) Done(Player->EquipSkill(Other),TEXT("已装备 ")+P::SkillLabel(Player->GetRole(),Other));
+                else if (I == 2) Done(Player->EquipSkill(Other),TEXT("已装备 ")+P::SkillLabel(Player->GetRole(),Other),I);
                 else if (I == 3) Self->OpenStation(2);
                 else if (I == 4 && Level >= 2) Self->OpenStation(3);
                 else if (I == (Level>=2 ? 5 : 4)) RogueExpedition::SaveAndExit(Self);
@@ -252,7 +262,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
                 {
                     const bool Ok = !Shop.bPaidHeal && Player->BuyHealing(3,60);
                     Shop.bPaidHeal |= Ok;
-                    Done(Ok,TEXT("额外治疗 · −60 金"));
+                    Done(Ok,TEXT("额外治疗 · −60 金"),I);
                 }
                 else if (I == 1 && Id >= 0 && Shop.Circuit == Id && !Shop.bCircuitSold && Rank <= 2)
                 {
@@ -260,20 +270,20 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
                     {
                         if (!Weak.IsValid()) return;
                         Weak->Station.bCircuitSold |= Ok;
-                        Done(Ok,FString::Printf(TEXT("%s · −%d 金"),*P::CircuitLabel(Id,Rank),Cost));
+                        Done(Ok,FString::Printf(TEXT("%s · −%d 金"),*P::CircuitLabel(Id,Rank),Cost),1);
                     });
                 }
                 else if (I == 2 && Weapon>=0 && Shop.Weapon==Weapon && !Shop.bWeaponSold)
                 {
                     const bool Ok = Player->GrantVariant(Weapon/3,Weapon%3,90);
                     Shop.bWeaponSold |= Ok;
-                    Done(Ok,P::WeaponLabel(Weapon/3,Weapon%3)+TEXT(" · −90 金"));
+                    Done(Ok,P::WeaponLabel(Weapon/3,Weapon%3)+TEXT(" · −90 金"),I);
                 }
                 else if (I == 3)
                 {
                     const bool Ok = !Shop.bRefreshed && (!Shop.bCircuitSold || !Shop.bWeaponSold) && Player->SpendGold(30);
                     if (Ok) { Shop.bRefreshed = true; Self->Restock(*Player); }
-                    Done(Ok,TEXT("货架已刷新 · −30 金"));
+                    Done(Ok,TEXT("货架已刷新 · −30 金"),I);
                 }
                 else if (I == 4 && bShipment)
                 {
@@ -286,7 +296,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
                 return;
             }
             if (I < 0 || I > 2) { Self->OpenStation(); return; }
-            if (Page == 2) Done(Player->SwapCircuitSlots(I,(I+1)%3),TEXT("顺序已保存"));
-            else Done(Player->CombineCircuits(I,Level),P::CircuitLabel(18+I)+TEXT(" · −180 金"));
-        });
+            if (Page == 2) Done(Player->SwapCircuitSlots(I,(I+1)%3),TEXT("顺序已保存"),I);
+            else Done(Player->CombineCircuits(I,Level),P::CircuitLabel(18+I)+TEXT(" · −180 金"),I);
+        },{},InitialIndex);
 }

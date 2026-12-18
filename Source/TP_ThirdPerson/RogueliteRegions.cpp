@@ -335,12 +335,17 @@ namespace
                 Decor.Add(TEXT("Cube"),Ford+Up*6.1+Right*(I%2 ? 66 : -66),FVector(Stride*.79,13,1.13),
                     Turn,FColor(126,154,147),PavingBatch);
             }
-            if (Bent && Length-D>506 && D>240)
+            // The stone road and central brass deck are continuous. On
+            // metal plates and side fords retain the route code between
+            // thresholds as well, with quiet gaps through the fight area.
+            const bool Repeat=Floor==3 || (Floor==2 && (!Main || !IsDeck(At))) || (!Main && Floor==1);
+            if ((Bent || (Repeat && I%2==0)) && Length-D>506 && D>240)
             {
                 const FColor Band=Main ? FColor(175,142,86) : FColor(74,157,149);
+                const double Lift=IsDeck(At) ? 13. : Floor==1 ? 5.25 : 8.;
                 for (int32 Stripe=0; Stripe<(Main ? 1 : 2); ++Stripe)
-                    Decor.Add(TEXT("Cube"),P+Right*(Main ? 0 : Stripe ? 18 : -18)+Up*(IsDeck(At) ? 13 : 8),
-                        FVector(Stride*.65,13,1.7),Turn,Band,Tag);
+                    Decor.Add(TEXT("Cube"),P+Right*(Main ? 0 : Stripe ? 18 : -18)+Up*Lift,
+                        FVector(Stride*(Bent ? .65 : .53),Bent ? 13 : 10,1.7),Turn,Band,Tag);
             }
         }
         for (int32 Dash=0;Dash<3;++Dash)
@@ -555,6 +560,15 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
                 const FVector Mid = Base+FVector(End*.5*(F.Size.X+F.Ramp),0,F.Size.Z*.5);
                 if (auto* Incline = MakeBox(Mid-Up*(7/FMath::Cos(Slope)),FVector(Run+4,F.Size.Y,14),Turn,FLinearColor(Surface)))
                     Incline->Tags.Add(FloorNumber == 1 ? TEXT("RuinRamp") : TEXT("ServiceRamp"));
+                // Stepped supports sit inside the existing incline. They
+                // explain the side elevation without narrowing either lane.
+                const FColor Strut=FloorNumber==1 ? Stone : FloorNumber==2 ? FColor(56,88,95) : Soot;
+                for (int32 Section=0; Section<4; ++Section)
+                {
+                    const double Height=F.Size.Z*(.8-.2*Section)-5;
+                    const double X=End*(F.Size.X*.5+F.Ramp*(.1+.2*Section));
+                    Cube(Base+FVector(X,0,Height*.5),FVector(F.Ramp*.2-3,F.Size.Y-19,Height),Strut);
+                }
                 for (int32 Rail : {-1,1})
                     Decor.Add(TEXT("Cube"),Mid+FVector(0,Rail*(F.Size.Y*.5-25),1),FVector(Run,14,2),Turn,Pale);
                 for (int32 Step=-2; Step<=2; ++Step)
@@ -1366,8 +1380,14 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
             if (Room.bElite)
             {
                 const FVector Crest=Center+FVector(S*Reach,-S*643,377);
-                Block(Crest+FVector(S*51,0,0),FVector(84,528,139),Truss);
-                Block(Crest+FVector(S*21,0,0),FVector(23,497,116),Ink);
+                Block(Crest+FVector(S*51,0,0),FVector(84,528,269),Truss);
+                Block(Crest+FVector(S*21,0,0),FVector(23,497,219),Ink);
+                for (int32 Sign : {-1,1})
+                {
+                    Block(Crest+FVector(0,0,Sign*121),FVector(46,558,26),Accent);
+                    Block(Crest+FVector(0,Sign*249,0),FVector(42,24,226),Accent);
+                    Block(Crest+FVector(-S*25,Sign*249,0),FVector(18,18,61),Glow);
+                }
                 for (int32 Tooth=-2; Tooth<=2; ++Tooth)
                     Block(Crest+FVector(0,-S*79*Tooth,0),FVector(75,64,125+39*FMath::Abs(Tooth)),Gold,FRotator(0,0,45));
             }
