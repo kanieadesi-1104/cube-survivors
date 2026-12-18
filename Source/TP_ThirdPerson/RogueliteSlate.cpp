@@ -3,6 +3,7 @@
 #include "RogueliteRouteBook.h"
 #include "RogueliteSurveyStamps.h"
 #include "RogueliteSettingSamples.h"
+#include "RogueliteFirstMove.h"
 #include "Input/Events.h"
 #include "Input/Reply.h"
 
@@ -49,7 +50,9 @@ namespace SurveyArt
                     Invalidate(EInvalidateWidgetReason::Paint);
                 }
             }
-            if (Live() && (Model->bTitle || IsCredits() || IsScene() || FPlatformTime::Seconds()-Born<.5))
+            if (Live() && (Model->bTitle || IsCredits() || IsScene() || FPlatformTime::Seconds()-Born<.5 ||
+                (Model->bChoice && !Owner->Controls.bLowFlash && Model->Items.IsValidIndex(Model->Focus) &&
+                 Model->Items[Model->Focus].Emblem==ESurveyEmblem::Route)))
                 Invalidate(EInvalidateWidgetReason::Paint);
         }
         virtual FReply OnKeyDown(const FGeometry&,const FKeyEvent& Event) override
@@ -127,7 +130,8 @@ namespace SurveyArt
             if (!Live()) return FReply::Handled();
             const FKey Key=Ev.GetEffectingButton();
             Owner->FlagInputDevice(false);
-            const int32 Index=Hit(Geo,Ev);
+            int32 Change=0;
+            const int32 Index=Hit(Geo,Ev,&Change);
             if (Model->Capture)
             {
                 if (Index==-2 && Key==EKeys::LeftMouseButton) Owner->BackPage();
@@ -137,7 +141,17 @@ namespace SurveyArt
             if (Key==EKeys::RightMouseButton || Index==-2) Owner->BackPage();
             else if (Key==EKeys::LeftMouseButton)
             {
-                if (Index==-3 || Index==-4) Adjust(Index==-3?-1:1);
+                if (Index==-3 || Index==-4)
+                {
+                    Owner->SelectMenuRole(Index==-3?ERogueliteRole::Swordfighter:ERogueliteRole::Gunner);
+                    RogueExpedition::Sound(Owner.Get(),TEXT("Select"));
+                    Invalidate(EInvalidateWidgetReason::Paint);
+                }
+                else if (Index>=0 && Change)
+                {
+                    Owner->FocusPage(Index);
+                    Adjust(Change);
+                }
                 else if (Index==-5) Owner->AcceptPage(Model->Focus);
                 else if (Index>=0 && Model->Route)
                 {
@@ -188,6 +202,7 @@ namespace SurveyArt
         {
             FVector2f TopLeft,BottomRight;
             int32 Id;
+            int32 Change;
         };
         TWeakObjectPtr<ARoguelitePlayerController> Owner;
         TSharedPtr<FExpeditionPage> Model;
@@ -205,15 +220,19 @@ namespace SurveyArt
             const float Scale=FMath::Max(.01f,FMath::Min(Size.X/1280,Size.Y/720));
             return (FVector2f(G.AbsoluteToLocal(Ev.GetScreenSpacePosition()))-Size*.5f)/Scale+FVector2f(640,360);
         }
-        void Target(int32 Id,float X,float Y,float W,float H) const
-        { Targets.Add({{X,Y},{X+W,Y+H},Id}); }
-        int32 Hit(const FGeometry& G,const FPointerEvent& Ev) const
+        void Target(int32 Id,float X,float Y,float W,float H,int32 Change=0) const
+        { Targets.Add({{X,Y},{X+W,Y+H},Id,Change}); }
+        int32 Hit(const FGeometry& G,const FPointerEvent& Ev,int32* Change=nullptr) const
         {
             const FVector2f Cursor=Local(G,Ev);
             for (int32 I=Targets.Num()-1;I>=0;--I)
             {
                 const auto& T=Targets[I];
-                if (Cursor.X>=T.TopLeft.X && Cursor.Y>=T.TopLeft.Y && Cursor.X<T.BottomRight.X && Cursor.Y<T.BottomRight.Y) return T.Id;
+                if (Cursor.X>=T.TopLeft.X && Cursor.Y>=T.TopLeft.Y && Cursor.X<T.BottomRight.X && Cursor.Y<T.BottomRight.Y)
+                {
+                    if (Change) *Change=T.Change;
+                    return T.Id;
+                }
             }
             return -1;
         }
@@ -271,11 +290,18 @@ namespace SurveyArt
                 P.Fit(432,Y+14,125,It.Tag,12,bFocus?Ink:Muted,false,2);
                 Target(I,57,Y,412,52);
             }
-            const FString Label=Owner->UsingPad()?TEXT("方向键切换职业"):TEXT("1  剑士     2  枪手");
-            P.Box(70,596,362,1,Rule);
-            P.Text(70,612,bGunner?TEXT("枪手  /  远程"):TEXT("剑士  /  近战"),15,Milk,true);
-            P.Text(432,614,Label,13,Mint,false,2);
-            Target(-3,60,597,166,50); Target(-4,226,597,224,50);
+            for (int32 I=0;I<2;++I)
+            {
+                const bool Selected=bool(I)==bGunner;
+                const float X=64+I*199;
+                const auto Tone=Selected?Mint:Muted;
+                P.Box(X,596,189,44,Fade(Selected?Surface:Ink,.93f));
+                P.Box(X,596,189,Selected?2:1,Selected?Mint:Rule);
+                P.Text(X+14,607,Owner->UsingPad()?(I?TEXT("→"):TEXT("←")):(I?TEXT("2"):TEXT("1")),14,Tone,true);
+                P.Text(X+46,606,I?TEXT("枪手  /  远程"):TEXT("剑士  /  近战"),15,Selected?Milk:Muted,true);
+                if (Selected) P.Diamond(X+171,618,5,Gold,2);
+                Target(-3-I,X,596,189,44);
+            }
             P.Shade(700,502,517,137,Fade(Ink,.2f),Fade(Ink,.9f));
             P.Box(1212,503,3,136,Gold);
             P.Diamond(1184,481,5+1.7f*FMath::Sin(2*T),Gold);
@@ -321,10 +347,25 @@ namespace SurveyArt
                     P.Diamond(ListX+19,Y+23.5f,5.5f,Ink,1.8f);
                 }
                 const FLinearColor C=bFocus?Ink:Entry.bEnabled?Milk:Muted;
+                const bool CanAdjust=Entry.bEnabled && Model->Adjust &&
+                    ((Model->PreviewSection>=0 && Model->PreviewSection<4 && !(Model->PreviewSection==3 && I==8)) ||
+                    (Model->PreviewSection==9 && I>0));
                 const float TagW=Entry.Tag.IsEmpty()?0:FMath::Clamp(P.Width(Entry.Tag,14)+19,76.f,190.f);
-                P.Fit(ListX+38,Y+9,ListW-58-TagW,Entry.Title,16,C,bFocus);
-                P.Fit(ListX+ListW-17,Y+11,TagW,Entry.Tag,14,bFocus?Ink:Entry.bEnabled?Gold:Muted,false,2);
+                const float Far=ListX+ListW;
+                const float Right=Far-(CanAdjust?42:17);
+                P.Fit(ListX+38,Y+9,ListW-58-TagW-(CanAdjust?59:0),Entry.Title,16,C,bFocus);
+                P.Fit(Right,Y+11,TagW,Entry.Tag,14,bFocus?Ink:Entry.bEnabled?Gold:Muted,false,2);
                 Target(I,ListX,Y-3,ListW,Step);
+                if (CanAdjust)
+                {
+                    for (int32 Change:{-1,1})
+                    {
+                        const float Center=Change<0?Right-TagW-12:Far-18;
+                        const float D=Change*3.6f;
+                        P.Path({{Center-D,Y+17},{Center+D,Y+23.5f},{Center-D,Y+30}},bFocus?Ink:Mint,2);
+                        Target(I,Center-18,Y-2,36,52,Change);
+                    }
+                }
             }
             if (Total>Max)
             {
@@ -396,18 +437,28 @@ namespace SurveyArt
                 P.Fit(X+W-22,Y+29,207,Opt.Tag,16,C,true,2);
                 P.Fit(X+23,Y+82,W-46,Opt.Title,20,Milk,true);
                 P.Box(X+23,Y+131,W-46,1,Rule);
-                const int32 Size=Opt.Detail.Len()>118?13:15;
-                const int32 Lines=Size==13?8:7;
+                const bool bFirst=Opt.Emblem==ESurveyEmblem::Route && N==2 &&
+                    Opt.Motif>=int32(ERogueRoute::Sweep) && Opt.Motif<=int32(ERogueRoute::Skirmish);
+                const int32 Size=bFirst?FMath::Clamp(FMath::RoundToInt(15*Owner->Controls.HUDScale),13,17):Opt.Detail.Len()>118?13:15;
+                const float Height=bFirst?FMath::RoundToFloat(Size*1.73f):Size==13?23:26;
+                const int32 Lines=bFirst?FMath::FloorToInt(81/Height):Size==13?8:7;
                 if (bFocus)
                 {
                     MaxOffset=FMath::Max(0,P.Wrap(Opt.Detail,Size,W-46).Num()-Lines);
                     Offset=FMath::Min(Offset,MaxOffset);
                 }
-                P.Multi(X+23,Y+149,W-46,Opt.Detail,Size,Size==13?23:26,Milk,Lines,bFocus?Offset:0);
+                P.Multi(X+23,Y+149,W-46,Opt.Detail,Size,Height,Milk,Lines,bFocus?Offset:0);
+                if (bFirst)
+                {
+                    const float At=bFocus && !Owner->Controls.bLowFlash?
+                        float(FMath::Fmod(FPlatformTime::Seconds()-Born,3.75)*.8):-1.f;
+                    DrawFirstMove(P,X+23,Y+231,W-46,ERogueRoute(Opt.Motif),C,At);
+                }
                 if (bFocus && MaxOffset>0)
                 {
-                    const float Step=174.f/(Lines+MaxOffset);
-                    P.Box(X+W-12,Y+149,2,174,Rule);
+                    const float Span=bFirst?76.f:174.f;
+                    const float Step=Span/(Lines+MaxOffset);
+                    P.Box(X+W-12,Y+149,2,Span,Rule);
                     P.Box(X+W-13,Y+149+Offset*Step,4,Lines*Step,C);
                 }
                 P.Box(X+23,Y+338,W-46,33,bFocus?C:Slate);
@@ -478,7 +529,8 @@ namespace SurveyArt
             if (Model->Accept && !Model->Capture)
             {
                 P.Box(1007,665,207,42,Slate);
-                const FString Key=bPad?TEXT("A"):Model->bChoice?Owner->Binding(ESurveyAction::Interact):TEXT("Enter");
+                const bool ShowInteract=Model->bChoice && Owner->Controls.Key(ESurveyAction::Interact,false)==EKeys::E;
+                const FString Key=bPad?TEXT("A"):ShowInteract?TEXT("E"):TEXT("Enter");
                 const TCHAR* Verb=Model->Route?(Model->bFollowing?TEXT("    暂停"):TEXT("    回放")):
                     bCredits?TEXT("    返回结算"):TEXT("    确认");
                 P.Text(1111,675,Key+Verb,14,Mint,true,1);

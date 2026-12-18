@@ -99,7 +99,10 @@ namespace RogueUI
         P->Kicker=Pad?TEXT("设置    /    手柄"):TEXT("设置    /    键盘和鼠标");
         P->Title=TEXT("重新绑定   ")+FSurveyControls::ActionName(Act);
         P->Subtitle=Pad?TEXT("按下新的手柄按钮。Menu 或 Esc 取消。"):TEXT("按下新的键鼠按钮。Esc 取消。");
-        P->Add(TEXT("等待输入"),TEXT("相同按钮被其他操作占用时可以交换。\n\n手柄的交互与换弹可以共用一个按钮。菜单中的返回和确认始终有效。"),PC.Controls.Label(Act,Pad));
+        const FString Hint=Act==ESurveyAction::Pause ?
+            TEXT("选择空闲按键作为暂停快捷键。Esc 和 Menu 始终可以暂停和返回。") :
+            TEXT("相同按钮被其他操作占用时可以交换。\n\n手柄的交互与换弹可以共用一个按钮。滚轮适合切换武器等单次操作。");
+        P->Add(TEXT("等待输入"),Hint,PC.Controls.Label(Act,Pad));
         const auto Back=[&PC,Pad,I](){OpenSettings(PC,Pad?5:4,I);};
         P->Cancel=Back;
         P->Capture=[&PC,Pad,Act,Back](FKey K)
@@ -175,6 +178,8 @@ namespace RogueUI
                 if (!C.Key(Action,Pad).IsValid()) continue;
                 Actions.Add(Action);
                 FString Info=TEXT("按确认开始重绑。\n\n移动始终相对镜头方向。切换武器保留弹匣，职业技能和爆发各自计时。");
+                if (Action==ESurveyAction::Pause)
+                    Info=TEXT("按确认添加暂停快捷键。请选用空闲按键。\n\nEsc 和 Menu 始终可以暂停游戏或从菜单返回。");
                 if (Pad && (Action==ESurveyAction::Interact || Action==ESurveyAction::Reload))
                     Info=TEXT("共用按键时，靠近交互物优先交互。战斗中短按换弹。楔台附近按住一秒锁定，短按松开才换弹。");
                 P->Add(C.ActionName(Action),Info,C.Label(Action,Pad));

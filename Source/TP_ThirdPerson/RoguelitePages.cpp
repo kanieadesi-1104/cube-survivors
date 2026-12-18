@@ -36,7 +36,9 @@ namespace RogueUI
         const bool bResume=S.Exists();
         P->Kicker=FString::Printf(TEXT("档案 %02d    /    勘测 %d    /    通关 %d"),J->Slot+1,Profile.Points,Profile.Wins);
         P->Notes=J->Notice;
-        if (bResume) P->Add(TEXT("继续冒险"),FString::Printf(TEXT("%s\n房间 %02d    ·    %s"),*S.Record.Summary(),S.Record.Room,*RogueProfile::DisplayTime(S.Record.Time)),RogueProfile::Region(S.Record.Floor));
+        if (bResume) P->Add(TEXT("继续冒险"),FString::Printf(TEXT("%s\n房间 %02d    ·    等级 %d    ·    已击败 %d\n上次保存    %s"),
+            *S.Record.Summary(),S.Record.Room,S.Record.Level,S.Record.Kills,*RogueProfile::DisplayTime(S.Record.Time)),
+            RogueProfile::Region(S.Record.Floor));
         P->Add(TEXT("开始冒险"),bResume ? TEXT("前往营地重新准备。将先确认是否结束已保存的冒险。") :
             TEXT("沿三条旧路取回定界楔，\n让营地的桥重新接到中央机枢。"),TEXT("回响营地"),!J->bReadOnly);
         P->Add(TEXT("选择档案"),TEXT("三个本地档案，各自保留营地、收藏和一局进行中的冒险。"),FString::Printf(TEXT("%02d  /  03"),J->Slot+1));

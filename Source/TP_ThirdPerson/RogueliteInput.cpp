@@ -11,7 +11,7 @@ void ARoguelitePlayerController::ReloadBindings()
     InputComponent->KeyBindings.Reset();
     TSet<FKey> Keys={EKeys::Up,EKeys::Left,EKeys::Down,EKeys::Right,EKeys::Enter,EKeys::Escape,
         EKeys::Gamepad_DPad_Left,EKeys::Gamepad_DPad_Right,EKeys::Gamepad_DPad_Up,EKeys::Gamepad_DPad_Down,
-        EKeys::Gamepad_FaceButton_Bottom,EKeys::Gamepad_FaceButton_Right};
+        EKeys::Gamepad_FaceButton_Bottom,EKeys::Gamepad_FaceButton_Right,EKeys::Gamepad_Special_Right};
     for (int32 I=0;I<FSurveyControls::Count;++I)
     {
         Keys.Add(Controls.Keyboard[I]);
@@ -64,14 +64,15 @@ void ARoguelitePlayerController::OnKeyAction(FKey Key)
     const bool bPad=Key.IsGamepadKey();
     FlagInputDevice(bPad);
     auto Is=[&](A Act){return Controls.Key(Act,bPad)==Key;};
+    const bool Pause=Is(A::Pause) || Key==EKeys::Escape || Key==EKeys::Gamepad_Special_Right;
     if (MenuScreen!=ERogueliteMenuScreen::None)
     {
-        if (Is(A::Pause) || Key==EKeys::Escape) BackPage();
+        if (Pause) BackPage();
         return;
     }
     if (bRoomMapVisible)
     {
-        if (Is(A::Map) || Is(A::Pause) || Key==EKeys::Escape || Key==EKeys::Gamepad_FaceButton_Right) ToggleRoomMap();
+        if (Is(A::Map) || Pause || Key==EKeys::Gamepad_FaceButton_Right) ToggleRoomMap();
         else if (Key==EKeys::Up || Key==EKeys::Left || Key==EKeys::Gamepad_DPad_Left || Key==EKeys::Gamepad_DPad_Up ||
             Is(A::Left) || Is(A::Forward)) UpdateMapSelection(-1);
         else if (Key==EKeys::Down || Key==EKeys::Right || Key==EKeys::Gamepad_DPad_Right || Key==EKeys::Gamepad_DPad_Down ||
@@ -86,7 +87,7 @@ void ARoguelitePlayerController::OnKeyAction(FKey Key)
         }
         return;
     }
-    if (Is(A::Pause)) { OnPause(); return; }
+    if (Pause) { OnPause(); return; }
     if (Is(A::Map)) { OnRoomMap(); return; }
     auto* Hero=GetRoguelitePawn();
     auto* Mode=GetWorld()->GetAuthGameMode<ARogueliteGameMode>();

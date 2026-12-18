@@ -40,6 +40,18 @@ namespace RogueBindings
             Key!=EKeys::LeftCommand && Key!=EKeys::RightCommand && Key!=EKeys::LeftAlt && Key!=EKeys::RightAlt &&
             Key!=EKeys::Tilde && Key!=EKeys::F4;
     }
+    bool Fits(ESurveyAction A,FKey Key)
+    {
+        using E=ESurveyAction;
+        if (Key==EKeys::Escape || Key==EKeys::Gamepad_Special_Right) return A==E::Pause;
+        if (Key==EKeys::MouseScrollUp || Key==EKeys::MouseScrollDown)
+        {
+            // A wheel impulse cannot maintain motion, aim, fire or a wedge hold.
+            return A!=E::Forward && A!=E::Back && A!=E::Left && A!=E::Right &&
+                A!=E::Interact && A!=E::Attack && A!=E::Aim && A!=E::Jump;
+        }
+        return true;
+    }
     bool Shared(ESurveyAction A, ESurveyAction B, bool bPad)
     {
         using E=ESurveyAction;
@@ -126,7 +138,8 @@ bool FSurveyControls::Remap(EAction Action,FKey Binding,bool bPad,bool bSwap)
         for (int32 J=0;J<Count;++J) if (Dest[J]==Binding) Dest[J]=Prev;
     Dest[I]=Binding;
     for (int32 J=0;J<Count;++J)
-        if (Dest[J].IsValid() && Draft.Conflict(EAction(J),Dest[J],bPad)!=INDEX_NONE) return false;
+        if (Dest[J].IsValid() && (!RogueBindings::Fits(EAction(J),Dest[J]) ||
+            Draft.Conflict(EAction(J),Dest[J],bPad)!=INDEX_NONE)) return false;
     *this=Draft;
     return true;
 }
@@ -156,6 +169,16 @@ void FSurveyControls::Load()
             if (!Keys[I].IsValid() || !GConfig->GetString(Section,*FieldName(I,bPad),Name,GGameUserSettingsIni)) continue;
             const FKey K{FName(*Name)};
             if (CanBind(K,bPad)) Keys[I]=K;
+        }
+        // Older profiles could swap a reserved escape key into a combat
+        // action. Undo only that exchange and preserve the rest of the layout.
+        const FKey Escape=bPad?EKeys::Gamepad_Special_Right:EKeys::Escape;
+        const int32 Pause=int32(EAction::Pause);
+        if (Keys[Pause]!=Escape && Draft.Conflict(EAction::Pause,Escape,bPad)!=INDEX_NONE)
+        {
+            const FKey Displaced=Keys[Pause];
+            for (int32 I=0;I<Count;++I) if (Keys[I]==Escape) Keys[I]=Displaced;
+            Keys[Pause]=Escape;
         }
         for (int32 I=0;I<Count;++I)
             if (Keys[I].IsValid() && Draft.Conflict(EAction(I),Keys[I],bPad)!=INDEX_NONE) bValid=false;

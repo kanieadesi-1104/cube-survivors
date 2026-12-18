@@ -113,7 +113,7 @@ namespace SurveyArt
             X0=FMath::Min(X0,Stop.Grid.X); X1=FMath::Max(X1,Stop.Grid.X);
             Y0=FMath::Min(Y0,Stop.Grid.Y); Y1=FMath::Max(Y1,Stop.Grid.Y);
         }
-        const float DX=FMath::Min(106.f,203.f/FMath::Max(1,X1-X0));
+        const float DX=FMath::Min(110.f,221.f/FMath::Max(1,X1-X0));
         const float DY=FMath::Min(137.f,530.f/FMath::Max(1,Y1-Y0));
         const auto Point=[&](const FSurveyStop& S)
         {
@@ -135,8 +135,9 @@ namespace SurveyArt
             const auto A=Point(R.Stops[Model.Focus-1]), B=Point(V);
             const auto Dir=(B-A).GetSafeNormal();
             const FVector2f N(-Dir.Y,Dir.X);
-            const auto Mid=(A+B)*.5f;
-            P.Path({Mid-Dir*5.f+N*5.f,Mid+Dir*2.f,Mid-Dir*5.f-N*5.f},Gold,2.5f);
+            const float Gap=(B-A).Size();
+            const auto Mid=(A+B)*.5f-Dir*3.f;
+            if (Gap>44) P.Path({Mid-Dir*3.f+N*4.f,Mid+Dir*2.f,Mid-Dir*3.f-N*4.f},Gold,2.1f);
         }
         TSet<int32> Shown;
         for (int32 I=0;I<Total;++I)
@@ -156,10 +157,31 @@ namespace SurveyArt
                 P.Corners(At.X-9,At.Y-9,18,18,Tone);
             if (Here)
             {
-                P.Diamond(At.X,At.Y,22,Gold,1.6f);
+                P.Diamond(At.X,At.Y,18,Gold,1.8f);
                 P.Box(At.X-3,At.Y-3,6,6,Gold);
             }
-            else P.Fit(At.X+18,At.Y-10,82,Stop.Name,11,Tone,false);
+            else
+            {
+                // A turn, backtrack or branch can share this row. Place the
+                // name on an unoccupied side, away from the active marker.
+                float Right=1194-At.X-18,Left=At.X-532;
+                for (const auto& Near:R.Stops)
+                {
+                    if (Near.Floor!=V.Floor || Near.Room==Stop.Room) continue;
+                    const auto D=Point(Near)-At;
+                    if (FMath::Abs(D.Y)>29.f) continue;
+                    if (D.X>0) Right=FMath::Min(Right,D.X-42);
+                    else if (D.X<0) Left=FMath::Min(Left,-D.X-42);
+                }
+                const bool ToLeft=Right<75 && Left>Right;
+                const float Width=FMath::Min(90.f,ToLeft?Left:Right);
+                if (Width>45)
+                {
+                    const float X=At.X+(ToLeft?-18.f:18.f);
+                    P.Box(ToLeft?X-Width:X,At.Y-10,Width,20,Surface);
+                    P.Fit(X,At.Y-10,Width,Stop.Name,11,Tone,false,ToLeft?2:0);
+                }
+            }
         }
         ++P.Layer;
         P.Box(495,505,718,93,Slate);

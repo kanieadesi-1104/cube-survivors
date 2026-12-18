@@ -8,7 +8,7 @@ namespace Homecoming
 
     // The surveyor appears twice in the same armour. Transfer the helmet
     // into the right hand in one continuous motion, using a free elbow.
-    void Surveyor(FBlocks& A,FVector P,const ARoguelitePlayerCharacter& Hero,double Reach,double Remove,double SetDown,double Heat)
+    void Surveyor(FBlocks& A,FVector P,const ARoguelitePlayerCharacter& Hero,double Reach,double Remove,double SetDown,double Heat,double Release=0)
     {
         const bool Gun=Hero.GetRole()==ERogueliteRole::Gunner;
         const uint32 Coat=Gun?0x278B78:0x246684;
@@ -36,7 +36,7 @@ namespace Homecoming
             A.Box(Head+FVector(20,S*11,0),{5,6,9},Ink);
             A.Box(Head+FVector(-7,S*22,9),{19,6,20},Bark);
         }
-        const FVector Hat=FMath::Lerp(Head+FVector(0,0,4+Remove*49),P+FVector(61,60,108),SetDown);
+        const FVector Hat=FMath::Lerp(Head+FVector(0,0,4+Remove*49),P+FVector(49,66,108),SetDown);
         A.Box(Hat+FVector(0,0,20),{53,55,12},Coat,.04);
         A.Box(Hat+FVector(-21,0,-1),{12,55,42},Coat);
         A.Box(Hat+FVector(4,0,27),{48,10,7},Gold,.15);
@@ -55,7 +55,7 @@ namespace Homecoming
             const FVector Shoulder=P+FVector(Lean*.5,S*34,104);
             const FVector Rest=P+FVector(31,S*36,64);
             const FVector Grip=P+FVector(79,S*21,103);
-            const FVector Palm=S>0 ? FMath::Lerp(FMath::Lerp(Rest,Grip,Reach),Hat+FVector(0,29,4),FMath::Clamp(8*Remove,0.,1.)) :
+            const FVector Palm=S>0 ? FMath::Lerp(FMath::Lerp(Rest,Grip,Reach),Hat+FVector(0,29,4),FMath::Clamp(8*Remove,0.,1.)*(1.-Release)) :
                 FMath::Lerp(Rest,Grip,Reach);
             const FVector Elbow=FMath::Lerp(Shoulder,Palm,.5)+FVector(-10,S*(12+6*Remove),-18+12*Remove);
             A.Beam(Shoulder,Elbow,21,Coat);
@@ -216,7 +216,8 @@ void ARogueliteFinale::Table(Outpost::FBlocks& Art,float Time)
     const double Lift=FMath::SmoothStep(.41f,1.31f,Time);
     const double Lower=FMath::SmoothStep(1.41f,2.5f,Time);
     const double Press=FMath::SmoothStep(2.48f,2.83f,Time)-FMath::SmoothStep(3.11f,3.84f,Time);
-    Homecoming::Surveyor(Art,{-109,0,0},*Traveller.Get(),0,Lift,Lower,0);
+    const double Release=FMath::SmoothStep(2.56f,3.09f,Time);
+    Homecoming::Surveyor(Art,{-109,0,0},*Traveller.Get(),0,Lift,Lower,0,Release);
     Art.Figure({114,0,0},Indigo,5);
     Art.Box({0,0,80},{145,179,10},Cedar);
     for (double S:{-1.,1.})
@@ -259,19 +260,25 @@ void ARogueliteFinale::Table(Outpost::FBlocks& Art,float Time)
             bFirst=false;
         }
     }
-    const FVector Stamp(42,17,120-29*Press);
+    // Lift the die before drawing the hand away, so the last inked route
+    // remains completely visible during the final hold.
+    const double Withdraw=FMath::SmoothStep(3.28f,3.97f,Time);
+    const FVector Stamp(42+28*Withdraw,17+42*Withdraw,120-29*Press+5*Withdraw);
     Art.Box(Stamp,{23,22,8},Brass,.07);
     Art.Box(Stamp+FVector(0,0,11),{13,12,19},Bark);
     Art.Box(Stamp+FVector(0,0,20),{19,16,7},Ruby);
-    Art.Beam({109,34,107},Stamp+FVector(1,0,17),15,Indigo);
+    const FVector Palm=Stamp+FVector(1,0,17);
+    const FVector Elbow=FMath::Lerp(FVector(109,34,107),Palm,.5)+FVector(4+14*Withdraw,13,5-19*Withdraw);
+    Art.Beam({109,34,107},Elbow,17,Indigo);
+    Art.Beam(Elbow,Palm,15,Indigo);
     Art.Box(Stamp+FVector(4,0,17),{19,19,15},0xEBA574);
     if (Time>=2.81f)
     {
         Art.Box({42,17,87.5},{18,18,1.8},Ruby,.11,{0,45,0});
         Art.Box({42,17,88.5},{8,8,1.8},Gold,.43,{0,45,0});
     }
-    const double Q=Pan?FMath::SmoothStep(0.f,4.71f,Time):.5;
-    Camera(Workshop+FVector(-62+74*Q,436-312*Q,232+129*Q),Workshop+FVector(-6+9*Q,-7-9*Q,122-30*Q),55,LastFrame<7.75f);
+    const double Q=Pan?FMath::SmoothStep(0.f,4.34f,Time):.74;
+    Camera(Workshop+FVector(-62+60*Q,436-418*Q,232+148*Q),Workshop+FVector(-6+4*Q,-7-12*Q,122-30*Q),55,LastFrame<7.75f);
     Captions->Subtitle=Time<2.83f?TEXT("记录员  ·  头盔搁这儿吧。我来压印航图。"):TEXT("记录员  ·  这一次，地图上有了回家的路。");
     if (Time>=2.83f) Captions->Notes=FString::Printf(TEXT("航图已收录    /    种子 %d      路线触发 %d 次"),Record.Seed,Record.Triggers);
     Cue(8.19f,TEXT("Keeper"),.71f);
