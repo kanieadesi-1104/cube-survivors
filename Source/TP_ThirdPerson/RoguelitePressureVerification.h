@@ -28,6 +28,8 @@ private:
         int32 Alive = 0, Flying = 0, Elite = 0, BossPhase = 0;
         int32 EnemyRounds = 0, PlayerRounds = 0, Reactions = 0, Telegraphs = 0, Points = 0;
         int32 DrawCalls = 0, Primitives = 0;
+        int32 MovingSteps = 0, ImpactSteps = 0;
+        double TravelCm = 0;
         int32 Actors = 0, Starts = 0, Releases = 0;
         int32 LiveActors = -1, StaleSlots = -1, Effects = -1, Bolts = -1, IdleEffects = -1;
         double WorkingSet = -1, Simulation = 0;
@@ -51,7 +53,7 @@ private:
     bool bLow = false;
     double LastMemoryAt = -1, WorkingSet = -1;
     double LastCapture = 0;
-    bool bCapture = false;
+    bool bCapture = false, bCrossfire = false;
     bool bEntered = false, bConfigured = false, bMeasuring = false, bDone = false;
     void SetUpFloor(ARogueliteDungeon& Dungeon, ARoguelitePlayerCharacter& Player);
     void Enter(ARogueliteDungeon& Dungeon, ARoguelitePlayerCharacter& Player);

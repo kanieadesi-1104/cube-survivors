@@ -2,13 +2,29 @@
 #include "RoguelitePresentation.h"
 #include "Engine/World.h"
 
-ARoguelitePresentation* URogueliteEffectPool::Take(int32 Layout)
+ARoguelitePresentation* URogueliteEffectPool::Take(int32 Layout,float Radius)
 {
     if (bClosing || Layout < 2 || Layout >= int32(UE_ARRAY_COUNT(Idle))) return nullptr;
 #if !UE_BUILD_SHIPPING
-    if (Layout == 2) ++Traces; else ++Impacts;
+    if (Layout == 2) ++Traces;
+    else if (Layout==RogueEffects::RingSegments) ++Rings;
+    else ++Impacts;
 #endif
     auto& Free = Idle[Layout];
+    // An exact radius retains every relative transform. Inspect a small
+    // tail only, keeping lookup bounded when many volleys expire together.
+    if (Layout==RogueEffects::RingSegments)
+    {
+        for (int32 I=Free.Num()-1; I>=FMath::Max(0,Free.Num()-12); --I)
+        {
+            auto* Entry=Free[I].Get();
+            if (Entry && Entry->RingRadius==Radius)
+            {
+                if (I!=Free.Num()-1) Free.Swap(I,Free.Num()-1);
+                break;
+            }
+        }
+    }
     while (!Free.IsEmpty())
     {
         auto* Effect = Free.Pop(EAllowShrinking::No).Get();
@@ -20,7 +36,13 @@ ARoguelitePresentation* URogueliteEffectPool::Take(int32 Layout)
             continue;
         }
 #if !UE_BUILD_SHIPPING
-        if (Layout == 2) ++TraceReuse; else ++ImpactReuse;
+        if (Layout==2) ++TraceReuse;
+        else if (Layout==RogueEffects::RingSegments)
+        {
+            ++RingReuse;
+            if (Effect->RingRadius==Radius) ++ExactRadii;
+        }
+        else ++ImpactReuse;
 #endif
         // Cancel the old idle timeout before the same actor becomes visible.
         Effect->SetLifeSpan(0.f);
@@ -35,12 +57,13 @@ bool URogueliteEffectPool::Return(ARoguelitePresentation& Effect)
     if (bClosing || Layout < 2 || Layout >= int32(UE_ARRAY_COUNT(Idle)) || Effect.bIdle ||
         !GetWorld() || GetWorld()->bIsTearingDown || !Effect.LayoutIsIntact(Layout)) return false;
     auto& Free = Idle[Layout];
-    const int32 Limit = Layout == 2 ? 128 : Layout == 3 || Layout == 7 ? 48 : 12;
+    const int32 Limit = Layout==RogueEffects::RingSegments ? 192 :
+        Layout==2 ? 128 : Layout==3 || Layout==7 ? 144 : 12;
     if (Free.Num() >= Limit) return false;
     Effect.bIdle = true;
     Effect.SetActorTickEnabled(false);
     Effect.SetActorHiddenInGame(true);
-    Effect.SetLifeSpan(.25f);
+    Effect.SetLifeSpan(Layout==RogueEffects::RingSegments || Layout==7 || Layout==3 ? .85f : .25f);
     Free.Add(&Effect);
 #if !UE_BUILD_SHIPPING
     int32 NumIdle = 0;
@@ -84,6 +107,7 @@ void URogueliteEffectPool::Deinitialize()
 void URogueliteEffectPool::StartSample()
 {
     Traces = TraceReuse = Impacts = ImpactReuse = PeakIdle = 0;
+    Rings = RingReuse = ExactRadii = 0;
     for (const auto& Bin : Idle) PeakIdle += Bin.Num();
 }
 
@@ -91,5 +115,7 @@ void URogueliteEffectPool::LogSample(const FString& Scene) const
 {
     UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT EFFECT_POOL scene=%s traces=%d trace_reuse=%d impacts=%d impact_reuse=%d peak_idle=%d"),
         *Scene,Traces,TraceReuse,Impacts,ImpactReuse,PeakIdle);
+    UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT RING_POOL scene=%s rings=%d reused=%d same_radius=%d"),
+        *Scene,Rings,RingReuse,ExactRadii);
 }
 #endif

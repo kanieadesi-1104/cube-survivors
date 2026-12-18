@@ -135,10 +135,13 @@ void ARoguelitePresentation::ActivateAreaBoundary()
 
 bool ARoguelitePresentation::LayoutIsIntact(int32 Layout) const
 {
-    if (ReusableLayout != Layout || Visuals.Num()!=Layout || Pieces.Num()!=2 || Materials.Num()!=2 ||
-        Palette.Num()!=2 || GetActorEnableCollision() || bTelegraph || bPulse || (Layout == 2) == bBurst) return false;
-    const int32 First = (Layout+2)/3;
-    for (int32 I=0; I<2; ++I)
+    const bool Ring=Layout==RogueEffects::RingSegments;
+    const int32 Groups=Ring?1:2;
+    if (ReusableLayout!=Layout || Visuals.Num()!=Layout || Pieces.Num()!=Groups || Materials.Num()!=Groups ||
+        Palette.Num()!=Groups || GetActorEnableCollision() || bTelegraph || bAreaBoundary || bAwaitRelease ||
+        bPulse!=Ring || bBurst!=(!Ring && Layout!=2)) return false;
+    const int32 First=Ring ? Layout : (Layout+2)/3;
+    for (int32 I=0; I<Groups; ++I)
     {
         const auto* Group = Pieces[I].Get();
         if (!IsValid(Group) || !Group->IsRegistered() || !Group->GetStaticMesh() ||
@@ -149,11 +152,11 @@ bool ARoguelitePresentation::LayoutIsIntact(int32 Layout) const
     return true;
 }
 
-ARoguelitePresentation* ARoguelitePresentation::AcquireEffect(UWorld* World, const FVector& Position, int32 Layout)
+ARoguelitePresentation* ARoguelitePresentation::AcquireEffect(UWorld* World, const FVector& Position, int32 Layout,float Radius)
 {
     if (!World || World->bIsTearingDown) return nullptr;
     if (auto* Pool = World->GetSubsystem<URogueliteEffectPool>())
-        if (auto* Effect = Pool->Take(Layout))
+        if (auto* Effect = Pool->Take(Layout,Radius))
         {
             Effect->Age = 0.f;
             Effect->RewriteIndex = 0;
@@ -577,12 +580,28 @@ void ARoguelitePresentation::SpawnWarning(UWorld* World, const FVector& Ground, 
 
 void ARoguelitePresentation::Pulse(UWorld* World, const FVector& Location, float Radius, const FLinearColor& Color, float Duration)
 {
-    ARoguelitePresentation* Effect = NewEffect(World, Location + FVector(0, 0, 2));
+    if (Duration<=0.f || !FMath::IsFinite(Radius)) return;
+    Radius=FMath::Clamp(Radius,10.f,1000.f);
+    auto* Effect=AcquireEffect(World,Location+FVector(0,0,2),RogueEffects::RingSegments,Radius);
     if (!Effect) return;
-    Effect->Lifetime = Duration;
-    Effect->bPulse = true;
-    Effect->AddArc(FMath::Clamp(Radius, 10.0f, 1000.0f), 0, 360, 3.0f, Color, 0);
-    Effect->SetActorScale3D(FVector(0.5f, 0.5f, 1));
+    Effect->Lifetime=Duration;
+    Effect->bPulse=true;
+    Effect->SetActorScale3D(FVector(.5,.5,1));
+    if (Effect->RewriteIndex!=INDEX_NONE && Effect->RingRadius==Radius)
+    {
+        // The arc is unchanged. Restore the material (including any old
+        // fade) before showing it, without resubmitting 48 transforms.
+        Effect->RewriteIndex=INDEX_NONE;
+        Effect->Palette[0]=Color;
+        Effect->Materials[0]->SetVectorParameterValue(TEXT("Tint"),Color);
+        Effect->Materials[0]->SetScalarParameterValue(TEXT("Opacity"),Color.A);
+        Effect->SetActorHiddenInGame(false);
+        Effect->SetActorTickEnabled(true);
+        return;
+    }
+    Effect->RingRadius=Radius;
+    Effect->AddArc(Radius,0,360,3.f,Color,0);
+    Effect->FinishRewrite();
 }
 
 void ARoguelitePresentation::Tick(float DeltaSeconds)

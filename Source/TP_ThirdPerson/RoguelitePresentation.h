@@ -64,7 +64,8 @@ private:
     bool bAreaBoundary = false;
     TWeakObjectPtr<AActor> WarningSource;
     friend class URogueliteEffectPool;
-    static ARoguelitePresentation* AcquireEffect(UWorld* World, const FVector& Position, int32 Layout);
+    static ARoguelitePresentation* AcquireEffect(UWorld* World, const FVector& Position, int32 Layout,float Radius=0);
+    float RingRadius = 0;
     bool LayoutIsIntact(int32 Layout) const;
     void FinishRewrite();
     bool bIdle = false;

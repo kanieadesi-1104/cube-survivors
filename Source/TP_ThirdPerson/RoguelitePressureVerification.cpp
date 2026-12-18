@@ -150,6 +150,7 @@ void ARoguelitePressureVerification::BeginPlay()
     Scene = TEXT("normal");
     FParse::Value(FCommandLine::Get(), TEXT("pressurescene="), Scene);
     Scene.ToLowerInline();
+    bCrossfire=Scene==TEXT("stress") && FParse::Param(FCommandLine::Get(), TEXT("pressurecrossfire"));
     if (Scene != TEXT("normal") && Scene != TEXT("elite") && Scene != TEXT("final") && Scene != TEXT("stress"))
     { Finish(TEXT("UnknownScene")); return; }
     FParse::Value(FCommandLine::Get(), TEXT("pressureseconds="), Duration);
@@ -508,6 +509,15 @@ void ARoguelitePressureVerification::Sustain(ARoguelitePlayerCharacter& Player, 
             const float Yaw = Pattern.FRandRange(-53,53);
             Round.Direction = FRotator(Pattern.FRandRange(-1.6f, 5.5f), Yaw, 0).Vector();
             Round.Position = Eye + Round.Direction * 76 + FVector(0,0,34);
+            if (bCrossfire)
+            {
+                // Diagnostic companion to the muzzle pressure sample. Fire across
+                // the room at head height so a packed melee at the player cannot
+                // swallow a whole volley without a single visible tracer.
+                const double Lane=FMath::Clamp(Yaw/53.,-1.,1.);
+                Round.Position=Center+FVector(975,1000.*Lane,235.+60.*Lane);
+                Round.Direction=(Eye+FVector(0,-270.*Lane,10)-Round.Position).GetSafeNormal();
+            }
             Round.Travel = 0;
             ++PlayerSpawned;
         };
@@ -517,6 +527,12 @@ void ARoguelitePressureVerification::Sustain(ARoguelitePlayerCharacter& Player, 
         Combat.RoundTravel = Round.Travel;
         Combat.bRoundFlying = true;
         Player.TickControlRound(Dt);
+        // Count actual movement before replenishing an ended round. Include
+        // the last partial sweep and identify zero-length impacts honestly.
+        const double Advanced=FVector::Dist(Combat.RoundPosition,Round.Position);
+        Frame.TravelCm+=Advanced;
+        if (!Combat.RoundPosition.Equals(Round.Position,1.)) ++Frame.MovingSteps;
+        if (!Combat.bRoundFlying) ++Frame.ImpactSteps;
         if (Combat.bRoundFlying) { Round.Position = Combat.RoundPosition; Round.Travel = Combat.RoundTravel; }
         else Launch();
         ++Frame.PlayerRounds;
@@ -627,6 +643,8 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
     const int32 Reactions = Player ? Player->Combat.Reactions - FirstReactions : 0;
     const int32 Count = Samples.Num();
     int32 Over16 = 0, Over33 = 0, Hitches = 0, Full = 0, Warn = 0, Peak = 0, OverBudget = 0;
+    int32 MovingSteps=0, ImpactSteps=0, FullFlight=0;
+    double TravelCm=0;
     FString Csv = TEXT("elapsed_s,wall_ms,game_ms,render_ms,gpu_ms,rhi_ms,local_mib,budget_mib,textures_mib,demoted_mib,alive,flyers,elites,boss_phase,enemy_rounds,player_rounds,injected_reactions,warnings,points,draw_calls,primitives,actors,working_mib,combat_elapsed_s,starts,releases,live_actors,stale_slots,active_effects,active_bolts,idle_effects\n");
     for (const auto& F : Samples)
     {
@@ -634,6 +652,10 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
         if (F.Wall > 1000. / 30.) ++Over33;
         if (F.Wall > 50.) ++Hitches;
         if (F.Telegraphs > 0) ++Warn;
+        MovingSteps+=F.MovingSteps;
+        ImpactSteps+=F.ImpactSteps;
+        TravelCm+=F.TravelCm;
+        if (F.MovingSteps==RoguePressure::FriendlyCount) ++FullFlight;
         if (F.Points > 5) ++OverBudget;
         Peak = FMath::Max(Peak, F.Points);
         if (F.Alive == 12 && F.Flying == 2 && F.EnemyRounds >= 72 && F.PlayerRounds >= 8 && F.Reactions == 3)
@@ -719,6 +741,11 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
         *Scene, Reason.IsEmpty() ? TEXT("captured") : TEXT("failed"), Reason.IsEmpty() ? TEXT("None") : *Reason,
         Count, Elapsed, Elapsed > 0. ? Count / Elapsed : 0., Over16, Over33, Hitches, GPU, Memory, Warn, Peak,
         OverBudget, Shots, Reactions, Full, EnemySpawned, PlayerSpawned);
+    if (Scene==TEXT("stress"))
+    {
+        UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT FLIGHT scene=%s crossfire=%d steps=%d moving=%d ended=%d volleys=%d distance_cm=%.1f"),
+            *Scene,int32(bCrossfire),Count*RoguePressure::FriendlyCount,MovingSteps,ImpactSteps,FullFlight,TravelCm);
+    }
     FPlatformMisc::RequestExitWithStatus(false, Reason.IsEmpty() ? 0 : 1);
 }
 #endif

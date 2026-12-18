@@ -8,6 +8,7 @@ param(
     [int]$Seed = 441,
     [ValidateRange(-1,15)][int]$Adapter = -1,
     [switch]$Capture,
+    [switch]$Crossfire,
     [switch]$LowQuality,
     [Alias('PressurePalette')][ValidateRange(0,2)][int]$Palette,
     [Alias('PressureLowFlash')][switch]$LowFlash,
@@ -152,7 +153,7 @@ function Read-PressureTelemetry([string[]]$Lines) {
         } elseif ($line -match 'LogMaterial: Warning: Material .* missing usage flag ') {
             $missingUsage += ($line -split 'LogMaterial: Warning: ',2)[-1]
         }
-        if ($line -match 'PRESSURE_AUDIT (START|READY|CAPTURE|SETTINGS|IMAGE|WINDOW|STAT|EFFECT_POOL|COMPLETE) ') {
+        if ($line -match 'PRESSURE_AUDIT (START|READY|CAPTURE|SETTINGS|IMAGE|WINDOW|STAT|EFFECT_POOL|RING_POOL|FLIGHT|COMPLETE) ') {
             $marker = $Matches[1]
             $values = Read-PressureFields $line
             switch ($marker) {
@@ -241,6 +242,21 @@ function Read-PressureTelemetry([string[]]$Lines) {
             } else { $null }
             PeakIdle=$sample.peak_idle
         }
+    }
+    if ($null -ne $pool -and $markers.Contains('RING_POOL')) {
+        $rings = $markers.RING_POOL
+        $consistent = $rings.scene -eq $markers.CAPTURE.scene
+        foreach ($key in 'rings','reused','same_radius') {
+            if (!$rings.Contains($key) -or $rings[$key] -isnot [long] -or $rings[$key] -lt 0) { $consistent = $false }
+        }
+        $consistent = $consistent -and $rings.rings -ge $rings.reused -and $rings.reused -ge $rings.same_radius
+        $pool.Valid = $pool.Valid -and $consistent
+        $pool.Rings = $rings.rings
+        $pool.RingReuses = $rings.reused
+        $pool.RingSameRadius = $rings.same_radius
+        $pool.RingReusePercent = if ($consistent -and $rings.rings) {
+            [Math]::Round(100.0*$rings.reused/$rings.rings,2)
+        } else { $null }
     }
     return [ordered]@{
         Markers=$markers
@@ -332,6 +348,7 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     )
     if ($Adapter -ge 0) { $arguments += "-graphicsadapter=$Adapter" }
     if ($Capture) { $arguments += '-pressurecapture' }
+    if ($Crossfire -and $name -eq 'stress') { $arguments += '-pressurecrossfire' }
     if ($renderPlan.Signals.Contains('palette')) { $arguments += "-pressurepalette=$Palette" }
     if ($LowFlash) { $arguments += '-pressurelowflash' }
     if ($RenderProfile -eq 'Low') { $arguments += '-pressurelow' }
@@ -371,7 +388,34 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     $renderCheck = Test-PressureRenderPlan $renderPlan $markers
     if (!$renderCheck.Valid) { Write-Warning ($renderCheck.Differences -join ', ') }
     $captured = $captured -and $renderCheck.Valid
-    if ($name -eq 'stress') { $captured = $captured -and $result.full_pressure -eq $frames }
+    $flight = $null
+    if ($name -eq 'stress') {
+        $captured = $captured -and $result.full_pressure -eq $frames
+        $sample = $markers.FLIGHT
+        if ($null -ne $sample) {
+            $ok = $sample.scene -eq 'stress' -and $sample.steps -eq 8*$frames -and $sample.steps -gt 0 -and
+                $sample.crossfire -eq [int]$Crossfire.IsPresent -and $sample.distance_cm -ge 0
+            foreach ($key in 'moving','ended','volleys','steps','crossfire') {
+                if ($sample[$key] -isnot [long] -or $sample[$key] -lt 0 -or $sample[$key] -gt $sample.steps) { $ok=$false }
+            }
+            $ok = $ok -and 8*$sample.volleys -le $sample.moving
+            $flight = [ordered]@{
+                Valid=[bool]$ok
+                Crossfire=$Crossfire.IsPresent
+                Steps=$sample.steps
+                MovingSteps=$sample.moving
+                MovingPercent=if ($ok) { [Math]::Round(100.0*$sample.moving/$sample.steps,2) } else { $null }
+                Ended=$sample.ended
+                AllEightMovedFrames=$sample.volleys
+                DistanceCm=$sample.distance_cm
+            }
+            Write-Host ("    movingSteps={0}/{1} allEightMoved={2}/{3}" -f $sample.moving,$sample.steps,$sample.volleys,$frames)
+            $captured = $captured -and $ok
+        }
+        # The muzzle sample can legitimately impact at spawn. The companion
+        # crossfire sample needs actual travel from all eight within a frame.
+        if ($Crossfire) { $captured = $captured -and $flight.Valid -and $flight.AllEightMovedFrames -gt 0 }
+    }
     $images = @(Get-ChildItem -LiteralPath $folder -Filter "$name.*.png" -File | Select-Object -ExpandProperty FullName)
     $imageComplete = $null
     if ($Capture) {
@@ -395,6 +439,7 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
         RenderCheck=$renderCheck
         MaterialUsage=$telemetry.MaterialUsage
         EffectPool=$telemetry.EffectPool
+        FriendlyFlight=$flight
         HardwareCountersComplete=($captured -and $result.gpu_valid -ge .9*$frames -and $result.memory_valid -ge .9*$frames)
         FrameCount=$frames
         TimedOut=$timedOut
@@ -419,6 +464,9 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     }
     if ($null -ne $entry.EffectPool) {
         $pool = $entry.EffectPool
+        if ($pool.Contains('Rings')) {
+            Write-Host ("    ringsReused={0}/{1} sameRadius={2}" -f $pool.RingReuses, $pool.Rings, $pool.RingSameRadius)
+        }
         if (!$pool.Valid) { Write-Warning "Inconsistent transient effect counters for $name." }
         else {
             Write-Host ("    tracersReused={0}/{1} impactsReused={2}/{3} peakIdle={4}" -f $pool.TraceReuses, $pool.Traces, $pool.ImpactReuses, $pool.Impacts, $pool.PeakIdle)
