@@ -11,6 +11,7 @@
 | 两种飞敌的六个网格部件 | [BuildFliers.py](../SourceAssets/V7/BuildFliers.py)、[FlightMeshes.json](../SourceAssets/V7/FlightMeshes.json) | `Content/Roguelite/V7` |
 | 区域天幕材质 | [BuildRegionSkyMaterial.py](../Scripts/BuildRegionSkyMaterial.py)、[场景调色](../Source/TP_ThirdPerson/RogueliteRegionSky.cpp) | `Content/Roguelite/V7`。命令行加 `-skyonly` 可单独生成天幕 |
 | 标题字、职业、回路与遗物图标 | [SurveyStamps](../Source/TP_ThirdPerson/RogueliteSurveyStamps.h) | 项目内绘制，由 Slate 按视口缩放 |
+| Windows 启动图与程序图标 | [MakeWindowsBrand.ps1](../Scripts/MakeWindowsBrand.ps1) | 复用标题字笔画，程序绘制营地夜景、两位勘探者与定界楔。输出 `Content/Splash/Splash.bmp` 和 `Build/Windows/Application.ico`，加 `-Check` 可复核两份文件 |
 | 救援索、界轴、修桥与工作台 | [Finale](../Source/TP_ThirdPerson/RogueliteFinale.cpp)、[Homecoming](../Source/TP_ThirdPerson/RogueliteHomecoming.cpp) | 复用营地的实例材质，三维场景实时渲染 |
 | 营地与地区方块、材质 | [OutpostArt](../Source/TP_ThirdPerson/RogueliteOutpostArt.cpp)、[Regions](../Source/TP_ThirdPerson/RogueliteRegions.cpp)、[BuildOutpostMaterial.py](../Scripts/BuildOutpostMaterial.py) | `Content/Roguelite/Materials/M_OutpostVoxel.uasset` 读取每个实例的底色与发光色 |
 | 七种基础战斗音效 | [GenerateCombatAudio.py](../Scripts/GenerateCombatAudio.py)、[音频清单](../SourceAssets/CombatAudio/manifest.json) | `Content/Roguelite/Audio` |

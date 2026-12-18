@@ -17,5 +17,10 @@ Saved/
 *.user
 *.xcuserstate
 Build/
+!/Build/
+/Build/*
+!/Build/Windows/
+/Build/Windows/*
+!/Build/Windows/Application.ico
 __pycache__/
 *.py[cod]

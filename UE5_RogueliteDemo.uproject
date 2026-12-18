@@ -2,7 +2,7 @@
   "FileVersion": 3,
   "EngineAssociation": "5.8",
   "Category": "Games",
-  "Description": "A small third-person roguelite MVP built with Unreal Engine 5.8.",
+  "Description": "Cube Survivors · A third-person action roguelite about two explorers and three broken bridges.",
   "Modules": [
     {
       "Name": "TP_ThirdPerson",

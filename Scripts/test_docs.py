@@ -85,6 +85,19 @@ class DocumentTests(unittest.TestCase):
             self.assertTrue(expected <= self.changed(), file)
             path.write_bytes(data)
 
+    def test_windows_artwork_is_binary_and_delivery_uses_bundled_guides(self):
+        for name in ('Build/Windows/Application.ico', 'Content/Splash/Splash.bmp'):
+            path = self.root / name
+            data = path.read_bytes()
+            path.write_bytes(b'\x00\xff\n')
+            before = docs.fingerprint([name])
+            path.write_bytes(b'\x00\xff\r\n')
+            self.assertNotEqual(before, docs.fingerprint([name]))
+            self.assertTrue({'interface-feedback', 'delivery-verification'} <= self.changed())
+            path.write_bytes(data)
+        self.put('docs/play.md', 'revised edition')
+        self.assertEqual({'delivery-verification'}, self.changed())
+
     def test_capability_coverage_and_review(self):
         original = deepcopy(self.data)
         for key in ('checkedAt', 'commit', 'fingerprint'):

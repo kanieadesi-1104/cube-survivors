@@ -20,7 +20,8 @@ STATE = Path('docs/project-state.json')
 STATUS = Path('docs/status.md')
 LEGACY_ROOTS = ('Goal.md', 'CHANGELOG.md', '操作指南.md', 'THIRD_PARTY_ASSETS.md',
                 '.agents/ue-project-context.md', 'SourceAssets/CombatAudio/README.md', '已弃用')
-TEXT = {'.cpp', '.h', '.cs', '.ini', '.json', '.uproject', '.ps1', '.cmd', '.py'}
+TEXT = {'.cpp', '.h', '.cs', '.ini', '.json', '.uproject', '.ps1', '.cmd', '.py', '.md'}
+BINARY = {'.umap', '.uasset', '.ico', '.bmp'}
 KINDS = {'build': '编译', 'native': '原生测试', 'flow': '注入流程', 'input': '输入回归', 'play': '真人试玩'}
 RESULTS = {'verified': '通过', 'failed': '失败', 'pending': '待验证', 'blocked': '受阻'}
 
@@ -38,7 +39,7 @@ def input_files(patterns: list[str]) -> list[Path]:
         if not isinstance(pattern, str) or Path(pattern).anchor or '..' in Path(pattern).parts:
             raise ValueError(f'Invalid input pattern: {pattern}')
         matches = {p for p in ROOT.glob(pattern)
-                   if p.is_file() and p.suffix.lower() in TEXT | {'.umap', '.uasset'}}
+                   if p.is_file() and p.suffix.lower() in TEXT | BINARY}
         if not matches or any(not p.resolve().is_relative_to(ROOT) for p in matches):
             raise ValueError(f'Missing or invalid inputs: {pattern}')
         files.update(matches)
