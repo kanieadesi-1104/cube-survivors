@@ -153,6 +153,9 @@ void ARoguelitePressureVerification::BeginPlay()
     bCrossfire=Scene==TEXT("stress") && FParse::Param(FCommandLine::Get(), TEXT("pressurecrossfire"));
     if (Scene != TEXT("normal") && Scene != TEXT("elite") && Scene != TEXT("final") && Scene != TEXT("stress"))
     { Finish(TEXT("UnknownScene")); return; }
+    bSustainRoster=FParse::Param(FCommandLine::Get(),TEXT("pressuresustain"));
+    if (bSustainRoster && Scene!=TEXT("normal") && Scene!=TEXT("elite"))
+    { Finish(TEXT("UnsupportedSustainedScene")); return; }
     FParse::Value(FCommandLine::Get(), TEXT("pressureseconds="), Duration);
     FParse::Value(FCommandLine::Get(), TEXT("pressurewarmup="), Warmup);
     Duration = FMath::Clamp(Duration, 3.f, 300.f);
@@ -183,7 +186,7 @@ void ARoguelitePressureVerification::BeginPlay()
     RoguePressure::Override(TEXT("r.GPUStatsEnabled"), 1);
     Samples.Reserve(FMath::CeilToInt(Duration * 180));
     UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT START scene=%s kind=%s warmup=%.2f duration=%.2f gpu=\"%s\" driver=\"%s\" rhi=%s cpu=\"%s\" offscreen=%d"),
-        *Scene, Scene == TEXT("stress") ? TEXT("injected") : TEXT("scripted-room"), Warmup, Duration,
+        *Scene, Scene == TEXT("stress") ? TEXT("injected") : bSustainRoster ? TEXT("sustained-room") : TEXT("scripted-room"), Warmup, Duration,
         *GRHIAdapterName, *GRHIAdapterUserDriverVersion, GDynamicRHI->GetName(), *FPlatformMisc::GetCPUBrand(),
         int32(FParse::Param(FCommandLine::Get(), TEXT("RenderOffScreen"))));
 #endif
@@ -245,6 +248,24 @@ void ARoguelitePressureVerification::Tick(float DeltaSeconds)
         UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT READY scene=%s seed=%d floor=%d room=%d wave=%d alive=%d flying=%d elites=%d phase=%d"),
             *Scene, Mode->GetRunSeed(), Dungeon->FloorNumber, RoomId, Room.WaveNumber,
             Frame.Alive, Frame.Flying, Frame.Elite, Frame.BossPhase);
+    }
+    // An opt-in endurance sample. It uses the generated wave at full
+    // strength throughout. The ordinary scripted sample keeps natural HP.
+    if (bSustainRoster)
+    {
+        if (OriginalRoster.IsEmpty())
+        {
+            for (const auto& Weak : Room.Enemies)
+                if (Weak.IsValid() && Weak->IsAlive()) OriginalRoster.Add(Weak.Get());
+        }
+        for (const auto& Weak : OriginalRoster)
+        {
+            auto* Foe=Weak.Get();
+            if (!Foe || !Foe->IsAlive() || !Room.Enemies.ContainsByPredicate(
+                [Foe](const auto& Member) { return Member.Get()==Foe; }))
+            { Finish(TEXT("LostInitialFoe")); return; }
+            Foe->Health=Foe->MaxHealth=1000000.f;
+        }
     }
     Pilot(*Player, Room);
     if (bStress)
@@ -624,6 +645,7 @@ void ARoguelitePressureVerification::Sample(FSample& Frame, double Now)
     Frame.Textures = (GRHIGlobals.StreamingTextureMemorySizeInKB +
         GRHIGlobals.NonStreamingTextureMemorySizeInKB) / 1024.;
     Samples.Add(Frame);
+    if (bSustainRoster && !OriginalRoster.IsEmpty() && Frame.Alive>=OriginalRoster.Num()) ++RosterFrames;
 }
 
 void ARoguelitePressureVerification::Finish(const FString& Failure)
@@ -732,6 +754,7 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
         if (Count < 30 || Wall != Count || Elapsed < Duration) Reason = TEXT("ShortSample");
         else if (Game < Count * .9 || Render < Count * .9) Reason = TEXT("MissingFrameCounters");
         else if (Scene == TEXT("stress") && Full != Count) Reason = TEXT("PressureGap");
+        else if (bSustainRoster && RosterFrames!=Count) Reason = TEXT("RosterGap");
         else if (OverBudget) Reason = TEXT("BudgetExceeded");
         else if (Samples.Last().Releases <= 0) Reason = TEXT("NoEnemyReleases");
         else if (Shots <= 0) Reason = TEXT("PlayerNotAttacking");
@@ -741,6 +764,11 @@ void ARoguelitePressureVerification::Finish(const FString& Failure)
         *Scene, Reason.IsEmpty() ? TEXT("captured") : TEXT("failed"), Reason.IsEmpty() ? TEXT("None") : *Reason,
         Count, Elapsed, Elapsed > 0. ? Count / Elapsed : 0., Over16, Over33, Hitches, GPU, Memory, Warn, Peak,
         OverBudget, Shots, Reactions, Full, EnemySpawned, PlayerSpawned);
+    if (bSustainRoster)
+    {
+        UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT ROSTER scene=%s original=%d held_frames=%d"),
+            *Scene,OriginalRoster.Num(),RosterFrames);
+    }
     if (Scene==TEXT("stress"))
     {
         UE_LOG(LogTemp, Display, TEXT("PRESSURE_AUDIT FLIGHT scene=%s crossfire=%d steps=%d moving=%d ended=%d volleys=%d distance_cm=%.1f"),

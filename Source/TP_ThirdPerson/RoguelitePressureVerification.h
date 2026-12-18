@@ -53,7 +53,9 @@ private:
     bool bLow = false;
     double LastMemoryAt = -1, WorkingSet = -1;
     double LastCapture = 0;
-    bool bCapture = false, bCrossfire = false;
+    bool bCapture = false, bCrossfire = false, bSustainRoster = false;
+    TArray<TWeakObjectPtr<ARogueliteEnemy>> OriginalRoster;
+    int32 RosterFrames = 0;
     bool bEntered = false, bConfigured = false, bMeasuring = false, bDone = false;
     void SetUpFloor(ARogueliteDungeon& Dungeon, ARoguelitePlayerCharacter& Player);
     void Enter(ARogueliteDungeon& Dungeon, ARoguelitePlayerCharacter& Player);

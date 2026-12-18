@@ -52,6 +52,7 @@
 - `-WeaponInput` 让同一职业的三个武器家族分别完成实战命中。检查每个家族的输入、接收、命中、伤害和切回起手武器。
 - 加 `-WeaponTactics` 要求在轮换试射之后，两个副武器家族分别在至少两个房间命中八次以上，并记录短刃抓收招、长刀追移动目标，或冲锋枪近距离四连中、步枪远距离手瞄命中的实战样例。
 - `-Gunner -PrecisionInput` 在枪手完整操作流程中额外要求手动瞄准爆头、主动开始并完成强化换弹。可与前两项合用。比较 `EXPEDITION_COMBAT_FINAL` 和 `JOURNEY_INPUT ROUTE`，核对结局前与冷读记录的机会和使用次数。
+- `VerifyPressure.ps1 -Scene normal,elite -Warmup 5 -Seconds 16` 使用原敌人生命。若提前清场，样本失败。需要持续负载时在独立目录加 `-SustainRoster -Seconds 90`，逐帧核对开场阵容并补足敌人生命，日志为 `sustained-room`，仅用于持续渲染和调度。两者及终局采样都有脚本补足玩家生命。单列 `-Scene final` 检查机枢第一阶段，解楔后体验另跑完整输入。
 - `VerifyPressure.ps1 -Scene stress` 保留原来的近身发射样本。另开目录加 `-Crossfire` 复测对向弹道，检查全部八枚控制弹同帧产生有效位移。两者分别记录位移次数、终止次数、总距离和特效复用。位移发生在世界空间，镜头可见性仍需看图。对比优化前后要保持场景、时长、引擎设置、硬件与负载条件一致。
 
 做战术对照时，保留同一职业、种子、设备、帧率、分支和画面设置。先跑 `-Suite Input -JourneyInput -WeaponInput -Seed 441 -Detour -Fps 60`，再用同一程序加 `-WeaponTactics` 启动。两次各用新档，第一轮包含三家族试射。用 [CompareWeapons.py](../Scripts/CompareWeapons.py) 的 `compare` 命令依次传入两份 JSON 报告和新输出路径。脚本核对程序哈希、日志、路线、进阶、三楔和终局，并列出每间房战术轮减对照轮的时间、受伤、直接伤害、技能、次级伤害、换弹与打断等差值。单次自动对照无法代表玩家收益或平衡性。

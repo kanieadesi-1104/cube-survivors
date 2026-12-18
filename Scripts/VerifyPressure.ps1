@@ -9,6 +9,7 @@ param(
     [ValidateRange(-1,15)][int]$Adapter = -1,
     [switch]$Capture,
     [switch]$Crossfire,
+    [switch]$SustainRoster,
     [switch]$LowQuality,
     [Alias('PressurePalette')][ValidateRange(0,2)][int]$Palette,
     [Alias('PressureLowFlash')][switch]$LowFlash,
@@ -98,6 +99,9 @@ if ($LowQuality) {
     if ($RenderProfile -notin 'Low','Project') { throw '-LowQuality conflicts with the selected render preset.' }
     $RenderProfile = 'Low'
 }
+if ($SustainRoster -and ($Scene -contains 'stress' -or $Scene -contains 'final' -or $Crossfire)) {
+    throw 'SustainRoster requires normal and/or elite. Natural samples do not use this option.'
+}
 $renderPlan = Get-PressureRenderPlan $RenderProfile
 $renderPlan['Signals'] = [ordered]@{}
 if ($PSBoundParameters.ContainsKey('Palette')) { $renderPlan.Signals['palette'] = $Palette }
@@ -153,7 +157,7 @@ function Read-PressureTelemetry([string[]]$Lines) {
         } elseif ($line -match 'LogMaterial: Warning: Material .* missing usage flag ') {
             $missingUsage += ($line -split 'LogMaterial: Warning: ',2)[-1]
         }
-        if ($line -match 'PRESSURE_AUDIT (START|READY|CAPTURE|SETTINGS|IMAGE|WINDOW|STAT|EFFECT_POOL|RING_POOL|FLIGHT|COMPLETE) ') {
+        if ($line -match 'PRESSURE_AUDIT (START|READY|CAPTURE|SETTINGS|IMAGE|WINDOW|STAT|EFFECT_POOL|RING_POOL|FLIGHT|ROSTER|COMPLETE) ') {
             $marker = $Matches[1]
             $values = Read-PressureFields $line
             switch ($marker) {
@@ -349,6 +353,7 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
     if ($Adapter -ge 0) { $arguments += "-graphicsadapter=$Adapter" }
     if ($Capture) { $arguments += '-pressurecapture' }
     if ($Crossfire -and $name -eq 'stress') { $arguments += '-pressurecrossfire' }
+    if ($SustainRoster) { $arguments += '-pressuresustain' }
     if ($renderPlan.Signals.Contains('palette')) { $arguments += "-pressurepalette=$Palette" }
     if ($LowFlash) { $arguments += '-pressurelowflash' }
     if ($RenderProfile -eq 'Low') { $arguments += '-pressurelow' }
@@ -377,8 +382,12 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
         'final'  { $ready.floor -eq 4 -and $ready.room -eq 0 -and $ready.phase -eq 1 }
         'stress' { $ready.floor -eq 3 -and $ready.room -eq 3 -and $ready.alive -eq 12 -and $ready.flying -eq 2 }
     }
-    $kind = if ($name -eq 'stress') { 'injected' } else { 'scripted-room' }
+    $kind = if ($name -eq 'stress') { 'injected' } elseif ($SustainRoster) { 'sustained-room' } else { 'scripted-room' }
     $representative = $roomMatches -and $roster -and $markers.START.kind -eq $kind
+    if ($SustainRoster) {
+        $representative = $representative -and $markers.ROSTER.scene -eq $name -and
+            $markers.ROSTER.original -eq $ready.alive -and $markers.ROSTER.held_frames -eq $frames
+    }
     $captured = !$timedOut -and $process.ExitCode -eq 0 -and !$problems.Count -and $result.status -eq 'captured' -and
         $representative -and $result.scene -eq $name -and $frames -ge 30 -and $frames -eq $result.frames -and $metrics.wall_ms.valid -eq $frames -and
         $markers.CAPTURE.width -eq 1920 -and $markers.CAPTURE.height -eq 1080 -and
@@ -436,6 +445,7 @@ foreach ($item in ($Scene | Select-Object -Unique)) {
         Scene=$name
         Captured=[bool]$captured
         VerifiedRoster=[bool]$representative
+        Sustained=[bool]$SustainRoster
         RenderCheck=$renderCheck
         MaterialUsage=$telemetry.MaterialUsage
         EffectPool=$telemetry.EffectPool
