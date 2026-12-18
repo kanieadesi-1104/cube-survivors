@@ -36,6 +36,16 @@ int32 ARoguelitePlayerCharacter::MissingWeapon(int32 Preferred) const
     return -1;
 }
 
+bool ARoguelitePlayerCharacter::CanOfferCircuit(int32 Id) const
+{
+    if (Id < 0 || Id >= 18 || GetCircuitRank(Id) >= 2) return false;
+    if ((Id == 1 || Id == 2) && !GetCircuitRank(0)) return false;
+    if (Id == 6 && !GetCircuitRank(4)) return false;
+    if ((Id == 3 || Id == 10) && Combat.Skill != 0) return false;
+    if (Id == 11 && (UnlockedWeapons & (UnlockedWeapons - 1)) == 0) return false;
+    return true;
+}
+
 FRogueliteOffer ARoguelitePlayerCharacter::QuoteChest(int32 Tier, int32 Seed, int32 Floor, int32 Room, bool bBoss, bool bElite) const
 {
     FRogueliteOffer Offer;
@@ -103,15 +113,7 @@ FRogueliteOffer ARoguelitePlayerCharacter::QuoteChest(int32 Tier, int32 Seed, in
     TArray<int32> Pool;
     for (int32 Id = 0; Id < 18; ++Id) Pool.Add(Id);
     for (int32 I = Pool.Num() - 1; I > 0; --I) Pool.Swap(I, Random.RandRange(0, I));
-    Pool.RemoveAll([this](int32 Id)
-    {
-        if (GetCircuitRank(Id) >= 2) return true;
-        if ((Id == 1 || Id == 2) && !GetCircuitRank(0)) return true;
-        if (Id == 6 && !GetCircuitRank(4)) return true;
-        if ((Id == 3 || Id == 10) && Combat.Skill != 0) return true;
-        if (Id == 11 && (UnlockedWeapons & (UnlockedWeapons - 1)) == 0) return true;
-        return false;
-    });
+    Pool.RemoveAll([this](int32 Id) { return !CanOfferCircuit(Id); });
     const bool bFull = Combat.Board.Find(-1) == -1;
     const bool bUpgradeable = Pool.ContainsByPredicate([this](int32 Id){ return GetCircuitRank(Id) == 1; });
     const int32 Count = bBoss ? 2 : 3;
@@ -224,7 +226,7 @@ void ARoguelitePlayerCharacter::ClearRouteActions()
 {
     ReadyUntil = SpeedUntil = FollowUntil = RefundFlashUntil = -1;
     CurrentThrustBonus = 0;
-    bDiscountDash = bEnhancedReload = false;
+    bDiscountDash = bEnhancedReload = bSpeedCounted = false;
     DirectBladeTargets.Reset();
     StabTarget.Reset();
     StabContacts = 0;
@@ -247,9 +249,22 @@ void ARoguelitePlayerCharacter::ResetFloorRewards()
 void ARoguelitePlayerCharacter::RecordRouteTrigger()
 {
     ++RouteTriggers;
-    if (Route != ERogueRoute::None)
-        RogueJourney::Complete(this, ERogueLesson(uint8(ERogueLesson::Sweep) + uint8(Route) - 1));
+    // One qualifying attack is an opportunity even if it refreshes an
+    // existing window. Only Sweep's lesson ends on that first action.
+    if (Route == ERogueRoute::Sweep) RogueJourney::Complete(this, ERogueLesson::Sweep);
     UE_LOG(LogTemp, Display, TEXT("ROUTE_TRIGGER route=%d rank=%d count=%d attack=%d"), int32(Route), Advance, RouteTriggers, AttackSequence);
+}
+
+void ARoguelitePlayerCharacter::RecordRouteUse()
+{
+    if (Route == ERogueRoute::None || RouteUses >= RouteTriggers) return;
+    ++RouteUses;
+    if (RouteUses == RouteTriggers) bPartialRouteUses = false;
+    if (Route != ERogueRoute::Sweep)
+        RogueJourney::Complete(this, ERogueLesson(uint8(ERogueLesson::Sweep) + uint8(Route) - 1));
+    UE_LOG(LogTemp, Display, TEXT("ROUTE_USE route=%d rank=%d count=%d opportunities=%d attack=%d partial=%d"),
+        int32(Route), Advance, RouteUses, RouteTriggers, AttackSequence, bPartialRouteUses);
+    RogueExpedition::RouteUsed(this);
 }
 
 void ARoguelitePlayerCharacter::CreditCombatTrial(int32 Id)
@@ -316,10 +331,15 @@ void ARoguelitePlayerCharacter::OnSwingFinished()
         RefundFlashUntil = GetWorld()->GetTimeSeconds() + .85f;
         RogueExpedition::Sound(this, TEXT("Stamina"), GetActorLocation());
     }
-    else RefundFlashUntil = -1;
+    else
+    {
+        RefundFlashUntil = -1;
+        if (Combat.FeedbackUntil <= CombatTime()) SetCombatFeedback(TEXT("横扫 · 体力已满"), .58f);
+    }
     for (const auto& Hit : DirectBladeTargets)
         if (Hit.IsValid() && Row->Slow > 0) Hit->ApplyRouteSlow(Row->Slow, Row->SlowTime);
     RecordRouteTrigger();
+    if (LastRefund > 0.f) RecordRouteUse();
 }
 
 void ARoguelitePlayerCharacter::OnDirectShot(ARogueliteEnemy* Enemy, bool Headshot, float Distance)
@@ -348,6 +368,7 @@ void ARoguelitePlayerCharacter::OnDirectShot(ARogueliteEnemy* Enemy, bool Headsh
     if (NearShotTimes.Num() < Row->Hits) return;
     NearShotTimes.Reset();
     SpeedUntil = Now + Row->Duration;
+    bSpeedCounted = false;
     RouteCooldownUntil = Now + Row->Cooldown;
     if (GetVelocity().SizeSquared2D() > 100.f) CreditCombatTrial(4);
     if (Row->Slow > 0) Enemy->ApplyRouteSlow(Row->Slow, Row->SlowTime);
@@ -405,20 +426,22 @@ FString ARoguelitePlayerCharacter::GetRouteReadout() const
     const auto* Base = FindRouteRow(Route, 0);
     if (!Base) return TEXT("路线未选 · 银箱或金箱可选择");
     const auto* Row = FindRouteRow(Route, Advance);
-    return FString::Printf(TEXT("%s · %s　%s　触发 %d 次%s"), *Base->Title, Advance && Row ? *Row->Title : TEXT("入门"),
-        *Base->Weapons, RouteTriggers, ActiveRoute() ? TEXT("") : TEXT(" · 当前武器未启用"));
+    return FString::Printf(TEXT("%s · %s　%s%s"), *Base->Title, Advance && Row ? *Row->Title : TEXT("入门"),
+        *Base->Weapons, ActiveRoute() ? TEXT("") : TEXT(" · 当前武器未启用"));
 }
 
 FString ARoguelitePlayerCharacter::GetRouteFeedback() const
 {
-    const float Now = GetWorld()->GetTimeSeconds();
-    if (RefundFlashUntil > Now) return FString::Printf(TEXT("横扫收招　体力 +%.0f"), LastRefund);
-    if (ReadyUntil > Now && Route == ERogueRoute::Stab) return FString::Printf(TEXT("下次闪避 %.0f　%.1f 秒"), GetRouteDashCost(), ReadyUntil-Now);
+    const float Now = CombatTime();
+    if (RefundFlashUntil > Now)
+        return TEXT("横扫收招　体力 +") + RogueJourney::ResourceText(LastRefund);
+    if (ReadyUntil > Now && Route == ERogueRoute::Stab) return FString::Printf(TEXT("连刺　闪避耗 %.0f　%.1f 秒"), GetRouteDashCost(), ReadyUntil-Now);
     if (FollowUntil > Now) return FString::Printf(TEXT("追击　下一刺 +0.20 米　%.1f 秒"), FollowUntil-Now);
     if (const float Seconds = GetPrecisionReadySeconds(); Seconds > 0.f)
         return FString::Printf(TEXT("精准　可快速换弹　%.1f 秒"), Seconds);
     if (IsEnhancedReload()) return TEXT("精准 · 加速换弹中");
-    if (SpeedUntil > Now) return FString::Printf(TEXT("游击　地面移速 +15%%　%.1f 秒"), SpeedUntil-Now);
+    if (SpeedUntil > Now)
+        return FString::Printf(TEXT("游击　%s +15%%　%.1f 秒"), bSpeedCounted ? TEXT("地面移速") : TEXT("移动换位"), SpeedUntil-Now);
     return FString();
 }
 

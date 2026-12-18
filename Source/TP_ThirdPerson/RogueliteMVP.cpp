@@ -251,7 +251,8 @@ void ARoguelitePlayerCharacter::SetRole(ERogueliteRole NewRole)
 	TrialBackup.Reset();
 	RewardRevision = 0;
 	Route = ERogueRoute::None;
-	Advance = RouteTriggers = ReloadCount = GoldCollected = GoldSpent = 0;
+	Advance = RouteTriggers = RouteUses = ReloadCount = GoldCollected = GoldSpent = 0;
+	bPartialRouteUses = false;
 	StaminaSpent = 0;
 	ResetFloorRewards();
 	MaxHealth = Health = RogueV8::UseReferenceStats() ? 6.f : 10.f;

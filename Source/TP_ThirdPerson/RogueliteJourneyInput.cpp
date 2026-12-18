@@ -28,7 +28,9 @@ namespace RogueJourneyProof
         const auto& Run = Profile.History[0];
         return Probe.Record.IsValid() && Run.Id == Probe.Record && Run.Setup.Role == int32(Probe.bGunner) &&
             Run.Setup.Challenge == EExpeditionChallenge::Campaign && Run.Setup.Depth == 0 &&
-            Run.Floor == 4 && Run.Kills == Probe.Kills && !Run.Outcome.IsEmpty() && Run.Retries == 0;
+            Run.Floor == 4 && Run.Kills == Probe.Kills && !Run.Outcome.IsEmpty() && Run.Retries == 0 &&
+            !Probe.RouteUsage.IsEmpty() && Probe.Opportunities == Run.Triggers && Probe.Uses >= 0 &&
+            Probe.Uses <= Probe.Opportunities && Run.Build.Contains(Probe.RouteUsage);
     }
 
     static bool FullCampaign()
@@ -107,7 +109,25 @@ void ARogueliteDungeonVerification::JourneyEndCombat()
     Probe.Kills = Mode->GetKillCount();
     Probe.Attacks = Player->GetAcceptedAttackCount();
     Probe.Bosses = InputBosses;
+    Probe.RouteUsage = Player->GetRouteUsageReadout();
+    Probe.Opportunities = Player->GetRouteTriggers();
+    Probe.Uses = Player->GetRouteUses();
     const bool Abilities = AbilityInput.bEnabled && ReportAbilityInput();
+    if (Probe.Weapons.Required() || (Probe.Weapons.bEnabled && Probe.Weapons.Primary != Player->GetWeaponIndex()))
+    {
+        UE_LOG(LogTemp, Error, TEXT("WEAPON_INPUT FAIL device=%s mask=%d current=%d cycles=%d"),
+            Probe.Device(), Probe.Weapons.Mask, Player->GetWeaponIndex(), Probe.Cycles-Probe.Weapons.CycleStart);
+        JourneyFail(TEXT("incomplete-weapon-evidence"));
+        return;
+    }
+    if (Probe.Precision.Required())
+    {
+        UE_LOG(LogTemp, Error, TEXT("PRECISION_INPUT FAIL device=%s attempts=%d shots=%d interrupts=%d triggers=%d uses=%d"),
+            Probe.Device(), Probe.Precision.Attempts, Probe.Precision.Shots, Probe.Precision.Interrupts,
+            Player->GetRouteTriggers(), Player->GetRouteUses());
+        JourneyFail(TEXT("incomplete-manual-precision-reload"));
+        return;
+    }
     if (!Abilities || !Mode->DidWin() || LastInputLockedWedges != 3 || InputBosses != 3 ||
         !Session || Session->bSaveFailed || Session->IsRecording() || !RogueJourneyProof::RecordedWin(Session->Profile, Probe))
     {
@@ -182,9 +202,16 @@ void ARogueliteDungeonVerification::JourneyTick(double Now, float DeltaSeconds)
             JourneyFail(TEXT("camp-return-or-cold-profile"));
             return;
         }
+        UE_LOG(LogTemp, Display, TEXT("JOURNEY_INPUT ROUTE archived=1 cold_read=1 device=%s opportunities=%d uses=%d text=%s"),
+            Probe.Device(), Probe.Opportunities, Probe.Uses, *Probe.RouteUsage);
         UE_LOG(LogTemp, Display, TEXT("JOURNEY_INPUT RETURN new_world=1 clean_camp=1 cold_read=1 history=%d depth=%d wins=%d record=%s"),
             Cold.History.Num(), Cold.MaxDepth, Cold.Wins, *Probe.Record.ToString());
         JourneyFinish(nullptr);
+        return;
+    }
+    if (Probe.Step == Step::FirstRun && Probe.Precision.bEnabled && !Probe.bGunner)
+    {
+        JourneyFail(TEXT("precisioninput-requires-gunner"));
         return;
     }
     if (Probe.Step == Step::FirstRun && (!RogueJourneyProof::FullCampaign() || Session->Profile.bIntroduced ||

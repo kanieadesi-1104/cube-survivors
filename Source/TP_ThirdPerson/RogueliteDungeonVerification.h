@@ -54,6 +54,10 @@ private:
     void JourneyAdvance(FRogueJourneyInput::EStep Next, double Delay = .12);
     bool JourneyChoice(double Now);
     bool JourneyBranch(double Now);
+    bool TryWeaponInput();
+    void ObservePrecisionInput();
+    bool TryPrecisionInput(ARogueliteEnemy& Target, float Distance, bool bAvoiding);
+    void RetryPrecisionInput(const TCHAR* Reason);
     FRogueJourneyInput JourneyInput;
     bool WalkTo(const FVector& Destination, float Radius = 70, float CornerRadius = 65);
     void Combat();

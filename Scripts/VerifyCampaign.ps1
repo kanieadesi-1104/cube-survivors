@@ -19,6 +19,8 @@ param(
     [switch]$EventAudit,
     [switch]$Detour,
     [switch]$BranchInput,
+    [switch]$PrecisionInput,
+    [switch]$WeaponInput,
     [switch]$Rendered,
     [ValidateRange(0,240)][int]$Fps = 0,
     [string]$Report = 'CampaignV3',
@@ -43,6 +45,10 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
 $role = if ($Gunner) { 'Gunner' } else { 'Sword' }
 $display = if ($Rendered) { 'Rendered' } else { 'Headless' }
 if ($PadInput) { $JourneyInput = $true }
+if ($WeaponInput -and !$JourneyInput) { throw 'WeaponInput requires JourneyInput or PadInput.' }
+if ($PrecisionInput -and (!$Gunner -or !$JourneyInput)) {
+    throw 'PrecisionInput requires Gunner and JourneyInput or PadInput for the full campaign.'
+}
 if ($BranchInput -and (!$JourneyInput -or $Seed -ne 441)) {
     throw 'BranchInput exercises the seed 441 archive and service route with JourneyInput or PadInput.'
 }
@@ -66,6 +72,8 @@ if ($FullInput) { $name += '-Full' }
 if ($PadInput) { $name += '-PadInput' }
 elseif ($JourneyInput) { $name += '-JourneyInput' }
 if ($BranchInput) { $name += '-Branch' }
+if ($PrecisionInput) { $name += '-Precision' }
+if ($WeaponInput) { $name += '-Weapons' }
 if ($AbilityInput) {
     if ($Suite -ne 'Input' -or !$FullInput -or $FirstFloor -or $BossOnly -or $RestartFixture -or $Route) {
         throw 'AbilityInput expects a full input campaign with ordinary combat, without a route, boss or restart fixture.'
@@ -138,6 +146,8 @@ if ($AbilityInput) { $arguments += '-abilityinput' }
 if ($JourneyInput) { $arguments += '-journeyinput' }
 if ($PadInput) { $arguments += '-padinput' }
 if ($BranchInput) { $arguments += '-branchinput' }
+if ($PrecisionInput) { $arguments += '-precisioninput' }
+if ($WeaponInput) { $arguments += '-weaponinput' }
 if ($FirstFloor) { $arguments += '-v8firstfloor' }
 if ($BalanceFixture) { $arguments += '-v8foechecks' }
 if ($FlightFurnace) { $arguments += '-v8flightfurnace' }
@@ -206,6 +216,55 @@ if ($JourneyInput) {
     $journey = [regex]::Match($content,'JOURNEY_INPUT TOTAL [^\r\n]*')
     $returned = [regex]::Match($content,'JOURNEY_INPUT RETURN new_world=1 clean_camp=1 cold_read=1 history=1 depth=1 wins=1 record=\S+')
     $device = if ($PadInput) { 'pad' } else { 'keyboard' }
+    if ($WeaponInput) {
+        $primary = 3*$expectedRole
+        $swaps = [regex]::Matches($content,"WEAPON_INPUT COMPLETE families=3 restored=1 device=$device role=$expectedRole primary=$primary cycles=[1-9]\d*\b")
+        $hits = [regex]::Matches($content,"WEAPON_INPUT HIT device=$device family=(?<family>\d+) attempts=[1-9]\d* landed=[1-9]\d* damage=(?<damage>\d+\.\d+) attack_keys=[1-9]\d*\b")
+        $result['WeaponInput'] = $true
+        $result['WeaponSummary'] = @($swaps | ForEach-Object Value)
+        $result['WeaponEvidence'] = @($hits | ForEach-Object Value)
+        $families = @($hits | Where-Object {
+            [double]::Parse($_.Groups['damage'].Value,[Globalization.CultureInfo]::InvariantCulture) -gt 0
+        } | ForEach-Object { [int]$_.Groups['family'].Value } | Sort-Object -Unique)
+        if ($swaps.Count -ne 1 -or $hits.Count -ne 3 -or ($families -join ',') -ne ($primary..($primary+2) -join ',') -or
+            $content -match 'WEAPON_INPUT FAIL') {
+            $passed = $false
+            $result.Passed = $false
+            $result.Failures += 'Expected direct damage with three different families, followed by the original loadout.'
+            $result.Failures += @([regex]::Matches($content,'WEAPON_INPUT FAIL [^\r\n]*') | ForEach-Object Value)
+        }
+    }
+    if ($PrecisionInput) {
+        $exercises = [regex]::Matches($content,'PRECISION_INPUT COMPLETE aim=1 head=1 manual=1 enhanced=1 completed=1 [^\r\n]+')
+        $result['PrecisionInput'] = $true
+        $result['PrecisionSummary'] = @($exercises | ForEach-Object Value)
+        $valid = $exercises.Count -eq 1 -and $content -notmatch 'PRECISION_INPUT FAIL'
+        if ($valid) {
+            $entry = $exercises[0].Value
+            $valid = $entry -match "\bdevice=$device\b" -and $entry -match '\bfloor=[1-4]\b'
+            foreach ($field in 'attempts','shots','triggers','uses','aim_keys','reload_keys') {
+                $valid = $valid -and $entry -match "\b$field=[1-9]\d*\b"
+            }
+        }
+        if (!$valid) {
+            $passed = $false
+            $result.Passed = $false
+            $result.Failures += 'Missing aimed headshot, manual enhanced reload and use confirmation on the requested device.'
+            $result.Failures += @([regex]::Matches($content,'PRECISION_INPUT FAIL [^\r\n]*') | ForEach-Object Value)
+        }
+    }
+    $usage = [regex]::Match($content,'JOURNEY_INPUT ROUTE archived=1 cold_read=1 device=(?<device>keyboard|pad) opportunities=(?<windows>\d+) uses=(?<uses>\d+) text=\S[^\r\n]*')
+    $result['ArchiveUsage'] = $usage.Value
+    $final = [regex]::Match($content,'EXPEDITION_COMBAT_FINAL [^\r\n]*')
+    $result['CombatFinal'] = $final.Value
+    if (!$usage.Success -or $usage.Groups['device'].Value -ne $device -or !$final.Success -or
+        [int64]$usage.Groups['windows'].Value -lt [int64]$usage.Groups['uses'].Value -or
+        $final.Value -notmatch "\btriggers=$($usage.Groups['windows'].Value)\b" -or
+        $final.Value -notmatch "\broute_uses=$($usage.Groups['uses'].Value) route_partial=0\b") {
+        $passed = $false
+        $result.Passed = $false
+        $result.Failures += 'Missing or inconsistent live and cold-read route counters.'
+    }
     $result['JourneyInput'] = $true
     $result['Device'] = $device
     $result['JourneySummary'] = $journey.Value

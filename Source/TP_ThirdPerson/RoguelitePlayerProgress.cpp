@@ -67,8 +67,15 @@ void ARoguelitePlayerCharacter::CollectRoomRewards(bool bBoss)
     if (!bBoss) AddExperience(6);
     AddGold(bBoss ? 60 : 20);
 #if !UE_BUILD_SHIPPING
-    // One cumulative snapshot at room settlement. Restoring a checkpoint
-    // restores the same counters used by the player's in-game ledger.
+    LogCombatTotals(false);
+#endif
+}
+
+#if !UE_BUILD_SHIPPING
+void ARoguelitePlayerCharacter::LogCombatTotals(bool bFinal) const
+{
+    // The core has no reward chest, so the input observer also asks for
+    // one final snapshot after the run has ended. Both use the live ledger.
     const auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>();
     const auto* Map = Mode ? Mode->GetDungeon() : nullptr;
     const int32 First = Role == ERogueliteRole::Gunner ? 3 : 0;
@@ -85,12 +92,14 @@ void ARoguelitePlayerCharacter::CollectRoomRewards(bool bBoss)
     for (int32 I = int32(ERogueSecondary::Burn); I <= int32(ERogueSecondary::Overload); ++I)
         CircuitDamage += Combat.SecondaryBySource[I];
     const float Total = Combat.WeaponDamage + Combat.SkillDamage + Combat.SecondaryDamage;
-    UE_LOG(LogTemp, Display, TEXT("EXPEDITION_COMBAT_TOTAL seed=%d floor=%d room=%d role=%d weapon=%.2f skill=%.2f secondary=%.2f circuit=%.2f circuit_pct=%.2f reactions=%d route=%d triggers=%d stamina=%.1f gold=%d%s"),
+    UE_LOG(LogTemp, Display, TEXT("%s seed=%d floor=%d room=%d role=%d weapon=%.2f skill=%.2f secondary=%.2f circuit=%.2f circuit_pct=%.2f reactions=%d route=%d triggers=%d stamina=%.1f gold=%d%s route_uses=%d route_partial=%d route_shield=%.1f"),
+        bFinal ? TEXT("EXPEDITION_COMBAT_FINAL") : TEXT("EXPEDITION_COMBAT_TOTAL"),
         Mode ? Mode->GetRunSeed() : 0, Map ? Map->GetFloorNumber() : 0, Map ? Map->GetCurrentRoomId() : 0,
         int32(Role), Combat.WeaponDamage, Combat.SkillDamage, Combat.SecondaryDamage, CircuitDamage,
-        Total > 0 ? 100.f * CircuitDamage / Total : 0.f, Combat.Reactions, int32(Route), RouteTriggers, StaminaSpent, Gold, *Families);
-#endif
+        Total > 0 ? 100.f * CircuitDamage / Total : 0.f, Combat.Reactions, int32(Route), RouteTriggers, StaminaSpent, Gold, *Families,
+        GetRouteUses(), bPartialRouteUses, RouteShieldRestored);
 }
+#endif
 
 void ARoguelitePlayerCharacter::LoseEventHealth(float Amount)
 {
@@ -113,12 +122,30 @@ void ARoguelitePlayerCharacter::LoseEventHealth(float Amount, const FString& Cau
     if (auto* Mode = GetWorld()->GetAuthGameMode<ARogueliteGameMode>()) Mode->EndRun(false);
 }
 
+FString ARoguelitePlayerCharacter::GetRouteUsageReadout() const
+{
+    const TCHAR* Trigger;
+    const TCHAR* Benefit;
+    switch (Route)
+    {
+    case ERogueRoute::Sweep:     Trigger = TEXT("一挥多敌"); Benefit = TEXT("实际回体"); break;
+    case ERogueRoute::Stab:      Trigger = TEXT("三连刺");   Benefit = TEXT("优惠闪避"); break;
+    case ERogueRoute::Precision: Trigger = TEXT("手瞄爆头"); Benefit = TEXT("快装完成"); break;
+    case ERogueRoute::Skirmish:  Trigger = TEXT("近距连击"); Benefit = TEXT("加速移动"); break;
+    default: return {};
+    }
+    const FString Count = GetRouteUses() < 0 ? FString(TEXT("旧档未记录")) :
+        FString::Printf(TEXT("%s%d 次"), bPartialRouteUses ? TEXT("续玩后 ") : TEXT(""), RouteUses);
+    return FString::Printf(TEXT("%s %d 次　%s %s"), Trigger, RouteTriggers, Benefit, *Count);
+}
+
 FString ARoguelitePlayerCharacter::GetRouteRules() const
 {
     const auto* Row = FindRouteRow(Route, Advance);
     FString Result = GetRouteReadout();
     if (Row)
     {
+        Result += TEXT("\n") + GetRouteUsageReadout();
         if (Advance)
             if (const auto* Base = FindRouteRow(Route, 0)) Result += TEXT("\n基础    ") + Base->Description;
         Result += (Advance ? TEXT("\n进阶    ") : TEXT("\n")) + Row->Description;
@@ -143,10 +170,13 @@ FString ARoguelitePlayerCharacter::GetVitalReadout() const
 
 FString ARoguelitePlayerCharacter::GetCombatLedger() const
 {
-    FString Result = FString::Printf(TEXT("总伤害 %.1f    武器 %.1f\n技能 %.1f    次级伤害 %.1f\n反应 %d 次    路线 %d 次\n爆头 %d 次    弹开 %d 次\n体力消耗 %.0f    换弹 %d 次\n\n收入 %d 金    已花 %d 金\n钱包 %d 金    本区付费箱 %d 次"),
+    FString Result = FString::Printf(TEXT("总伤害 %.1f    武器 %.1f\n技能 %.1f    次级伤害 %.1f\n反应 %d 次\n%s\n爆头 %d 次    弹开 %d 次\n体力消耗 %.0f    换弹 %d 次\n\n收入 %d 金    已花 %d 金\n钱包 %d 金    本区付费箱 %d 次"),
         Combat.WeaponDamage + Combat.SkillDamage + Combat.SecondaryDamage, Combat.WeaponDamage,
-        Combat.SkillDamage, Combat.SecondaryDamage, Combat.Reactions, RouteTriggers, HeadshotCount,
+        Combat.SkillDamage, Combat.SecondaryDamage, Combat.Reactions,
+        Route == ERogueRoute::None ? TEXT("路线未选") : *GetRouteUsageReadout(), HeadshotCount,
         DeflectedCount, StaminaSpent, ReloadCount, GoldCollected, GoldSpent, Gold, PaidPurchases);
+    if (Route == ERogueRoute::Precision && Advance == 2)
+        Result += FString::Printf(TEXT("\n整备回盾 %.0f"), RouteShieldRestored);
     if (Combat.Relic == 11 || Combat.ForgeDelta)
         Result += FString::Printf(TEXT("\n锻火印本局 %+d 金"), Combat.ForgeDelta);
     return Result;
@@ -173,7 +203,8 @@ FString FRogueCircuitBoard::DescribeOrder() const
 FString ARoguelitePlayerCharacter::GetBuildReadout() const
 {
     FString Result = GetRouteReadout();
-    if (const auto* Row = FindRouteRow(Route, Advance)) Result += TEXT("\n") + Row->Description;
+    if (const auto* Row = FindRouteRow(Route, Advance))
+        Result += TEXT("\n") + GetRouteUsageReadout() + TEXT("\n") + Row->Description;
     Result += FString::Printf(TEXT("\n%s　%s · 冷却 %.1f 秒　%s %d/%d"), GetWeaponName(), *SkillLabel(Role, Combat.Skill),
         GetSkillCooldownDuration(), !Combat.bBurstUnlocked ? TEXT("爆发待解锁") :
         Role == ERogueliteRole::Gunner ? TEXT("同步射击") : TEXT("展开刃环"), Combat.Burst, GetBurstCost());
@@ -258,11 +289,11 @@ void ARoguelitePlayerCharacter::SerializeExpedition(FArchive& Ar)
 void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
 {
     const bool bLoad = Ar.IsLoading();
-    constexpr uint32 PreviousHeader = 0x43554232, Header = 0x43554233;
+    constexpr uint32 BaseHeader = 0x43554232, DetailedHeader = 0x43554233, Header = 0x43554234;
     uint32 Magic = Header;
     uint8 SavedRole = uint8(Role);
     Ar << Magic << SavedRole;
-    if (Ar.IsError() || (Magic != Header && Magic != PreviousHeader) || SavedRole != uint8(Role)) { Ar.SetError(); return; }
+    if (Ar.IsError() || (Magic != Header && Magic != DetailedHeader && Magic != BaseHeader) || SavedRole != uint8(Role)) { Ar.SetError(); return; }
     if (bLoad)
     {
         Combat = FRogueCombatState();
@@ -311,7 +342,7 @@ void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
     }
     // CUB2 ended after the two rolling charge ages. Its historical totals
     // remain available, without inventing a weapon or source distribution.
-    if (Magic == Header)
+    if (Magic != BaseHeader)
     {
         Ar << Combat.SkillDamage << Combat.HeadshotDamage << Combat.MasteryShots;
         for (float& Amount : Combat.SecondaryBySource) Ar << Amount;
@@ -328,6 +359,16 @@ void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
         Combat.SecondaryBySource[int32(ERogueSecondary::Other)] = Combat.SecondaryDamage;
         Combat.MasteryShots = bChestMastery && Role == ERogueliteRole::Gunner ? AttackSequence : 0;
     }
+    // CUB4 only appends to CUB3. A reconstructed live speed window may
+    // already have been used, so never credit that old window a second time.
+    if (Magic == Header)
+        Ar << RouteUses << bSpeedCounted << bPartialRouteUses;
+    else
+    {
+        RouteUses = 0;
+        bPartialRouteUses = RouteTriggers > 0;
+        bSpeedCounted = SpeedUntil > Now;
+    }
     if (!bLoad) return;
     const int32 Offset = Role == ERogueliteRole::Swordfighter ? 0 : 3;
     auto InBounds = [](float Value, float Max)
@@ -340,6 +381,9 @@ void ARoguelitePlayerCharacter::SerializeCombat(FArchive& Ar)
         Combat.Skill >= 0 && Combat.Skill <= 1 && Combat.Outfit >= 0 && Combat.Outfit <= 3 &&
         Combat.Burst >= 0 && Combat.Burst <= GetBurstCost() && Combat.GoldRemainder >= 0 && Combat.GoldRemainder <= 9 &&
         SavedRoute <= 4 && (!SavedRoute || (SavedRoute <= 2) == (Offset == 0)) &&
+        RouteTriggers >= 0 && RouteUses >= 0 && RouteUses <= RouteTriggers && (SavedRoute || !RouteTriggers) &&
+        (!bSpeedCounted || SavedRoute == uint8(ERogueRoute::Skirmish)) &&
+        (!bPartialRouteUses || RouteUses < RouteTriggers) &&
         Advance >= 0 && Advance <= 2 && (SavedRoute || !Advance) && PaidPurchases >= 0 && RewardRevision >= 0 &&
         Level >= 1 && (!RogueV8::UseReferenceStats() || Level <= 10) && Experience >= 0 && NextLevelExperience >= 0 &&
         Gold >= 0 && GoldCollected >= 0 && GoldSpent >= 0 && InBounds(MaxHealth, 10000) && InBounds(Health, MaxHealth) &&

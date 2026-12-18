@@ -90,6 +90,13 @@ FString ARoguelitePlayerCharacter::GetCombatFeedback() const
 {
     if (CombatTime() < Combat.ParryUntil) return TEXT("守锋 · 前方架刃");
     if (Combat.bBurstPrimed) return TEXT("爆发 · 起手");
+    // A short follow-up window must not disappear behind a persistent
+    // weapon badge. Precision has its own prompt beside the magazine.
+    if (Route != ERogueRoute::Precision)
+    {
+        const FString Window = GetRouteFeedback();
+        if (!Window.IsEmpty()) return Window;
+    }
     if (Combat.FeedbackUntil > CombatTime()) return Combat.Feedback;
     if (Combat.CounterUntil > CombatTime()) return TEXT("反击 · 下次失衡 +30%");
     if (Combat.bCalibratedShot && IsForm(5, 2)) return TEXT("已校准 · 下一发 +35%");
@@ -102,8 +109,7 @@ FString ARoguelitePlayerCharacter::GetCombatFeedback() const
     if (Combat.PhaseUntil > CombatTime()) return TEXT("换相 · 首击强化");
     if (Combat.FurnaceUntil > CombatTime()) return TEXT("炉息 · 直击追加伤害");
     if (Combat.bClaspReady) return FString::Printf(TEXT("双纹扣 · 闪避耗 %.0f"), GetRouteDashCost());
-    // Precision has a dedicated magazine prompt that remains legible alongside headshots.
-    return Route == ERogueRoute::Precision ? FString() : GetRouteFeedback();
+    return {};
 }
 
 void ARoguelitePlayerCharacter::UseSkill()

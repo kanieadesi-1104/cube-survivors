@@ -117,6 +117,7 @@ public:
 	void BeginVariantTrial(int32 Family, int32 Variant);
 	void EndVariantTrial();
 	bool CanOfferVariant(int32 Family, int32 Variant) const;
+	bool CanOfferCircuit(int32 Id) const;
 	bool GrantVariant(int32 Family, int32 Variant, int32 Price = 0);
 	bool GrantCircuit(int32 Id, int32 Rank = 1, int32 ReplaceSlot = -1, int32 Price = 0);
 	bool GrantRelic(int32 Id);
@@ -170,6 +171,10 @@ public:
 	ERogueRoute GetRoute() const { return Route; }
 	int32 GetAdvance() const { return Advance; }
 	int32 GetRouteTriggers() const { return RouteTriggers; }
+	// Old snapshots know their opportunities but not their uses. Never
+	// reinterpret an unknown prior total as zero actual uses.
+	int32 GetRouteUses() const { return bPartialRouteUses && RouteUses == 0 ? INDEX_NONE : RouteUses; }
+	FString GetRouteUsageReadout() const;
 	int32 GetPaidPurchases() const { return PaidPurchases; }
 	int32 GetReloadCount() const { return ReloadCount; }
 	float GetStaminaSpent() const { return StaminaSpent; }
@@ -277,6 +282,7 @@ private:
 	friend class ARoguelitePressureVerification;
 	friend class FRogueArmoryTest;
 	friend class FRogueMeleeMotionTest;
+	friend class FRogueRouteUsageTest;
 	friend class FRogueInfusionTest;
 	friend class FRogueAdventureRewardsTest;
 	friend class FRogueActiveAbilityTest;
@@ -294,6 +300,7 @@ private:
 	float PrecisionWindowSeconds() const;
 	void BeginReload(bool bManual);
 #if !UE_BUILD_SHIPPING
+	void LogCombatTotals(bool bFinal) const;
 	bool bDisableRouteForComparison = false;
 #endif
 	void ClearRouteActions();
@@ -348,10 +355,13 @@ private:
 	void OnDirectShot(ARogueliteEnemy* Enemy, bool bHeadshot, float Distance);
 	void TrackNearbyChest();
 	void RecordRouteTrigger();
+	void RecordRouteUse();
 	float GetRouteDashCost() const;
 	UPROPERTY() TObjectPtr<UDataTable> RouteTable;
 	ERogueRoute Route = ERogueRoute::None;
 	int32 Advance = 0, RouteTriggers = 0, PaidPurchases = 0, RewardRevision = 0;
+	int32 RouteUses = 0;
+	bool bSpeedCounted = false, bPartialRouteUses = false;
 	int32 ReloadCount = 0, GoldCollected = 0, GoldSpent = 0;
 	float StaminaSpent = 0, ReadyUntil = -1, SpeedUntil = -1, RouteCooldownUntil = -1;
 	float FollowUntil = -1, CurrentThrustBonus = 0, ContactTime = -1, RefundFlashUntil = -1, LastRefund = 0;
@@ -543,6 +553,7 @@ public:
 	bool CanTakeCombatHit() const;
 	bool IsPlayerThreatened(const FVector& Position) const;
 	bool IsVisibleHazardAt(const FVector& Position) const;
+	bool GetThreatIndicator(const FVector& Position, FVector& OutPoint, bool& bAtFeet) const;
 	bool IsElite() const { return EnemyType >= ERogueliteEnemyType::BannerBulwark && EnemyType <= ERogueliteEnemyType::MasterMender; }
 	bool IsHeavy() const;
 	bool IsDevice() const { return EnemyType == ERogueliteEnemyType::Device; }
@@ -604,6 +615,8 @@ private:
 	void RecordProjectileLaunch() const;
 	void RecordOffensiveWarning() const;
 	bool InWarningArea(const FVector& Position) const;
+	static constexpr float LightContactRadius = 145.f;
+	static constexpr float RunnerContactDelay = .05f;
 	bool IsFrontalShieldHit(const AActor* Source) const;
 	float StaggerLimit() const;
 	void Stagger();
@@ -671,6 +684,7 @@ private:
 	void BuildPatternWarning();
 	void ClearPattern();
 	bool PatternContains(const FVector& Position) const;
+	FVector PatternImpactOrigin(const FVector& Position) const;
 	void TriggerPattern(ARoguelitePlayerCharacter& Hero);
 	void UpdatePatternVisuals(float Now);
 	bool IsInTideWater() const;
@@ -695,9 +709,15 @@ private:
 	bool NextCharge() const;
 	bool IsShieldBearer() const;
 	float WarningTime(float Duration) const;
-	void MakeVolleyWarning(int32 Count, bool bRing);
+	void MakeVolleyWarning();
 	bool IsVolleyRing() const;
 	int32 ProjectileCount() const;
+	float ProjectileAngle(int32 Index) const;
+	float ProjectileSpeed() const;
+	float ProjectileTravel() const;
+	FVector ProjectileMuzzle() const;
+	bool HasMuzzleClearance(const AActor* Hero) const;
+	bool InProjectilePath(const FVector& Position, const ACharacter& Hero) const;
 	bool IsRay() const;
 	void AddWarning(AActor* Effect);
 	FVector RoomGround() const;
@@ -741,6 +761,9 @@ private:
 	void PlanFlightBypass(const FHitResult& Wall, const ARoguelitePlayerCharacter& Player);
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> FlightMarker;
 	void TickFlight(float DeltaSeconds, ARoguelitePlayerCharacter& Player);
+	void StartFlightWarning(const FVector& Target);
+	void TrackAirShot(const FVector& Target, float Now, float DeltaSeconds);
+	static bool InDiveFootprint(const FVector& Center, const FVector& Position);
 	void UpdateFlightPose(float Now);
 	FVector GetFlightLootOrigin() const;
 	void SetFlightModel(bool bFlying);

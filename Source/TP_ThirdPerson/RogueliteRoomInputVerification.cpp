@@ -139,6 +139,9 @@ bool ARogueliteDungeonVerification::ReportAbilityInput() const
 
 void ARogueliteDungeonVerification::FinishRoomInput(bool Passed, const TCHAR* Reason)
 {
+#if !UE_BUILD_SHIPPING
+    if (Player && Mode && Mode->IsRunOver()) Player->LogCombatTotals(true);
+#endif
     if (JourneyInput.bEnabled)
     {
         if (Passed) JourneyEndCombat();
@@ -183,6 +186,16 @@ bool ARogueliteDungeonVerification::PlanInputDetour(int32 SourceRoom)
 void ARogueliteDungeonVerification::RoomInputTick(double Now)
 {
     if (Now - Started < .8) return;
+    if (JourneyInput.Weapons.bEnabled && !JourneyInput.bEnabled)
+    {
+        FinishRoomInput(false, TEXT("weaponinput requires journeyinput or padinput"));
+        return;
+    }
+    if (JourneyInput.Precision.bEnabled && (!JourneyInput.bEnabled || !JourneyInput.bGunner))
+    {
+        FinishRoomInput(false, TEXT("precisioninput requires a gunner journeyinput or padinput"));
+        return;
+    }
     if (JourneyInput.Branch.bEnabled && !JourneyInput.bEnabled)
     {
         FinishRoomInput(false, TEXT("branchinput requires journeyinput or padinput"));
@@ -276,7 +289,9 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
     {
         FinishRoomInput(false, Player->IsDead() ? TEXT("defeat") : TEXT("deadline")); return;
     }
+    if (JourneyInput.Precision.Required() && Mode->IsRunStarted()) ObservePrecisionInput();
     if (JourneyInput.Branch.bEnabled && JourneyBranch(Now)) return;
+    if (JourneyInput.Weapons.Required() && Dungeon->GetActiveRoomId()==INDEX_NONE && TryWeaponInput()) return;
     auto SlateKey=[this](FKey Code)
     {
         if (JourneyInput.bEnabled) { JourneyTap(Code); return; }

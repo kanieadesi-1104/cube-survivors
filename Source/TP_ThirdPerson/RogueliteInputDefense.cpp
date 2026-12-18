@@ -252,7 +252,7 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
     if (Urgent && CanCancel && !Player->IsDashing() && Player->GetStamina() >= Player->GetRouteDashCost() &&
         FVector::DotProduct(Player->GetLastMovementInputVector().GetSafeNormal2D(), EvasionDirection) > .80)
         Pulse(EKeys::LeftShift);
-    if ((Inside || Approaching) && (!Gunner || Urgent))
+    if (JourneyInput.Precision.InProgress() || ((Inside || Approaching) && (!Gunner || Urgent)))
     {
         Key(EKeys::LeftMouseButton, false);
         return true;

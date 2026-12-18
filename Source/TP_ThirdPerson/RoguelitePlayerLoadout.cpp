@@ -592,6 +592,7 @@ void ARoguelitePlayerCharacter::TickResources(float DeltaSeconds)
 				if (bEnhancedReload)
 				{
 					SetCombatFeedback(TEXT("精准 · 快装完成"), .8f);
+					RecordRouteUse();
 					CreditCombatTrial(3);
 				}
 			}

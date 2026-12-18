@@ -29,6 +29,15 @@ namespace RogueArmoryTests
         }
         return Enemy;
     }
+    int32 UsageSuffixSize()
+    {
+        TArray<uint8> Bytes;
+        FMemoryWriter Writer(Bytes, true);
+        int32 Uses = 0;
+        bool bUsed = false, bPartial = false;
+        Writer << Uses << bUsed << bPartial;
+        return Bytes.Num();
+    }
     void Save(ARoguelitePlayerCharacter* Hero, TArray<uint8>& Buffer)
     {
         Buffer.Reset();
@@ -130,6 +139,7 @@ bool FRogueArmoryTest::RunTest(const FString&)
     TestTrue(TEXT("second enemy also receives both passes"), FMath::IsNearlyEqual(HP - B->GetHealth(), 27.6f, .01f));
     TestEqual(TEXT("one sweep credit for both passes"), P->GetRouteTriggers(), 1);
     TestEqual(TEXT("only one refund"), P->GetStamina(), 34.f);
+    TestEqual(TEXT("return cut uses Sweep only once"), P->GetRouteUses(), 1);
     TestEqual(TEXT("one infusion roll for both passes"), P->Combat.Board.Next, 1);
     TestEqual(TEXT("return pass cannot react with its own infusion"), P->Combat.Reactions, 0);
     TestEqual(TEXT("two charges per second across targets"), P->GetBurstCharge(), 2);
@@ -145,7 +155,13 @@ bool FRogueArmoryTest::RunTest(const FString&)
     TestTrue(TEXT("lagged swing retains both contact windows"),
         FMath::IsNearlyEqual(BeforeSpill - A->GetHealth(), 27.6f, .01f) && !P->bSwordSwinging);
     TestTrue(TEXT("lagged swing awards once"), Melee.Attempts == 2 && Melee.Landed == 2
-        && P->GetRouteTriggers() == 2 && P->GetStamina() == 38.f);
+        && P->GetRouteTriggers() == 2 && P->GetRouteUses() == 2 && P->GetStamina() == 38.f);
+    P->Stamina = P->GetMaxStamina()-.25f;
+    P->BeginSwordSwing(FVector::ForwardVector);
+    P->UpdateSwordAnimation(1.05f);
+    TestTrue(TEXT("a partial refund counts without ever showing a zero-sized reward"),
+        P->GetRouteUses()==3 && P->GetStamina()==P->GetMaxStamina() &&
+        P->GetRouteFeedback().Contains(TEXT("体力 +0.")));
 
     auto* Heavy = Spawn(W, FVector(840, 0, 0));
     if (!TestNotNull(TEXT("heavy stagger target"), Heavy)) return false;
@@ -522,6 +538,145 @@ bool FRogueMeleeMotionTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueRouteUsageTest, "Roguelite.Expedition.Combat.RouteUsage",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FRogueRouteUsageTest::RunTest(const FString&)
+{
+    using namespace RogueArmoryTests;
+    FTestWorldWrapper Session;
+    if (!Session.CreateTestWorld(EWorldType::Game)) { Session.ForwardErrorMessages(this); return false; }
+    UWorld* W = Session.GetTestWorld();
+    auto* P = W->SpawnActor<ARoguelitePlayerCharacter>();
+    if (!TestNotNull(TEXT("route player"), P)) return false;
+    P->SetRole(ERole::Gunner);
+    P->SetRunActive(true);
+    P->ConfigureStartingLoadout(4, 0, 0, false);
+    P->RouteTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/Roguelite/V6/DT_RouteRewards.DT_RouteRewards"));
+    if (!TestNotNull(TEXT("live route tuning"), P->RouteTable.Get())) return false;
+    P->Route = ERogueRoute::Skirmish;
+    P->BeginCombatRoom();
+
+    AActor* Floor = W->SpawnActor<AActor>();
+    auto* Box = NewObject<UBoxComponent>(Floor);
+    Floor->SetRootComponent(Box);
+    Box->SetBoxExtent(FVector(1500,1500,30));
+    Box->SetCollisionObjectType(ECC_WorldStatic);
+    Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Box->SetCollisionResponseToAllChannels(ECR_Block);
+    Box->RegisterComponent();
+    Floor->SetActorLocation(FVector(0,0,-30));
+    const FVector Start(0,0,P->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+2.f);
+    auto* Target = Spawn(W, Start + FVector(360,0,0));
+    if (!TestNotNull(TEXT("close-range target"), Target)) return false;
+    auto* Movement = P->GetCharacterMovement();
+    Movement->bRunPhysicsWithNoController = true;
+    auto Ground = [&]()
+    {
+        P->SetActorLocation(Start);
+        P->SetActorRotation(FRotator::ZeroRotator);
+        Movement->StopMovementImmediately();
+        Movement->SetMovementMode(MOVE_Walking);
+    };
+    auto Step = [&](bool bWalk)
+    {
+        constexpr float Dt = 1.f / 60.f;
+        if (bWalk) P->AddMovementInput(FVector::RightVector, 1.f, true);
+        W->TimeSeconds += Dt;
+        Movement->TickComponent(Dt, LEVELTICK_All, &Movement->PrimaryComponentTick);
+        P->TickResources(Dt);
+    };
+    auto EarnSpeed = [&]()
+    {
+        for (int32 N = 0; N < 4; ++N)
+        {
+            --P->MagazineAmmo;
+            W->TimeSeconds += P->GetAttackIntervalSeconds();
+            P->RifleShot(Target->GetActorLocation());
+        }
+    };
+
+    Ground();
+    EarnSpeed();
+    Step(false);
+    TestTrue(TEXT("a stationary four-shot window is earned but not used"),
+        P->GetRouteTriggers()==1 && P->GetRouteUses()==0 && P->GetGroundSpeedBonus()>.14f &&
+        P->GetCombatFeedback().Contains(TEXT("移动换位")));
+    P->SetActorLocation(Start + FVector(0,0,250));
+    Movement->SetMovementMode(MOVE_Falling);
+    Step(true);
+    TestEqual(TEXT("airborne input does not use a walking bonus"),P->GetRouteUses(),0);
+    W->TimeSeconds += 4.;
+    Ground();
+    Step(true);
+    TestEqual(TEXT("movement after expiry does not spend an expired window"),P->GetRouteUses(),0);
+    Ground();
+    EarnSpeed();
+    const FVector Before = P->GetActorLocation();
+    Step(true);
+    Step(true);
+    TestTrue(TEXT("one actual ground transfer per speed window, even after a missed opportunity"),
+        P->GetActorLocation().Y > Before.Y && P->GetRouteTriggers()==2 && P->GetRouteUses()==1 &&
+        P->GetCombatFeedback().Contains(TEXT("地面移速")));
+    TestTrue(TEXT("route rules, build and ledger report the same figures"),
+        P->GetRouteRules().Contains(P->GetRouteUsageReadout()) &&
+        P->GetBuildReadout().Contains(TEXT("加速移动 1 次")) && P->GetCombatLedger().Contains(TEXT("近距连击 2 次")));
+
+    TArray<uint8> Saved;
+    Save(P,Saved);
+    if (!TestTrue(TEXT("CUB4 can restore a used movement window"),Load(P,Saved))) return false;
+    Step(true);
+    TestTrue(TEXT("reload cannot credit a previously used window twice"),
+        P->GetRouteTriggers()==2 && P->GetRouteUses()==1);
+    const int32 Prefix = Saved.Num() - UsageSuffixSize();
+    if (!TestTrue(TEXT("CUB3 prefix is present"),Prefix>4)) return false;
+    const uint32 Version3 = 0x43554233;
+    TArray<uint8> Legacy = Saved;
+    Legacy.SetNum(Prefix);
+    FMemory::Memcpy(Legacy.GetData(), &Version3, sizeof(Version3));
+    if (!TestTrue(TEXT("CUB3 retains opportunities and explicitly omits historical uses"),
+        Load(P,Legacy) && P->GetRouteTriggers()==2 && P->GetRouteUses()==INDEX_NONE &&
+        P->GetRouteUsageReadout().Contains(TEXT("旧档未记录")))) return false;
+    Step(true);
+    TestEqual(TEXT("an ambiguous legacy window cannot be replayed for credit"),P->GetRouteUses(),INDEX_NONE);
+    W->TimeSeconds += 4.;
+    Ground();
+    EarnSpeed();
+    Step(true);
+    Save(P,Legacy);
+    TestTrue(TEXT("CUB3 migration only labels the actions observed since resuming"),
+        Load(P,Legacy) && P->GetRouteTriggers()==3 && P->GetRouteUses()==1 &&
+        P->GetRouteUsageReadout().Contains(TEXT("续玩后 1 次")));
+    const int32 ImpossibleUses = 3;
+    FMemory::Memcpy(Saved.GetData()+Prefix, &ImpossibleUses, sizeof(ImpossibleUses));
+    TestFalse(TEXT("corrupt usage greater than opportunities is rejected"), Load(P,Saved));
+
+    // A snapshot taken partway through a fast reload preserves its remaining
+    // time, but cannot award a use until it actually finishes.
+    P->SetRole(ERole::Gunner);
+    P->SetRunActive(true);
+    P->Route = ERogueRoute::Precision;
+    P->BeginCombatRoom();
+    Ground();
+    P->bManualAiming = true;
+    --P->MagazineAmmo;
+    P->RifleShot(Target->GetHeadAimPoint());
+    P->BeginReload(true);
+    P->TickResources(.24f);
+    const float Remaining = P->ReloadRemaining;
+    Save(P,Saved);
+    if (!TestTrue(TEXT("restoring a partial reload restores its state, not an immediate use"),
+        Remaining>.5f && Load(P,Saved) && P->IsEnhancedReload() && P->ReloadRemaining==Remaining &&
+        P->GetRouteTriggers()==1 && !P->GetRouteUses())) return false;
+    P->TickResources(Remaining+.01f);
+    P->TickResources(.1f);
+    TestTrue(TEXT("a resumed fast reload credits exactly once"),
+        P->GetRouteUses()==1 && P->GetMagazineAmmo()==P->GetMagazineCapacity() && !P->IsEnhancedReload());
+    P->SetRole(ERole::Swordfighter);
+    TestTrue(TEXT("changing runs clears both counters and any migration label"),
+        P->GetRouteUses()==0 && P->GetRouteTriggers()==0 && P->GetRouteUsageReadout().IsEmpty());
+    return true;
+}
+
 #if !UE_BUILD_SHIPPING
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRogueTrialContactTest, "Roguelite.Expedition.Combat.TrialContacts",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -588,6 +743,7 @@ bool FRogueTrialContactTest::RunTest(const FString&)
     P->UpdateSwordAnimation(.72f);
     Swing(); Swing();
     TestEqual(TEXT("a two-pass strike counts once for two distinct live targets"), Contacts[0], 3);
+    TestTrue(TEXT("full stamina earns opportunities only"), P->GetRouteTriggers()==3 && !P->GetRouteUses());
     Second->ConfigureTrainingDummy();
     Swing();
     TestEqual(TEXT("a dummy cannot be the second target"), Contacts[0], 3);
@@ -611,7 +767,7 @@ bool FRogueTrialContactTest::RunTest(const FString&)
     TestEqual(TEXT("the third stab qualifies without mastery"), Contacts[1], 1);
     for (int32 I = 0; I < 9; ++I) Swing();
     TestTrue(TEXT("four triples, no extra trial signals from six-stab mastery"),
-        Contacts[1] == 4 && P->GetRouteTriggers() == 4 && Close->GetHealth() > 0);
+        Contacts[1] == 4 && P->GetRouteTriggers() == 4 && !P->GetRouteUses() && Close->GetHealth() > 0);
 
     Prepare(0, 0, ERogueRoute::Sweep, 3);
     const FVector Home = P->GetActorLocation();
@@ -670,6 +826,8 @@ bool FRogueTrialContactTest::RunTest(const FString&)
         Reload(true);
     }
     TestEqual(TEXT("three completed manual enhanced reloads"), Contacts[3], 3);
+    TestTrue(TEXT("automatic, interrupted and expired windows do not count as fast reload completions"),
+        P->GetRouteTriggers()==6 && P->GetRouteUses()==3);
     TestTrue(TEXT("completion clears the indicator and confirms the advantage"),
         !P->IsEnhancedReload() && P->GetCombatFeedback().Contains(TEXT("快装完成")));
 
@@ -883,13 +1041,13 @@ bool FRogueInfusionTest::RunTest(const FString&)
         Writer << bSpent << Seconds;
     }
     constexpr int32 ExtraWords = 3 + int32(ERogueSecondary::Count) + 6 * 8;
-    const int32 OldSize = Breakdown.Num() - ExtraWords * int32(sizeof(uint32)) - LastFields.Num();
+    const int32 OldSize = Breakdown.Num() - UsageSuffixSize() - ExtraWords * int32(sizeof(uint32)) - LastFields.Num();
     if (!TestTrue(TEXT("valid CUB2 prefix"), OldSize > 4)) return false;
     const uint32 OldHeader = 0x43554232;
     FMemory::Memcpy(Breakdown.GetData(), &OldHeader, sizeof(OldHeader));
     Breakdown.SetNum(OldSize);
     TestTrue(TEXT("CUB2 preserves combination and unsplit historical damage"), Load(P, Breakdown)
-        && P->GetCombinationId() == 2 && P->Combat.SecondaryBySource[int32(ERogueSecondary::Other)] == 18.f
+        && P->GetRouteUses()==0 && P->GetCombinationId() == 2 && P->Combat.SecondaryBySource[int32(ERogueSecondary::Other)] == 18.f
         && P->Combat.SecondaryBySource[int32(ERogueSecondary::Shock)] == 0.f);
 
     // First recharge follows equipment changes. Later pulses keep cadence.
@@ -1009,19 +1167,35 @@ bool FRogueAdventureRewardsTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("hero"), P)) return false;
     P->RouteTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/Roguelite/V6/DT_RouteRewards.DT_RouteRewards"));
     if (!TestNotNull(TEXT("authored routes"), P->RouteTable.Get())) return false;
+    P->SetRole(ERole::Gunner);
+    P->SetRunActive(true);
+    P->ConfigureStartingLoadout(3, 0, 1, false);
+    TestTrue(TEXT("one weapon with a movement skill cannot use swap, furnace or battery cards"),
+        !P->CanOfferCircuit(11) && !P->CanOfferCircuit(3) && !P->CanOfferCircuit(10));
+    TestTrue(TEXT("a card pool needs real elemental sources and excludes recipes"),
+        !P->CanOfferCircuit(-1) && !P->CanOfferCircuit(1) && !P->CanOfferCircuit(2) &&
+        !P->CanOfferCircuit(6) && !P->CanOfferCircuit(18));
+    TestTrue(TEXT("rank one opens elemental support and its own upgrade"),
+        P->GrantCircuit(0) && P->GrantCircuit(4) && P->CanOfferCircuit(0) &&
+        P->CanOfferCircuit(1) && P->CanOfferCircuit(2) && P->CanOfferCircuit(6));
+    TestTrue(TEXT("max rank sources leave the pool while keeping support available"),
+        P->GrantCircuit(0,2) && !P->CanOfferCircuit(0) && P->CanOfferCircuit(1));
     for (int32 Family = 0; Family < 6; ++Family)
     {
-        for (int32 Path = 0; Path < 2; ++Path)
+        for (int32 Layout = 0; Layout < 6; ++Layout)
         {
+            const int32 Variant = Layout / 2, Path = Layout % 2;
             P->SetRole(Family < 3 ? ERole::Swordfighter : ERole::Gunner);
             P->SetRunActive(true);
-            P->ConfigureStartingLoadout(Family, 1, 0, false);
+            P->ConfigureStartingLoadout(Family, Variant, 0, false);
             const auto First = P->QuoteChest(1, 123, 1, 1, false);
             TestEqual(TEXT("two free route cards"), First.Count, 2);
             TestTrue(TEXT("choose one valid route"), P->CommitOffer(First, Path, 1));
             TestFalse(TEXT("stale first quote rejected"), P->CommitOffer(First, 1 - Path, 1));
             TestNotNull(TEXT("equipped family can trigger route"), P->ActiveRoute());
-            TestEqual(TEXT("opening variant retained"), P->GetWeaponVariant(Family), 1);
+            TestEqual(TEXT("opening variant retained"), P->GetWeaponVariant(Family), Variant);
+            TestTrue(TEXT("two families and the damaging skill enable swap and skill offers"),
+                P->CanOfferCircuit(11) && P->CanOfferCircuit(3) && P->CanOfferCircuit(10));
             const auto Next = P->QuoteChest(2, 123, 1, 2, false);
             TestTrue(TEXT("advance"), P->CommitOffer(Next, 1 - Path, 2));
             TestEqual(TEXT("both rewards complete the correct role"), int32(P->UnlockedWeapons), Family < 3 ? 7 : 56);
@@ -1040,6 +1214,8 @@ bool FRogueAdventureRewardsTest::RunTest(const FString&)
             !Offer.Prices[0] && !Offer.Prices[1] && Offer.Prices[2] == 40);
         TestTrue(TEXT("no duplicate or capped alternatives"), Offer.Choices[1] != Offer.Choices[2] &&
             !P->GetCircuitRank(Offer.Choices[1]) && !P->GetCircuitRank(Offer.Choices[2]));
+        TestTrue(TEXT("chests and station use the same candidate predicate"),
+            P->CanOfferCircuit(Offer.Choices[1]) && P->CanOfferCircuit(Offer.Choices[2]));
         const auto Relic = P->QuoteChest(2, Seed, 2, 6, false, true);
         TestTrue(TEXT("distinct regional relics"), Relic.Count == 2 && Relic.Choices[0] != Relic.Choices[1] &&
             Relic.Choices[0] >= 4 && Relic.Choices[0] < 8 && Relic.Choices[1] >= 4 && Relic.Choices[1] < 8);

@@ -27,9 +27,22 @@ void URogueliteDashMovement::PerformMovement(float DeltaSeconds)
 		}
 		Player->PrepareDashMovement(DeltaSeconds);
 	}
+	// A speed opportunity can open at rest. Credit the first actual
+	// ground step under acceleration, excluding wall pushes, jumps,
+	// in-place aiming, knockback, dashes and skill displacement.
+	const bool bSpeedStep = Player && Player->Route == ERogueRoute::Skirmish && !Player->bSpeedCounted &&
+		Player->CombatTime() < Player->SpeedUntil && IsMovingOnGround() && !Player->IsDashing() &&
+		!Player->Combat.bSkillMoving && Acceleration.SizeSquared2D() > UE_KINDA_SMALL_NUMBER && Player->ActiveRoute();
+	const FVector Before = bSpeedStep ? Player->GetActorLocation() : FVector::ZeroVector;
 	Super::PerformMovement(DeltaSeconds);
 	if (IsValid(Player) && DeltaSeconds > UE_SMALL_NUMBER)
 	{
+		if (bSpeedStep && IsMovingOnGround() && Player->SpeedUntil > Player->CombatTime() &&
+			FVector::DotProduct(Acceleration.GetSafeNormal2D(), Player->GetActorLocation() - Before) > .01)
+		{
+			Player->bSpeedCounted = true;
+			Player->RecordRouteUse();
+		}
 		Player->FinishDashMovement(DeltaSeconds);
 	}
 }
@@ -84,6 +97,11 @@ void ARoguelitePlayerCharacter::Dash()
 	StaminaSpent += Cost;
 	const float BeforeSpend = Stamina;
 	Stamina = FMath::Max(0.0f, Stamina - Cost);
+	if (bDiscountDash)
+	{
+		SetCombatFeedback(FString::Printf(TEXT("连刺闪避 · 消耗 %.0f 体力"), Cost), .65f);
+		RecordRouteUse();
+	}
 	UE_LOG(LogTemp, Display, TEXT("ROUTE_DASH cost=%.0f air=%d before=%.1f after=%.1f family=%d"),
 		Cost, !bOnGround, BeforeSpend, Stamina, WeaponIndex);
 	InvulnerableUntil = Now + 0.18f;

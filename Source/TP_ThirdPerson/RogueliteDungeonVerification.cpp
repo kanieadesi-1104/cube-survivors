@@ -135,6 +135,16 @@ void ARogueliteDungeonVerification::Finish()
 void ARogueliteDungeonVerification::Key(FKey Code, bool Down)
 {
     if (!Down && !Held.Contains(Code)) return;
+    if (Down && JourneyInput.bEnabled && JourneyInput.Step == FRogueJourneyInput::EStep::Run)
+    {
+        // Do not pound an empty magazine or press reload every frame of
+        // a dodge. Camp practice and the independent baseline are unchanged.
+        if (Code == EKeys::R && (!Player->CanStartReload() ||
+            (JourneyInput.bPad && !Player->GetNearbyPrompt().IsEmpty()))) return;
+        if (Code == EKeys::LeftMouseButton && (Player->IsDashing() || Player->IsReloading() ||
+            Player->Combat.bBurstPrimed || Player->Combat.SkillLockUntil > Player->CombatTime() ||
+            Pulses.Contains(EKeys::LeftShift) || (JourneyInput.bGunner && !Player->GetMagazineAmmo()))) return;
+    }
     const FKey Physical = JourneyInput.bEnabled ? JourneyKey(Code, false) : Code;
     if (!Physical.IsValid() || (JourneyInput.bEnabled && Physical.IsGamepadKey() != JourneyInput.bPad))
     {
@@ -155,7 +165,13 @@ void ARogueliteDungeonVerification::Key(FKey Code, bool Down)
         Down ? IE_Pressed : IE_Released, Down ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
     if (Down) Held.Add(Code); else Held.Remove(Code);
 }
-void ARogueliteDungeonVerification::Pulse(FKey Code) { Key(Code, true); Pulses.AddUnique(Code); }
+void ARogueliteDungeonVerification::Pulse(FKey Code)
+{
+    Key(Code, true);
+    // A rejected reload (for instance X near an interaction on a pad)
+    // has no release to dispatch and must not postpone a weapon switch.
+    if (Held.Contains(Code)) Pulses.AddUnique(Code);
+}
 void ARogueliteDungeonVerification::Move(const FVector& Direction)
 {
     if (JourneyInput.bEnabled)
@@ -405,7 +421,9 @@ void ARogueliteDungeonVerification::Combat()
             Target->IsRecovering(), bAvoiding, bRecoveringShield, AttackKeys, DashKeys, Player->GetCompletedDashCount(),
             Stats.Attempts, Stats.Landed, Stats.Damage);
     }
+    if (JourneyInput.Precision.Required() && TryPrecisionInput(*Target, Distance, bAvoiding)) return;
     if (bAvoiding) return;
+    if (JourneyInput.Weapons.Required() && TryWeaponInput()) return;
     if (AbilityInput.bEnabled && TryAbilityInput(*Target, Distance)) return;
     if (Gunner)
     {
@@ -965,6 +983,8 @@ void ARogueliteDungeonVerification::Tick(float DeltaSeconds)
         JourneyInput.bEnabled = JourneyInput.bPad || FParse::Param(FCommandLine::Get(), TEXT("journeyinput"));
         JourneyInput.bGunner = FParse::Param(FCommandLine::Get(), TEXT("gunner"));
         JourneyInput.Branch.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("branchinput"));
+        JourneyInput.Precision.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("precisioninput"));
+        JourneyInput.Weapons.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("weaponinput"));
     }
     PC = Cast<ARoguelitePlayerController>(UGameplayStatics::GetPlayerController(this, 0));
     Player = PC ? Cast<ARoguelitePlayerCharacter>(PC->GetPawn()) : nullptr;
