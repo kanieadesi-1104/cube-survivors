@@ -162,7 +162,9 @@ void ARogueliteOutpost::Paint(const FExpeditionProfile& Progress)
     for (int32 I=3;I<=6;++I) Art.Cabin(I);
     Art.HorizonRoads(bHomecoming);
     Art.Night();
+    if (!bHomecoming) Art.Lookout();
     Art.Upload(BlockGroups);
+    if (!Portrait || Portrait->IsHidden()) BlockGroups[Outpost::TitleDock]->SetVisibility(false);
 }
 
 void ARogueliteOutpost::Tick(float DeltaSeconds)
@@ -170,21 +172,12 @@ void ARogueliteOutpost::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if (BlockGroups.Num()!=Outpost::Count) return;
     const double Now=GetWorld()->GetRealTimeSeconds();
-    Age+=FMath::Clamp(Now-LastFrame,0.,.085);
+    const double Step=FMath::Clamp(Now-LastFrame,0.,.085);
+    Age+=Step;
     LastFrame=Now;
-    // The opening overview follows a slow arc above the western landing.
-    // Move only its camera, including on the paused setup and title screens.
     auto* PC=Cast<ARoguelitePlayerController>(GetWorld()->GetFirstPlayerController());
     auto* Lens=PC ? Cast<ACameraActor>(PC->GetViewTarget()) : nullptr;
-    if (Lens && Lens->ActorHasTag(TEXT("SurveyOverlook")) && PC->PlayerCameraManager &&
-        PC->Controls.Shake>0.f && !PC->Controls.bLowFlash)
-    {
-        const double U=FMath::Sin(Age*.106);
-        const double V=FMath::Sin(Age*.077);
-        Lens->SetActorLocationAndRotation(GetActorLocation()+FVector(-2340+95*V,-985+144*U,795+54*V),
-            FRotator(-10.6-.95*V,1.8-1.61*U,0));
-        PC->PlayerCameraManager->UpdateCamera(0);
-    }
+    UpdatePortrait(PC,Lens,float(Step));
     if (Age>=NextCheck)
     {
         NextCheck=Age+.5;
@@ -212,6 +205,7 @@ void ARogueliteOutpost::Tick(float DeltaSeconds)
 
 void ARogueliteOutpost::EndPlay(const EEndPlayReason::Type Reason)
 {
+    ReleasePortrait();
     for (AActor* Item:Atmosphere) if (IsValid(Item)) Item->Destroy();
     Atmosphere.Reset();
     if (Reason==EEndPlayReason::Destroyed)

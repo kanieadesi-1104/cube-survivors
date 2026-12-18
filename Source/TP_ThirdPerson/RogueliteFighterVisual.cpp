@@ -237,10 +237,10 @@ float ARoguelitePlayerCharacter::GetRouteStaminaCue() const
     return FMath::Max(Grant, Refund);
 }
 
-void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds)
+void ARoguelitePlayerCharacter::UpdateFighterVisuals(float DeltaSeconds, float PreviewSeconds)
 {
     if (FighterParts.Num() != PartCount) return;
-    const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0;
+    const float Now = PreviewSeconds >= 0.f ? PreviewSeconds : (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f);
     const float Speed = GetVelocity().Size2D();
     const float Run = FMath::Clamp(Speed / 650, 0.0f, 1.0f);
     const bool Air = GetCharacterMovement()->IsFalling();

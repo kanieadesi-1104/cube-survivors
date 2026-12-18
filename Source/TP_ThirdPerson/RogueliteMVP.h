@@ -406,7 +406,8 @@ private:
 	float GunDamageAtDistance(float Distance) const;
 	void UpdateRoleVisuals();
 	void CreateFighterVisuals();
-	void UpdateFighterVisuals(float DeltaSeconds);
+	void UpdateFighterVisuals(float DeltaSeconds, float PreviewSeconds = -1.f);
+	friend class ARogueliteOutpost;
 	void FootContact(bool bRight, bool bLanding, float Speed, AActor* FloorActor);
 	friend class ARogueliteFinale;
 	void TintFighterVisuals();

@@ -13,7 +13,7 @@ namespace Outpost
     constexpr uint32 Fire=0xFF6B32, Glow=0xFFDB84, Ruby=0xB53336, Teal=0x0F8586, Jade=0x42DFBF, Pale=0x94FCED;
     constexpr uint32 Spruce=0x183C43, Pine=0x176058, Leaf=0x459A6E, Sea=0x193551, Foam=0x7DD8E7;
     constexpr uint32 Plum=0x443651, Blue=0x3F6A9C, Indigo=0x223656;
-    enum ELayer : int32 { Village, Horizon, Wheel, Bonfire, Glints, Tide, Dial, Banners, Embers, Count };
+    enum ELayer : int32 { Village, Horizon, Wheel, Bonfire, Glints, Tide, Dial, Banners, Embers, TitleDock, Count };
     struct FBlocks
     {
         explicit FBlocks(const FExpeditionProfile& InProgress) : Progress(InProgress) {}
@@ -43,6 +43,7 @@ namespace Outpost
         void Figure(FVector Foot, uint32 Coat, int32 Job);
         void Gear();
         void Night();
+        void Lookout();
         void Upload(TArray<TObjectPtr<UInstancedStaticMeshComponent>>& BlockGroups);
     };
 }

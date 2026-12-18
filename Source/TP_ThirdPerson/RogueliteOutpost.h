@@ -4,6 +4,9 @@
 #include "GameFramework/Actor.h"
 #include "RogueliteOutpost.generated.h"
 
+class ACameraActor;
+class ARoguelitePlayerCharacter;
+class ARoguelitePlayerController;
 class UInstancedStaticMeshComponent;
 class UPointLightComponent;
 struct FExpeditionProfile;
@@ -24,6 +27,11 @@ public:
 
 private:
     void Paint(const FExpeditionProfile& Progress);
+    void UpdatePortrait(ARoguelitePlayerController* PC, ACameraActor* Lens, float Step);
+    void ReleasePortrait();
+    int32 PortraitKey=INDEX_NONE;
+    UPROPERTY(Transient) TObjectPtr<ARoguelitePlayerCharacter> Portrait;
+    UPROPERTY(Transient) TArray<TObjectPtr<UPointLightComponent>> PortraitLights;
     UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> BlockGroups;
     UPROPERTY(Transient) TArray<TObjectPtr<UPointLightComponent>> Lights;
     UPROPERTY(Transient) TArray<TObjectPtr<AActor>> Atmosphere;
