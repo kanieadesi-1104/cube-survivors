@@ -396,8 +396,8 @@ namespace RogueUI
             {
                 const int32 G=RogueProfile::BlueprintGroup(W,V);
                 const bool bOwned=J->Profile.Owns(W,V);
-                const FString Info=Profession(W/3)+TEXT("    /    ")+(V?RogueProfile::Region(G):FString(TEXT("基础装备")))+
-                    TEXT("\n\n")+FHero::WeaponDescription(W,V);
+                P->WeaponOrigin.Add(P->Items.Num(),Profession(W/3)+TEXT("   /   ")+(V?RogueProfile::Region(G):FString(TEXT("基础装备"))));
+                const FString Info=FHero::WeaponDescription(W,V);
                 P->WeaponSketch.Add(P->Items.Num(),W*3+V);
                 P->Add(FHero::WeaponLabel(W,V),Info,bOwned ? FString(TEXT("可试用")) : FString::Printf(TEXT("%d 点"),60*G));
             }

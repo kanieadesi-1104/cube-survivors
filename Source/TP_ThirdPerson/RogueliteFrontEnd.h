@@ -55,6 +55,7 @@ struct FExpeditionPage
     int32 FirstVisible = INDEX_NONE;
     int32 PreviewSection = -2;
     TMap<int32,int32> WeaponSketch;
+    TMap<int32,FString> WeaponOrigin;
     uint32 AdjustableRows=0;
     bool HasAdjustment(int32 I) const
     {

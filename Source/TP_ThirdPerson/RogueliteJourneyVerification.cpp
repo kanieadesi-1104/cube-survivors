@@ -261,7 +261,7 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     {
         const int32 Other=1-int32(ChosenRole);
         RogueUI::Workshop(*PC,Other*9);
-        Check(PC->Page && PC->Page->Focus==Other*9 && PC->Page->WeaponSketch.Num()==18,
+        Check(PC->Page && PC->Page->Focus==Other*9 && PC->Page->WeaponSketch.Num()==18 && PC->Page->WeaponOrigin.Num()==18,
             TEXT("workshop offers schematics for all eighteen usable forms"));
         Shot(TEXT("workshop-other")); Next(115,.42); break;
     }

@@ -97,9 +97,9 @@ FString ARoguelitePlayerCharacter::WeaponDescription(int32 Family, int32 Variant
 {
 	if (Family < 0 || Family >= 6 || Variant < 0 || Variant > 2) return TEXT("尚未获得此家族武器。");
 	const FWeaponSpec W = FormSpec(Family, Variant);
-	const FString Handling = Family < 3 ? FString::Printf(TEXT("刃长 %.2f 米"), W.Range / 100.f)
-		: FString::Printf(TEXT("%d 发 · 换弹 %.2f 秒 · 射程 %.1f 米"), W.Capacity, W.Reload, W.Range / 100.f);
-	return FString::Printf(TEXT("%s · %.1f 伤害 · %.3f 秒 · %s\n%s"),
+	const FString Handling = Family < 3 ? FString::Printf(TEXT("刃长 %.2f 米   ·   挥击角度 %.0f°"), W.Range / 100.f, 2.f * W.HalfAngle)
+		: FString::Printf(TEXT("%d 发   ·   换弹 %.2f 秒   ·   射程 %.1f 米"), W.Capacity, W.Reload, W.Range / 100.f);
+	return FString::Printf(TEXT("%s   ·   伤害 %.1f   ·   间隔 %.3f 秒\n%s\n%s"),
 		Family == 1 || Family >= 4 ? TEXT("按住") : TEXT("点按"), W.Damage, W.Interval, *Handling, WeaponRules[Family][Variant]);
 }
 
