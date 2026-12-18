@@ -1,5 +1,7 @@
 #include "RogueliteJourney.h"
 #include "RogueliteDungeon.h"
+#include "RogueliteOutpost.h"
+#include "RoguelitePresentation.h"
 #include "AIController.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraActor.h"
@@ -177,8 +179,11 @@ FString URogueliteJourney::GetHint(const ARoguelitePlayerCharacter& Hero, const 
 void ARogueliteCampStation::Initialize(int32 InKind)
 {
     Kind = InKind;
-    SetTint(Kind == 2 ? FLinearColor(.95f,.62f,.12f) : Kind == 0 ? FLinearColor(.3f,.72f,.7f) : FLinearColor(.4f,.55f,.95f));
-    Visual->SetWorldScale3D(Kind == 2 ? FVector(1.1f, 1.1f, 1.8f) : FVector(1.2f, 1.2f, .8f));
+    // Solid footings remain easy to find even with scenery detail reduced.
+    Visual->SetCanEverAffectNavigation(false);
+    Visual->SetHiddenInGame(true);
+    Visual->SetWorldScale3D(Kind==2 ? FVector(.8,2.84,1.7) :
+        Kind==6 ? FVector(1.45,1.68,1.6) : Kind>=3 ? FVector(3.3,1.19,1.21) : FVector(1.53,1.41,.9));
 }
 
 bool ARogueliteCampStation::CanInteract() const
@@ -189,7 +194,22 @@ bool ARogueliteCampStation::CanInteract() const
 
 FString ARogueliteCampStation::GetPrompt() const
 {
-    return Kind == 2 ? TEXT("E  前往石门遗迹 · 开始正式冒险") : Kind == 0 ? TEXT("E  选择剑士 · 大剑练习") : TEXT("E  选择枪手 · 手枪练习");
+    if (Kind==2)
+    {
+        const auto* J=RogueJourney::Get(this);
+        const bool bRegional=J && J->Profile.Setup.Challenge==EExpeditionChallenge::Region;
+        return TEXT("前往")+RogueProfile::Region(bRegional ? J->Profile.Setup.Region : 1)+TEXT("  ·  出发");
+    }
+    if (Kind<2)
+    {
+        const auto* J=RogueJourney::Get(this);
+        const FString Name=Kind==0?TEXT("选择剑士"):TEXT("选择枪手");
+        if (!J) return Name;
+        const auto& S=J->Profile.Setup;
+        return Name+TEXT("  ·  ")+ARoguelitePlayerCharacter::WeaponLabel(S.Weapon[Kind],S.Form[Kind]);
+    }
+    static const TCHAR* Facilities[] = {TEXT("任务台  ·  准备出发"),TEXT("工坊  ·  研究蓝图"),TEXT("档案馆  ·  图鉴与训练"),TEXT("观景台  ·  外观与纪念")};
+    return Facilities[FMath::Clamp(Kind-3,0,3)];
 }
 
 void ARogueliteCampStation::Interact(ARoguelitePlayerCharacter* Player)
@@ -197,14 +217,25 @@ void ARogueliteCampStation::Interact(ARoguelitePlayerCharacter* Player)
     if (!CanInteract() || !Player || Player->IsDead()) return;
     auto* PC = Cast<ARoguelitePlayerController>(Player->GetController());
     if (!PC || !PC->IsGameplayInputAllowed() || FVector::Dist2D(Player->GetActorLocation(), GetActorLocation()) > 275) return;
-    if (Kind == 2) PC->DepartCamp();
-    else
+    if (Kind==2) { PC->DepartCamp(); return; }
+    if (Kind>=3)
     {
-        Player->SetRole(Kind == 0 ? ERogueliteRole::Swordfighter : ERogueliteRole::Gunner);
+        static const TCHAR* Reactions[]={TEXT("Guide"),TEXT("Mechanic"),TEXT("Keeper"),TEXT("Map")};
+        ARoguelitePresentation::Sound(GetWorld(),Reactions[FMath::Clamp(Kind-3,0,3)],FVector::ZeroVector,.93f);
+        RogueUI::Camp(*PC,Kind);
+        return;
+    }
+    if (auto* J=RogueJourney::Get(this))
+    {
+        auto& S=J->Profile.Setup;
+        if (S.Role!=Kind && S.Goal>=1 && S.Goal<=6) S.Goal=0;
+        PC->SelectMenuRole(Kind==0?ERogueliteRole::Swordfighter:ERogueliteRole::Gunner);
+        Player->SetRole(J->CampRole);
+        Player->ConfigureStartingLoadout(S.Weapon[Kind],S.Form[Kind],S.Skill[Kind],RogueExpedition::HasBurst(this,Kind),S.Outfit[Kind]);
         Player->SetRunActive(true);
-        PC->SelectMenuRole(Player->GetRole());
-        if (auto* Journey = RogueJourney::Get(this)) Journey->CampRole = Player->GetRole();
-        Player->SetStatusMessage(Player->GetRoleLabel() + TEXT(" · 已准备好，练习后走向金色石门"));
+        J->bDirty=true;
+        ARoguelitePresentation::Sound(GetWorld(),TEXT("Swap"),GetActorLocation(),.9f);
+        Player->SetStatusMessage(Player->GetRoleLabel()+TEXT("  ·  ")+ARoguelitePlayerCharacter::WeaponLabel(S.Weapon[Kind],S.Form[Kind]));
     }
 }
 
@@ -216,10 +247,17 @@ void ARogueliteCamp::Box(FVector Offset, FVector Size, FLinearColor Tint)
     if (!Actor) return;
     auto* Mesh = Actor->GetStaticMeshComponent();
     Mesh->SetMobility(EComponentMobility::Movable);
+    Mesh->SetCanEverAffectNavigation(false);
     Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
     Mesh->SetWorldScale3D(Size / 100);
-    Mesh->SetCanEverAffectNavigation(false);
-    if (auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_RogueliteTint.M_RogueliteTint")))
+    if (Tint.A<.5f)
+    {
+        Mesh->SetHiddenInGame(true);
+        Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Mesh->SetCollisionResponseToChannel(ECC_Pawn,ECR_Block);
+        if (Size.Z>280 && FMath::Abs(Offset.Y)<1030) Mesh->SetCollisionResponseToChannel(ECC_Camera,ECR_Block);
+    }
+    else if (auto* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Roguelite/Materials/M_RogueliteTint.M_RogueliteTint")))
     {
         auto* Instance = UMaterialInstanceDynamic::Create(Material, Mesh);
         Instance->SetVectorParameterValue(TEXT("Tint"), Tint);
@@ -231,20 +269,24 @@ void ARogueliteCamp::Box(FVector Offset, FVector Size, FLinearColor Tint)
 void ARogueliteCamp::BeginPlay()
 {
     Super::BeginPlay();
-    Box(FVector(0,0,-45), FVector(2700,2400,90), FLinearColor(.17f,.24f,.25f));
-    for (int32 Sign : {-1,1})
+    if (auto* Decor=GetWorld()->SpawnActor<ARogueliteOutpost>(Origin(),FRotator::ZeroRotator)) Props.Add(Decor);
+    Box({0,0,-45},{2700,2400,90},FLinearColor(.017f,.025f,.035f));
+    for (double Sign:{-1.,1.})
     {
-        Box(FVector(0,Sign*1180,130), FVector(2700,60,260), FLinearColor(.26f,.32f,.32f));
-        Box(FVector(Sign*1320,0,130), FVector(60,2400,260), FLinearColor(.26f,.32f,.32f));
-        Box(FVector(1040,Sign*190,200), FVector(100,100,400), FLinearColor(.42f,.40f,.26f));
+        Box({0,Sign*1194,260},{2700,66,520},FLinearColor::Transparent);
+        Box({Sign*1341,0,260},{62,2400,520},FLinearColor::Transparent);
+        Box({1034,Sign*218,202},{116,121,404},FLinearColor::Transparent);
     }
-    Box(FVector(1040,0,425), FVector(100,480,70), FLinearColor(.8f,.6f,.2f));
-    for (int32 Index = 0; Index < 7; ++Index)
-        Box(FVector(-650+Index*240,0,2), FVector(160,200,4), FLinearColor(.38f,.39f,.3f));
-    const FVector Stations[] = {FVector(-150,-480,50), FVector(-150,480,50), FVector(1040,0,90)};
-    for (int32 Index=0; Index<3; ++Index)
-        if (auto* Station = GetWorld()->SpawnActor<ARogueliteCampStation>(Origin()+Stations[Index], FRotator::ZeroRotator))
+    Box({-1028,298,55},{198,198,110},FLinearColor::Transparent);
+    FVector Stations[7];
+    for (int32 Index=0;Index<7;++Index)
+    {
+        Stations[Index]=ARogueliteOutpost::Station(Index);
+        if (auto* Station=GetWorld()->SpawnActor<ARogueliteCampStation>(Origin()+Stations[Index],FRotator::ZeroRotator))
         { Station->Initialize(Index); Props.Add(Station); }
+        if (Index>=3 && Index<=5)
+            Box(Stations[Index]+FVector(0,Index%2?-130:130,92),{448,254,304},FLinearColor::Transparent);
+    }
     for (int32 Index=0; Index<2; ++Index)
     {
         auto* Display = GetWorld()->SpawnActor<AStaticMeshActor>(Origin()+Stations[Index]+FVector(0,0,55), FRotator(0,90,0));
@@ -302,8 +344,8 @@ void ARogueliteGameMode::StageCamp()
     auto* PC = GetWorld()->GetFirstPlayerController();
     if (!PC) return;
     if (!IsValid(Camp)) Camp = GetWorld()->SpawnActor<ARogueliteCamp>();
-    const FVector Eye = ARogueliteCamp::Origin()+FVector(-1990,-950,790);
-    const FRotator Facing = FRotator(-14,14,0);
+    const FVector Eye = ARogueliteCamp::Origin()+FVector(-2490,-1190,920);
+    const FRotator Facing = FRotator(-12,4,0);
     auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
     if (!Camera) Camera = GetWorld()->SpawnActor<ACameraActor>(Eye,Facing);
     if (Camera)

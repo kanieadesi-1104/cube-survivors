@@ -62,7 +62,7 @@ class TP_THIRDPERSON_API ARogueliteCampStation : public ARogueliteInteractable
 {
     GENERATED_BODY()
 public:
-    // 0 sword rack, 1 gun rack, 2 expedition gate.
+    // 0 sword, 1 gun, 2 gate, 3 desk, 4 forge, 5 archive, 6 overlook.
     void Initialize(int32 InKind);
     virtual bool CanInteract() const override;
     virtual FString GetPrompt() const override;
