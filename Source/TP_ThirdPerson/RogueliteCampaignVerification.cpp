@@ -54,6 +54,9 @@ void ARogueliteCampaignVerification::Next(EStep InStep)
 
 void ARogueliteCampaignVerification::Finish()
 {
+    if (bStoryFrames)
+        Check(StoryPhotos==9 && NoteMaps==3,
+            FString::Printf(TEXT("STORY_COVERAGE exhibits=%d/9 notes=%d/3"),StoryPhotos,NoteMaps));
     if (Failures == 0 && !bEventAudit && (!Mode || !Mode->DidWin() || Floor != 4)) Check(false,TEXT("campaign stopped before victory"));
     UE_LOG(LogTemp, Display, TEXT("CAMPAIGN_V3 COMPLETE cases=%d failures=%d chests=%d bosses=%d"), Cases, Failures, Collected, Bosses.Num());
     Step = EStep::End;
@@ -379,7 +382,10 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
     for (auto K : PendingRelease) Key(K, false);
     PendingRelease.Reset();
     StepAge += DeltaSeconds;
-    if (Now - Started > 235 || StepAge > 45.0f || Player->IsDead())
+    // The story capture run also waits for nine camera settles, three map
+    // inputs and a live signal beat. Keep the same per-action stall guard.
+    const double TimeBudget=bStoryFrames ? 390. : 235.;
+    if (Now - Started > TimeBudget || StepAge > 45.0f || Player->IsDead())
     {
         Check(false, FString::Printf(TEXT("unexpected stop at phase %d wave %d age %.1f dead %d"), int32(Step), LastWave, StepAge, Player->IsDead()));
         Finish(); return;
@@ -400,6 +406,7 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
         PC->ResumeGame();
         PC->SetViewTarget(Player);
         bRendered = FParse::Value(FCommandLine::Get(), TEXT("capturefolder="), CaptureDirectory);
+        bStoryFrames=bRendered && bRegionAudit && !bEventAudit && FParse::Param(FCommandLine::Get(),TEXT("storyframes"));
         if (bRendered) IFileManager::Get().MakeDirectory(*CaptureDirectory, true);
         if (bEventAudit) { NextSurvey(); break; }
         Check(Player->GetHealth() == (RogueV8::UseReferenceStats() ? 6 : 10) && Player->GetShield() == (RogueV8::UseReferenceStats() ? 5 : 10) && Player->GetStamina() == Player->GetMaxStamina(), TEXT("starts with the selected profile's full health, shield and stamina"));
@@ -479,6 +486,7 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
         if (StepAge >= .5f) VerifyFloor();
         break;
     case EStep::Room:
+        if (bStoryFrames && !CaptureStoryFrame()) break;
         StartRoom();
         break;
     case EStep::Approach:

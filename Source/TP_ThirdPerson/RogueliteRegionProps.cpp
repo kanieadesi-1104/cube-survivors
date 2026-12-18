@@ -335,3 +335,461 @@ void RogueRegionArt::ServiceProps(const FRogueliteRoom& Site,int32 Floor,bool bG
     default: break;
     }
 }
+
+bool RogueRegionArt::StorySite(const TArray<FRogueliteRoom>& Rooms,int32 Floor,int32 RoomId,FStorySite& OutSite)
+{
+    if (Floor<1 || Floor>3 || !Rooms.IsValidIndex(RoomId)) return false;
+    const auto& Room=Rooms[RoomId];
+    if (RoomId==7 && Room.Type==ERogueliteRoomType::Shop)
+    {
+        // The shop faces west even when the generated main road turns.
+        OutSite={RogueRegion::ServicePoint(Room)+FVector(0,-415,0),FRotator::ZeroRotator};
+        return true;
+    }
+    const bool Entry=RoomId==0 && Room.Type==ERogueliteRoomType::Start;
+    const bool Exit=RoomId==3 && Room.Type==ERogueliteRoomType::Combat;
+    if ((!Entry && !Exit) || Room.Neighbors.Num()!=(Entry ? 1 : 2)) return false;
+    // Link order encodes the incoming edge first. A gallery can intervene
+    // between room 3 and the guardian, even around a ninety-degree corner.
+    const int32 Next=Room.Neighbors.Last();
+    if (!Rooms.IsValidIndex(Next)) return false;
+    const FVector Along=(Rooms[Next].Center-Room.Center).GetSafeNormal2D();
+    if (Along.IsNearlyZero()) return false;
+    const FVector Side(-Along.Y,Along.X,0);
+    const double Edge=FMath::Abs(Along.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
+    OutSite={Room.Center+Along*(Entry ? 696. : Edge-174.)-Side*(Entry ? 422. : 470.),Along.Rotation()};
+    return true;
+}
+
+namespace RogueRegionArt::FieldNotes
+{
+    using Services::Dark;
+    using Services::Iron;
+    using Services::Wood;
+    using Services::Plank;
+    using Services::Brass;
+    using Services::Gold;
+    using Services::Ice;
+    using Services::Coal;
+    using Services::Heat;
+    const FColor Chalk(248,240,207), Paper(255,251,230), Wax(212,65,42);
+    const FColor Slate(94,104,92), Stone(178,174,138), Moss(87,137,69), Leaf(137,165,86);
+    const FColor Enamel(54,92,106), Patina(55,131,129), Burnish(251,197,98);
+
+    void CharcoalSketch(const FBrush& B,double Size)
+    {
+        // The four legs can pass for a work table until the head, tail and
+        // little horn are noticed. Three sizes appear on the last tablet.
+        auto Smudge=[&](double Y,double Z,double W,double H,double Angle=0.)
+        {
+            B.Put(0,Y*Size,Z*Size,2.1,W*Size,H*Size,Coal,Angle);
+        };
+        Smudge(0,2,34,9);
+        for (int32 X : {-14,-8,7,14}) Smudge(X,-6,3,12);
+        Smudge(-20,6,9,9);
+        Smudge(-18,12,4,7,-24);
+        Smudge(19,7,4,8,32);
+    }
+
+    // A wax seal sits at the actual observation coordinate. Turn the face
+    // towards the walkway so it can be read from beside the object as well.
+    void Letter(const FBrush& B)
+    {
+        B.Put(14,0,-65,14,17,128,Wood);
+        B.Put(14,0,-116,26,26,19,Brass);
+        B.Put(11,0,0,12,87,61,Dark);
+        B.Put(5,0,0,6,79,54,Paper,0,0,.24f);
+        for (int32 S : {-1,1})
+        {
+            B.Put(1,20*S,11,3,44,4,FColor(145,117,87),-S*29);
+            B.Put(0,6*S,-12,4,7,18,Wax,S*17);
+        }
+        B.Put(0,0,0,9,18,18,Wax,45,0,.18f);
+        B.Put(-5,0,0,3,8,8,Burnish,45,0,.19f);
+    }
+
+    // Match the notch, two bronze fasteners and impressed strokes on the
+    // fallen plaque to its place in the row at the outer gate.
+    void Plaque(const FBrush& B,int32 Mark,bool Fresh=false)
+    {
+        B.Put(0,0,0,18,64,85,Fresh ? Chalk : Stone);
+        B.Put(0,0,45,18,54,11,Fresh ? Chalk : Stone);
+        B.Put(-10,0,-32,4,49,5,Fresh ? Burnish : Slate);
+        for (int32 S : {-1,1}) B.Put(-10,20*S,34,6,8,8,Fresh ? Burnish : Brass,45);
+        if (Fresh) return;
+        const FColor Stroke(52,66,65);
+        if (Mark==0)
+        {
+            // The central name 陆桥 is engraved vertically above the sheep.
+            auto Line=[&](double Y,double Z,double Length,double Angle=0.)
+            {
+                B.Put(-10,Y,Z,4,Length,2.45,Stroke,Angle);
+            };
+            Line(-12,13,21,90); Line(-8,22,10);
+            Line(-6,18,9,-35); Line(-6,11,9,35); Line(-7,7,7);
+            Line(6,18,14); Line(6,13,19); Line(6,13,23,90);
+            Line(6,4,16); Line(-1,7,8,90); Line(13,7,8,90);
+            Line(-10,-13,22,90); Line(-10,-8,12);
+            Line(-13,-13,10,-56); Line(-7,-13,8,54);
+            Line(6,-4,13,-10); Line(6,-9,17);
+            Line(2,-11,12,-43); Line(10,-12,12,43);
+            Line(2,-20,10,-76); Line(10,-20,11,90);
+        }
+        else if (Mark==1)
+        {
+            B.Put(-10,0,23,5,6,7,Stroke,19);
+            B.Put(-10,0,16,5,45,5,Stroke);
+            for (int32 S : {-1,1}) B.Put(-10,20*S,11,5,5,12,Stroke);
+            B.Put(-10,0,1,5,41,5,Stroke);
+            B.Put(-10,3,-10,5,6,22,Stroke);
+            B.Put(-10,-1,-20,5,14,5,Stroke);
+        }
+        else
+        {
+            for (int32 S : {-1,1})
+            {
+                B.Put(-10,11*S,1,5,6,43,Stroke);
+                B.Put(-10,0,10*S,5,45,6,Stroke);
+            }
+        }
+    }
+
+    void NameStones(const FBrush& B,int32 RoomId)
+    {
+        if (RoomId==0)
+        {
+            B.Put(14,0,24,124,267,48,Slate);
+            B.Put(16,0,57,109,251,22,Stone);
+            B.Put(32,0,112,44,245,96,Slate);
+            B.Put(35,0,170,78,259,24,Stone);
+            for (int32 J=-1; J<=1; ++J)
+            {
+                const FVector Base=B.Origin+B.Turn.RotateVector(FVector(0,J*80,110));
+                Plaque({B.Parts,Base,B.Turn},J<0 ? 1 : J==0 ? 0 : 2);
+                B.Put(16,J*79-9,186,63,64,13,J ? Moss : Leaf);
+            }
+            for (int32 I=0;I<4;++I) B.Put(-38,-93+I*29,62+6*(I%2),25,29,16+9*(I%2),I%2 ? Moss : Leaf,19*I);
+            B.Put(-49,-15,26,7,101,37,Stone);
+            CharcoalSketch({B.Parts,B.Origin+B.Turn.RotateVector({-53.,-15.,26.}),B.Turn},1.14);
+        }
+        else if (RoomId==7)
+        {
+            // Narrow copy desk. The loose slate tilts against the back rail,
+            // half covered by moss. A rubbed sheet and charcoal lie below it.
+            for (int32 X : {-53,53}) for (int32 Y : {-65,65})
+                B.Put(X,Y,43,20,20,86,Wood);
+            B.Put(0,0,73,143,153,16,Wood);
+            B.Put(0,0,87,154,178,13,Plank);
+            B.Put(51,-24,132,19,119,84,Slate);
+            const FVector Loose=B.Origin+B.Turn.RotateVector(FVector(29,-32,140));
+            Plaque({B.Parts,Loose,B.Turn},1);
+            CharcoalSketch({B.Parts,Loose+FVector(9.8,0,0),FRotator(0,180,0)},.72);
+            for (int32 I=0; I<4; ++I)
+                B.Put(11,-60+I*17,100+I%2*7,28,19,18+I%2*12,I%2 ? Leaf : Moss,-14+I*13);
+            B.Put(4,39,96,76,47,5,Chalk,0,-7,.06f);
+            for (int32 I=0;I<4;++I) B.Put(21-I*12,36+I*2,99,5,26-(I%2)*11,2,Slate,0,-7);
+            B.Put(-43,26,99,9,84,9,Coal,0,16);
+            B.Put(-54,65,99,14,21,14,Brass,0,16);
+            B.Put(-71,-36,73,7,57,31,Chalk);
+            CharcoalSketch({B.Parts,B.Origin+B.Turn.RotateVector({-75.,-36.,73.}),B.Turn},.72);
+        }
+        else
+        {
+            B.Put(19,0,26,121,223,51,Slate);
+            B.Put(19,0,55,116,234,18,Stone);
+            for (int32 S : {-1,1})
+            {
+                B.Put(18,90*S,125,37,34,151,Wood);
+                B.Put(18,90*S,91,43,39,18,Brass);
+                B.Bar({16.,S*41.,201.},{-3.,S*20.,166.},6,6,Brass);
+            }
+            B.Put(17,0,204,47,234,24,Plank);
+            B.Put(12,0,214,50,248,12,Moss);
+            Plaque({B.Parts,B.Origin+B.Turn.RotateVector(FVector(0,0,132)),B.Turn},0,true);
+            for (int32 I=0; I<3; ++I)
+            {
+                const FVector Back=B.Origin+B.Turn.RotateVector(FVector(9.8,I==1 ? 10 : -6,111+22*I));
+                CharcoalSketch({B.Parts,Back,FRotator(0,B.Turn.Yaw+180.,0)},.76-I*.1);
+            }
+            // Spare chisel and the pale offcuts from the repaired stone.
+            B.Put(-32,-73,74,28,41,22,Chalk,0,18);
+            B.Put(-24,-28,75,18,24,24,Stone,0,-22);
+            B.Put(-42,15,69,9,69,10,Iron,0,16);
+        }
+    }
+
+    void EmptySkiff(const FBrush& B)
+    {
+        // Exposed sand under the keel, empty thwarts and the oar left
+        // against the near gunwale. Keep a clear strip along the boardwalk.
+        B.Put(10,4,4,142,253,7,FColor(150,135,101),0,8);
+        B.Put(2,-15,13,85,196,15,Wood);
+        for (int32 I=-2;I<=2;++I) B.Put(1,I*39,26,101,37,16,I%2 ? Plank : Wood);
+        for (int32 S : {-1,1})
+        {
+            B.Put(S*56,0,47,18,174,58,Patina);
+            B.Put(S*61,0,77,19,180,12,Chalk);
+            B.Put(S*61,0,52,15,172,8,Brass);
+            B.Put(0,S*52,64,111,22,11,Plank);
+            for (int32 J : {-1,1})
+            {
+                B.Put(S*39,J*102,53,21,55,64,Enamel,0,S*J*42);
+                B.Put(S*39,J*102,87,23,56,11,Chalk,0,S*J*42);
+            }
+            B.Put(0,S*122,65,54,19,72,Patina);
+            B.Put(0,S*123,105,61,20,13,Brass);
+        }
+        B.Bar({-80.,-111.,19.},{14.,39.,115.},8,9,Wood);
+        B.Put(-75,-104,24,24,44,15,Plank,0,-28);
+        B.Put(-75,-107,33,23,9,8,Chalk,0,-28);
+        B.Put(16,121,137,16,16,84,Wood);
+        B.Put(16,121,158,18,19,16,Brass);
+        B.Bar({16.,121.,142.},{-74.,103.,86.},6,6,Stone);
+        B.Bar({-74.,103.,86.},{-37.,110.,88.},6,6,Stone);
+        B.Put(-44,108,87,28,18,14,Stone,34);
+        // A child's pair of oilskin boots remains between the empty seats.
+        for (int32 S : {-1,1})
+        {
+            B.Put(21,S*15,56,20,20,42,Gold);
+            B.Put(15,S*15,43,34,22,15,Burnish);
+            B.Put(15,S*15,36,34,22,6,Dark);
+            B.Put(21,S*15,77,24,24,8,Brass);
+            B.Put(21,S*15,81,14,14,3,Coal);
+        }
+        // The wet prints continue onto the landing, even when a rotated
+        // entrance runs parallel to the water instead of across it.
+        for (int32 I=0;I<5;++I)
+            B.Put(-97-I*36,-28,6,34,132,7,I%2 ? Wood : Plank);
+        for (int32 I=0;I<4;++I)
+        {
+            B.Put(-108-I*40,-66+I*14+I%2*20,10.4,22,14,2,Dark,0,-18);
+            B.Put(-92-I*40,-71+I*14+I%2*20,10.4,7,13,2,Dark,0,-18);
+        }
+    }
+
+    void WaterGauge(const FBrush& B)
+    {
+        // A closed valve and three high-water lines. The fixed hand wheel
+        // sits in front of the taller, turning water mill on the dock.
+        B.Put(13,0,99,132,159,15,Dark);
+        B.Put(46,-14,169,28,107,129,Enamel);
+        B.Put(18,-14,165,54,73,82,Iron);
+        B.Put(-8,-14,165,61,43,43,Brass);
+        for (int32 S : {-1,1})
+        {
+            B.Put(32,-14+S*48,157,23,15,128,Brass);
+            B.Put(12,-14+S*41,134,21,18,56,Patina);
+        }
+        B.Arch(-45,-14,166,47,12,12,Wax,18,13);
+        B.Put(-46,-14,166,22,19,19,Gold,45);
+        for (int32 I=0; I<3; ++I) B.Put(-44,-14,166,12,89,7,Brass,I*60);
+        B.Put(29,62,175,28,44,145,Dark);
+        B.Put(12,62,175,9,36,146,Stone);
+        for (int32 I=0;I<9;++I)
+        {
+            const bool Long=I%3==1;
+            B.Put(5,62-(Long ? 0 : 8),118+I*14,8,Long ? 42 : 17,Long ? 8 : 4,Long ? Ice : Dark,0,0,Long ? .15f : 0.f);
+        }
+        B.Put(26,62,253,33,52,13,Brass);
+        B.Put(46,-14,234,35,109,12,Chalk);
+        B.Put(-78,-22,47,7,99,30,Chalk);
+        for (int32 K=0;K<3;++K) B.Put(-83,-59+K*16,47,4,9,9,Enamel);
+        B.Put(-83,2,47,4,29,9,Enamel);
+    }
+
+    void FusionPanel(const FBrush& B)
+    {
+        // The two working benches still offer circuit fusion. Connect the
+        // two coloured sockets to a single result on the front apron.
+        B.Put(-79,57,44,11,43,65,Dark);
+        B.Put(-86,57,39,5,4,18,Brass);
+        for (int32 S : {-1,1})
+        {
+            B.Put(-86,57+S*6,51,5,5,19,S<0 ? Gold : Ice,-S*38);
+            B.Put(-88,57+S*10,62,7,13,13,S<0 ? Gold : Ice,45,0,.17f);
+        }
+        B.Put(-87,57,27,8,18,18,Burnish,45,0,.16f);
+        B.Put(-92,57,27,5,9,9,Chalk,45,0,.29f);
+    }
+
+    void SignalLamp(const FBrush& B,TArray<FBlock>& Lens)
+    {
+        B.Put(28,0,19,97,202,39,Dark);
+        B.Put(28,0,41,104,213,13,Brass);
+        B.Put(42,-57,138,32,32,188,Wood);
+        B.Put(42,5,226,38,163,26,Plank);
+        B.Bar({42.,-54.,155.},{42.,8.,222.},16,16,Wood);
+        B.Put(42,41,195,10,10,43,Brass);
+        B.Put(42,41,182,68,68,14,Dark);
+        B.Put(42,41,172,78,78,10,Brass);
+        B.Put(42,41,90,71,71,16,Dark);
+        B.Put(42,41,96,76,76,8,Brass);
+        for (int32 X : {-1,1}) for (int32 Y : {-1,1})
+            B.Put(42+30*X,41+30*Y,133,9,9,75,Enamel);
+        const FBrush Glass{Lens,B.Origin,B.Turn};
+        Glass.Put(42,41,133,56,56,70,Burnish,0,0,.36f);
+        // Three studs and a bar stay readable even with reduced flashing.
+        B.Put(-15,0,54,28,213,42,Enamel);
+        for (int32 K=0; K<3; ++K) B.Put(-31,-78+K*37,54,10,21,19,Ice,0,0,.27f);
+        B.Put(-31,57,54,10,69,19,Ice,0,0,.27f);
+        B.Put(42,-57,147,43,43,19,Brass);
+        B.Put(42,-57,85,46,45,14,Brass);
+        B.Put(-60,-39,6,105,144,8,FColor(122,102,79));
+        for (int32 I=0;I<2;++I)
+        {
+            const int32 Y=I*64-73;
+            B.Put(-65+I*20,Y,11,22,14,3,Coal);
+            B.Put(-83+I*20,Y,11,9,13,3,Coal);
+            B.Put(-66+I*19,Y+28,11,13,14,3,Dark);
+            for (int32 K=-1;K<=1;++K) B.Put(-55+I*19-K*K*3,Y+28+K*7,11,5,5,3,Dark);
+        }
+    }
+
+    // Reuse the flanged halves, alignment holes and centre pin across the
+    // failed joint, the casting tray, and the completed fitting for the camp.
+    void Clasp(const FBrush& B,int32 Stage)
+    {
+        const int32 Gap=Stage==0 ? 14 : Stage==1 ? 9 : 0;
+        const FColor Metal=Stage==0 ? FColor(158,96,63) : Stage==1 ? Heat : Burnish;
+        for (int32 S : {-1,1})
+        {
+            if (Stage==0 && S>0) continue;
+            const int32 Z=(Stage==0 ? S*12 : 0);
+            const int32 Wing=S*(48+Gap);
+            B.Put(0,Wing,Z,17,19,78,Metal);
+            B.Put(0,Wing+S*11,Z,21,11,43,Stage==0 ? Iron : Brass);
+            B.Put(-11,Wing,Z,7,13,13,Coal,45);
+            for (int32 Edge : {-1,1})
+            {
+                B.Put(0,S*(24+Gap),Z+Edge*37,18,57,17,Metal);
+                B.Put(0,S*(47+Gap),Z+Edge*33,20,18,18,Metal,45);
+                B.Put(-10,S*(39+Gap),Z+Edge*37,7,10,10,Iron,45);
+            }
+        }
+        if (Stage==2)
+        {
+            B.Put(-2,0,0,22,16,102,Gold);
+            B.Put(-14,0,0,8,26,26,Brass,45);
+            B.Put(-19,0,0,4,13,13,Chalk,45,0,.24f);
+        }
+    }
+
+    void Bell(const FBrush& B)
+    {
+        B.Put(0,0,14,13,13,11,Brass,45);
+        B.Put(0,0,2,20,23,19,Burnish);
+        B.Put(0,0,-8,26,29,8,Brass);
+        B.Put(0,0,-14,9,9,9,Gold,45);
+        B.Put(-11,-6,5,4,6,8,Chalk);
+    }
+
+    void BridgeFitting(const FBrush& B,int32 RoomId)
+    {
+        auto Face=[&](FVector Local)
+        {
+            return FBrush{B.Parts,B.Origin+B.Turn.RotateVector(Local),B.Turn};
+        };
+        if (RoomId==0)
+        {
+            for (int32 S : {-1,1})
+            {
+                B.Put(23,S*77,19,115,103,38,Iron);
+                B.Put(23,S*77,39,123,103,13,Brass);
+                B.Put(36,S*70,86+12*S,53,111,91+24*S,Coal);
+                B.Put(31,S*89,135+24*S,66,67,17,Iron);
+                B.Put(3,S*97,82,16,22,74,Wood);
+                B.Put(-9,S*97,92,12,14,14,Brass,45);
+                for (int32 K=0;K<3;++K)
+                    B.Put(29,S*(21+K*12),116+S*19+K*7,23,15,33,Wood,S*17);
+            }
+            Clasp(Face({1,0,93}),0);
+            B.Put(-32,-16,9,39,28,17,Iron,0,19);
+            B.Put(-56,-39,14,26,23,23,Brass,0,-24);
+            for (int32 I=0;I<3;++I) B.Put(37,0,9+I*28,92,19,14,Iron);
+            B.Bar({-9.,-16.,119.},{-26.,11.,93.},6,6,Wax);
+            B.Bar({-26.,11.,93.},{-29.,18.,67.},6,6,Wax);
+            Bell(Face({-29,18,50}));
+        }
+        else if (RoomId==7)
+        {
+            B.Put(8,0,100,138,168,21,Iron);
+            B.Put(17,0,158,34,159,124,Coal);
+            for (int32 S : {-1,1})
+            {
+                B.Put(9,S*81,159,36,11,134,Brass);
+                B.Put(9,0,159+S*61,35,169,13,Iron);
+                B.Bar({24.,S*64.,210.},{62.,S*64.,102.},13,13,Iron);
+                B.Put(-42,S*60,112,32,32,9,Dark);
+                B.Put(-42,S*60,118,14,14,6,Gold,45);
+            }
+            Clasp(Face({-9,0,159}),1);
+            B.Put(-46,-4,113,47,75,5,Enamel);
+            for (int32 S : {-1,1})
+            {
+                B.Put(-46,-4+26*S,116,29,4,3,Chalk);
+                B.Put(-46+S*13,-4,116,4,56,3,Chalk);
+                B.Put(-46,-4+25*S,118,7,7,3,Gold,0,45);
+            }
+            B.Put(-77,-12,49,5,91,46,Enamel);
+            B.Put(-81,-34,48,5,26,5,Chalk);
+            B.Put(-81,-34,60,5,26,5,Chalk);
+            B.Put(-81,-47,54,5,5,16,Chalk);
+            B.Put(-81,7,54,5,20,20,Gold,45);
+            B.Put(-84,7,54,5,10,10,Enamel,45);
+        }
+        else
+        {
+            // Freight case on a runner trolley. The finished pin is clipped
+            // through the centre of both halves, above the return label.
+            for (int32 X : {-1,1}) for (int32 Y : {-1,1})
+            {
+                B.Put(29+X*38,Y*86,27,23,42,42,Coal,45);
+                B.Put(29+X*51,Y*86,27,8,19,19,Brass,45);
+            }
+            B.Put(27,0,53,124,226,23,Iron);
+            B.Put(31,0,108,89,188,92,Wood);
+            for (int32 K=0;K<4;++K) B.Put(26,0,79+K*26,89,181,23,K%2 ? Wood : Plank);
+            for (int32 S : {-1,1})
+            {
+                B.Put(28,S*80,119,104,15,112,Dark);
+                B.Put(-28,S*80,97,9,14,14,Brass,45);
+                B.Put(-28,S*80,146,9,14,14,Brass,45);
+            }
+            B.Put(26,0,168,103,196,13,Plank);
+            Clasp(Face({-27,0,119}),2);
+            B.Put(27,0,177,28,195,9,Patina);
+            B.Put(27,71,182,46,37,6,Paper,0,9);
+            B.Bar({-39.,-48.,119.},{-48.,-69.,105.},6,6,Wax);
+            B.Bar({-48.,-69.,105.},{-55.,-45.,88.},6,6,Wax);
+            Bell(Face({-55,-45,71}));
+            B.Put(-37,0,53,9,107,28,Chalk);
+            for (int32 I=0;I<4;++I)
+            {
+                B.Put(-43,-32+I*21,54,4,14,15,Enamel);
+                B.Put(-46,-32+I*21,54,4,I%2 ? 5 : 8,6,Chalk);
+            }
+        }
+    }
+}
+
+void RogueRegionArt::StoryProps(const FStorySite& Site,int32 Floor,int32 RoomId,TArray<FBlock>& Parts,TArray<FBlock>& Lens)
+{
+    const FBrush B{Parts,Site.Base,Site.Facing};
+    FieldNotes::Letter({Parts,Site.Letter(),FRotator(0,Site.Facing.Yaw-34.,0)});
+    if (Floor==1) FieldNotes::NameStones(B,RoomId);
+    else if (Floor==3) FieldNotes::BridgeFitting(B,RoomId);
+    else if (RoomId==0) FieldNotes::EmptySkiff(B);
+    else if (RoomId==7) FieldNotes::WaterGauge(B);
+    else FieldNotes::SignalLamp(B,Lens);
+    if (RoomId==7 && Floor>=2) FieldNotes::FusionPanel(B);
+}
+
+float RogueRegionArt::SignalPulse(float Time)
+{
+    // A quiet gap separates the four-beat signals. Ease both edges of each
+    // pulse and leave a dim pilot flame between them.
+    const float Phase=FMath::Fmod(Time,5.8f);
+    const float Width=Phase>=2.7f ? 1.62f : .54f;
+    const float InBeat=Phase>=2.7f ? Phase-2.7f : FMath::Fmod(Phase,.9f);
+    return FMath::SmoothStep(0.f,.16f,FMath::Min(InBeat,Width-InBeat));
+}

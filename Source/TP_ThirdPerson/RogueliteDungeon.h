@@ -9,6 +9,7 @@ enum class ERogueliteEnemyType : uint8;
 class ARogueliteGameMode;
 class ARoguelitePlayerCharacter;
 class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 
 enum class ERogueliteRoomType : uint8 { Start, Combat, Reward, Shop, Boss, Passage, Event };
 enum class ERogueliteRoomState : uint8 { Unvisited, Sealing, Combat, Opening, Cleared };
@@ -141,6 +142,9 @@ public:
     int32 GetActiveRoomId() const { return ActiveRoomId; }
     int32 GetCurrentRoomId() const { return CurrentRoomId; }
     FVector GetRouteWaypoint(int32 ToRoom,const FVector& From) const;
+    // Centre of the sealed letter in world space. Discovery also checks
+    // distance, current room and encounter state in the journey subsystem.
+    bool GetStoryAnchor(int32 RoomId,FVector& OutLocation) const;
     const TArray<FRogueliteRoom>& GetRooms() const { return Rooms; }
     const TArray<TObjectPtr<ARogueliteRoomDoor>>& GetDoors() const { return Doors; }
     int32 GetAliveEnemyCount(int32 RoomId) const;
@@ -254,7 +258,7 @@ private:
     bool FindFormationPoint(const FRogueliteRoom& Room, int32 Index, FVector& OutLocation, TConstArrayView<FVector> Reserved, bool bStaging) const;
     bool FindPressurePoint(const FRogueliteRoom& Room, int32 Index, FVector& InOutLocation, TConstArrayView<FVector> Reserved, bool bStaging, bool bVanguard) const;
     int32 FindRoom(const FVector& Position, float Margin = 0) const;
-    int32 FindApproach(const FRogueliteRoom& Room,const FVector& Position) const;
+    int32 FindApproach(const FRogueliteRoom& Room,const FVector& Position,double NeighborInset=65.) const;
     AActor* MakeBox(const FVector& Location, const FVector& Size, float Yaw, const FLinearColor& Color);
     AActor* MakeBox(const FVector& Location, const FVector& Size, FRotator Rotation, const FLinearColor& Color);
     UPROPERTY() TObjectPtr<ARogueliteGameMode> Mode;
@@ -293,6 +297,10 @@ private:
     int32 HazardIndex = 0;
     float SceneryClock = 0;
     float RegionAmbientClock = 0;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> ExitRecord;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> HarborSignal;
+    float SignalTime = 0;
+    int32 SignalLevel = INDEX_NONE;
     bool bSceneryDetailed = true;
     bool bHazardArmed = false;
     bool bForgeEligible = false;

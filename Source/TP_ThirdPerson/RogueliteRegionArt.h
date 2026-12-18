@@ -54,6 +54,18 @@ namespace RogueRegionArt
     // non-colliding batch never participates in pickup or capsule queries.
     void ServiceProps(const FRogueliteRoom& Site,int32 Floor,bool bGunner,TArray<FBlock>& Parts);
 
+    struct FStorySite
+    {
+        FVector Base = FVector::ZeroVector;
+        FRotator Facing = FRotator::ZeroRotator;
+        // The seal belongs at the roadside corner. From the centre lane it
+        // must not project over the inscription, gauge or central clasp.
+        FVector Letter() const { return Base+Facing.RotateVector(FVector(-49,118,126)); }
+    };
+    bool StorySite(const TArray<FRogueliteRoom>& Rooms,int32 Floor,int32 RoomId,FStorySite& OutSite);
+    void StoryProps(const FStorySite& Site,int32 Floor,int32 RoomId,TArray<FBlock>& Parts,TArray<FBlock>& Lens);
+    float SignalPulse(float Time);
+
     // Floor inlays use local positions, from the room centre to one gate.
     // The same path is checked against the live playable capsule in surveys.
     // A live approach starts at the player and ends just inside the door,

@@ -156,6 +156,61 @@ namespace RogueDungeonTests
         return true;
     }
 
+    bool CheckStories(const TArray<FRogueliteRoom>& Layout,int32 Floor)
+    {
+        using namespace RogueRegionArt;
+        FStorySite Site;
+        if (StorySite(Layout,4,0,Site) || StorySite(Layout,Floor,INDEX_NONE,Site)) return false;
+        for (const auto& Room : Layout)
+        {
+            const bool Expected=Room.Id==0 || Room.Id==7 || Room.Id==3;
+            if (StorySite(Layout,Floor,Room.Id,Site)!=Expected) return false;
+            if (!Expected) continue;
+            const FVector Letter=Site.Letter();
+            const FVector Forward=Site.Facing.Vector(), Side(-Forward.Y,Forward.X,0);
+            const FVector Offset=Letter-Room.Center;
+            if (Room.Id==7)
+            {
+                if (Offset.Size2D()>=500. || FVector::Dist2D(Letter,RogueRegion::ServicePoint(Room))>=500.) return false;
+            }
+            else
+            {
+                const int32 Next=Room.Id==0 ? 1 : Room.Neighbors[1];
+                const FVector Aim=(Layout[Next].Center-Room.Center).GetSafeNormal2D();
+                if (!Forward.Equals(Aim,.01) || FVector::DotProduct(Offset,Side)>-260. ||
+                    FVector::DotProduct(Offset,Side)<-510. || Offset.Size2D()<=610.) return false;
+            }
+            TArray<FBlock> Display, Lens;
+            StoryProps(Site,Floor,Room.Id,Display,Lens);
+            if (Display.Num()<20 || Lens.Num()!=int32(Floor==2 && Room.Id==3)) return false;
+            Display.Append(Lens);
+            bool Seal=false;
+            const auto Fixtures=RogueRegion::Features(Floor,Room);
+            for (const FBlock& Piece : Display)
+            {
+                if (Piece.Where.ContainsNaN() || Piece.Size.ContainsNaN() || Piece.Facing.ContainsNaN() ||
+                    Piece.Size.GetMin()<=0) return false;
+                Seal |= Piece.Where.Equals(Letter,.01) && Piece.Tint.R>Piece.Tint.G*2;
+                const FBox Bounds=FBox(Piece.Size*-.5,Piece.Size*.5).TransformBy(
+                    FTransform(Piece.Facing,Piece.Where-Room.Center));
+                if (Bounds.Max.Z>270 || Bounds.Min.Z<-6) return false;
+                if (Room.Id!=7)
+                {
+                    const double NearEdge=FVector::DotProduct(Bounds.GetCenter(),Side)+
+                        FVector::DotProduct(Bounds.GetExtent(),Side.GetAbs());
+                    if (NearEdge>-260.) return false;
+                }
+                for (const auto& Shape : Fixtures)
+                {
+                    const FVector Half(Shape.Size.X*.5+Shape.Ramp+32,Shape.Size.Y*.5+32,390);
+                    if (Bounds.Intersect(FBox(Shape.Base-Half,Shape.Base+Half))) return false;
+                }
+            }
+            if (!Seal) return false;
+        }
+        return true;
+    }
+
     // Project the front elevation into the camera's frame at the entry.
     // Only pieces above the wall cap count towards the landmark. Side-wall
     // variation and distant structures cannot make two identical fronts pass.
@@ -236,6 +291,11 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
             A[8].EventId/3 != Level-1 || A[9].EventId/3 != Level-1)
         {
             AddError(TEXT("事件重复、跨地区或错误提供升阶"));
+            return false;
+        }
+        if (!RogueDungeonTests::CheckStories(A,Level))
+        {
+            AddError(FString::Printf(TEXT("沿途手记与实物、门口或坡面不符 · 区域 %d 种子 %d 回退 %d"),Level,Seed,Forced));
             return false;
         }
         ++Layouts;
@@ -349,7 +409,26 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
             }
         }
     }
-    TestEqual(TEXT("三地区普通及强制回退各一百种子"),Layouts,600);
+    TestEqual(TEXT("三地区普通及强制回退各一百种子，三处手记实物均可从主路看见"),Layouts,600);
+    TArray<int32> LitFrames;
+    bool WasLit=false;
+    float Previous=0;
+    for (int32 Frame=0;Frame<580;++Frame)
+    {
+        const float Pulse=RogueRegionArt::SignalPulse(Frame*.01f);
+        const bool Lit=Pulse>.5f;
+        if (Lit && !WasLit) LitFrames.Add(0);
+        if (Lit) ++LitFrames.Last();
+        if (FMath::Abs(Pulse-Previous)>.105f || !FMath::IsFinite(Pulse))
+        {
+            AddError(TEXT("船灯信号应柔和起落"));
+            return false;
+        }
+        Previous=Pulse;
+        WasLit=Lit;
+    }
+    TestTrue(TEXT("船灯按三短一长重复"),LitFrames.Num()==4 && LitFrames[3]>LitFrames[0]*3 &&
+        FMath::Abs(LitFrames[1]-LitFrames[0])<3 && FMath::Abs(LitFrames[2]-LitFrames[0])<3);
     TestEqual(TEXT("十到十二个节点均可出现"),Sizes.Num(),3);
     TestEqual(TEXT("普通场地"),Arenas.Num(),24);
     TestEqual(TEXT("精英场地"),EliteSites.Num(),6);

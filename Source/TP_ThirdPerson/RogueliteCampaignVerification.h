@@ -38,6 +38,12 @@ private:
     void AuditSeeds();
     void AuditFloor();
     bool CaptureSurveyViews();
+    bool CaptureStoryFrame();
+    enum class EStoryFrame : uint8 { Approach, Settle, Captured, OpenMap, ReadMap, CloseMap, Resume };
+    EStoryFrame StoryFrame=EStoryFrame::Approach;
+    bool bStoryFrames=false;
+    double StoryTransition=0, MapPauseStart=0;
+    int32 StoryPhotos=0, NoteMaps=0;
     void NextSurvey();
     void AuditCrossings();
     void AuditEvent(FRogueliteRoom& Room);

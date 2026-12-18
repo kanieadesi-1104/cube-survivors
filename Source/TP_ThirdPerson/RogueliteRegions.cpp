@@ -22,6 +22,8 @@ namespace
     const FName GatewayBatch(TEXT("RegionGateway"));
     const FName DetailBatch(TEXT("RegionDetail"));
     const FName ServiceBatch(TEXT("RegionService"));
+    const FName RecordBatch(TEXT("RegionFieldNote"));
+    const FName SignalBatch(TEXT("RegionHarborSignal"));
     const FName BladeRack(TEXT("TrialBlades"));
     const FName RifleRack(TEXT("TrialRifles"));
     const FName ElitePlaque(TEXT("EliteTrailMarker"));
@@ -85,10 +87,11 @@ namespace
             }
         }
 
-        void Add(const TCHAR* Shape, FVector Position, FVector Dimensions, FRotator Rotation,
+        UInstancedStaticMeshComponent* Add(const TCHAR* Shape, FVector Position, FVector Dimensions, FRotator Rotation,
                  FColor Paint, FName GroupTag = NAME_None, float Light = 0.f)
         {
-            const bool bService = GroupTag==ServiceBatch || GroupTag==BladeRack || GroupTag==RifleRack;
+            const bool bService = GroupTag==ServiceBatch || GroupTag==BladeRack || GroupTag==RifleRack ||
+                GroupTag==RecordBatch || GroupTag==SignalBatch;
             const bool bDressing = GroupTag==PavingBatch || GroupTag==VistaBatch || GroupTag==AmbientBatch ||
                 GroupTag==GatewayBatch || GroupTag==DetailBatch || GroupTag==AxisFragment || bService;
             // Looking away from a portal can place the lens behind its sign.
@@ -105,7 +108,7 @@ namespace
             {
                 const FString Asset = FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"), Shape, Shape);
                 UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *Asset);
-                if (!Mesh) return;
+                if (!Mesh) return nullptr;
                 Group = NewObject<UInstancedStaticMeshComponent>(Owner);
                 Owner->AddInstanceComponent(Group);
                 Group->SetupAttachment(Owner->GetRootComponent());
@@ -143,12 +146,15 @@ namespace
             const float Glow = Light+(Backdrop ? .107f : GroupTag.IsNone() && Dimensions.Z>=120 ? .071f :
                 bDressing ? .006f : .024f);
             Batch.Pigments.Append({Tint.R,Tint.G,Tint.B,Tint.R*Glow,Tint.G*Glow,Tint.B*Glow});
+            return Group;
         }
 
-        void Append(const TArray<RogueRegionArt::FBlock>& Parts,FName Kind)
+        UInstancedStaticMeshComponent* Append(const TArray<RogueRegionArt::FBlock>& Parts,FName Kind)
         {
+            UInstancedStaticMeshComponent* Result=nullptr;
             for (const auto& Piece : Parts)
-                Add(TEXT("Cube"),Piece.Where,Piece.Size,Piece.Facing,Piece.Tint,Kind,Piece.Glow);
+                Result=Add(TEXT("Cube"),Piece.Where,Piece.Size,Piece.Facing,Piece.Tint,Kind,Piece.Glow);
+            return Result;
         }
     };
 
@@ -381,6 +387,14 @@ const TCHAR* ARogueliteDungeon::GetPlaceName(const FRogueliteRoom& Room) const
     const int32 Area = FMath::Clamp(FloorNumber - 1, 0, 2);
     return Room.bElite ? Elite[Area][Room.TemplateIndex%2] : Sites[Area][Room.TemplateIndex%8];
 }
+bool ARogueliteDungeon::GetStoryAnchor(int32 RoomId,FVector& OutLocation) const
+{
+    RogueRegionArt::FStorySite Exhibit;
+    if (!RogueRegionArt::StorySite(Rooms,FloorNumber,RoomId,Exhibit)) return false;
+    OutLocation=Exhibit.Letter();
+    return true;
+}
+
 void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
 {
     AActor* Scenery = GetWorld()->SpawnActor<AActor>();
@@ -402,6 +416,23 @@ void ARogueliteDungeon::BuildRegion(const FRogueliteRoom& Room)
     {
         Scenery->Tags.Add(DetailBatch);
         Decor.Append(Details,DetailBatch);
+    }
+    RogueRegionArt::FStorySite Exhibit;
+    if (RogueRegionArt::StorySite(Rooms,FloorNumber,Room.Id,Exhibit))
+    {
+        // Keep the letter, its physical exhibit and its backing in a single
+        // batch on the existing room actor. Only the lantern glass changes.
+        TArray<RogueRegionArt::FBlock> Display, Lens;
+        RogueRegionArt::StoryProps(Exhibit,FloorNumber,Room.Id,Display,Lens);
+        auto* Record=Decor.Append(Display,RecordBatch);
+        if (Room.Id==3)
+        {
+            ExitRecord=Record;
+            HarborSignal=Decor.Append(Lens,SignalBatch);
+            const bool Cleared=Room.State==ERogueliteRoomState::Cleared;
+            if (Record) Record->SetVisibility(Cleared);
+            if (HarborSignal.IsValid()) HarborSignal->SetVisibility(Cleared);
+        }
     }
 
     const FVector Up = FVector::UpVector;
@@ -1491,11 +1522,11 @@ void ARogueliteDungeon::BuildServiceProps(FRogueliteRoom& Room)
         }
         if (FloorNumber >= 2)
         {
-            const FVector Bench = Site+FVector(0,-415,0);
+            RogueRegionArt::FStorySite StationExhibit;
+            RogueRegionArt::StorySite(Rooms,FloorNumber,Room.Id,StationExhibit);
+            const FVector Bench = StationExhibit.Base;
             MakeBox(Bench+Up*39,FVector(152,164,78),0,FLinearColor(Ink));
             Block(Bench+Up*84,FVector(162,174,14),Sand);
-            for (int32 K=0; K<3; ++K)
-                AddMobile(Bench+FVector(0,(K-1)*47,140),FVector(31,31,54),K==0 ? Gold : K==1 ? Teal : Glow,8,32);
             if (FloorNumber==2)
             {
                 const FVector Axle=Bench+FVector(120,-360,267);
@@ -1706,6 +1737,32 @@ void ARogueliteDungeon::TickScenery(float DeltaSeconds)
     const float AmbientDelta=!bSceneryDetailed ? 0.f : Paused ? (Reduced ? 0.f :
         float(FMath::Clamp(FApp::GetDeltaTime(),0.,.05)*.5)) : DeltaSeconds*(Reduced ? .43f : 1.f);
     RegionAmbientClock+=AmbientDelta;
+    if (!Paused && ExitRecord.IsValid() && Rooms.IsValidIndex(3))
+    {
+        // The last exhibit only appears after the fight, including when a
+        // saved run is restored beside an unclaimed reward.
+        const bool Cleared=Rooms[3].State==ERogueliteRoomState::Cleared;
+        if (ExitRecord->IsVisible()!=Cleared)
+        {
+            ExitRecord->SetVisibility(Cleared);
+            if (HarborSignal.IsValid()) HarborSignal->SetVisibility(Cleared);
+        }
+        if (Cleared && CurrentRoomId==3 && HarborSignal.IsValid())
+        {
+            const bool Steady=Reduced || !bSceneryDetailed;
+            if (!Steady) SignalTime=FMath::Fmod(SignalTime+DeltaSeconds,5.8f);
+            const int32 Level=Steady ? 22 : FMath::RoundToInt(RogueRegionArt::SignalPulse(SignalTime)*32.f);
+            if (Level!=SignalLevel)
+            {
+                const float Intensity=float(Level)/32.f;
+                const FLinearColor Color=FMath::Lerp(FLinearColor(FColor(162,104,52)),FLinearColor(FColor(255,218,128)),Intensity);
+                const float Glow=.15f+Intensity*.72f;
+                const float Light[]={Color.R,Color.G,Color.B,Color.R*Glow,Color.G*Glow,Color.B*Glow};
+                HarborSignal->SetCustomData(0,MakeArrayView(Light),true);
+                SignalLevel=Level;
+            }
+        }
+    }
     if (Paused && AmbientDelta<=0) return;
     // The chest commits the grant before its lid shuts. Show the earned
     // stone now while keeping the exit unavailable until the animation ends.

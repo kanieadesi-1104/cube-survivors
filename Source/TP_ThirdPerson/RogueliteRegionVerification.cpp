@@ -1,5 +1,7 @@
 #include "RogueliteCampaignVerification.h"
 #include "RogueliteDungeon.h"
+#include "RogueliteFieldNotes.h"
+#include "RogueliteJourney.h"
 #include "RogueliteMVP.h"
 #include "RogueliteRegionPlans.h"
 #include "RogueliteRegionArt.h"
@@ -340,6 +342,146 @@ bool ARogueliteCampaignVerification::CaptureSurveyViews()
     return true;
 }
 
+bool ARogueliteCampaignVerification::CaptureStoryFrame()
+{
+    // This runs on the campaign route, after resting or opening the last
+    // main-room chest. No room is marked safe just to obtain a screenshot.
+    if (RoomId!=0 && RoomId!=7 && RoomId!=3) return true;
+    if (FScreenshotRequest::IsScreenshotRequested()) return false;
+    auto* Journal=RogueJourney::Get(this);
+    RogueRegionArt::FStorySite Exhibit;
+    FVector Letter;
+    if (!Journal || !Dungeon->GetStoryAnchor(RoomId,Letter) ||
+        !RogueRegionArt::StorySite(Dungeon->GetRooms(),Floor,RoomId,Exhibit))
+    {
+        Check(false,TEXT("STORY_CAPTURE missing journal or physical letter"));
+        Finish();
+        return false;
+    }
+    const double Now=FPlatformTime::Seconds();
+    const double Elapsed=Now-StoryTransition;
+    const FKey ChartKey=PC->Controls.Key(ESurveyAction::Map,false);
+    auto Advance=[&](EStoryFrame State)
+    {
+        StoryFrame=State;
+        StoryTransition=Now;
+    };
+    switch (StoryFrame)
+    {
+    case EStoryFrame::Approach:
+    {
+        // Stay in the ordinary travel lane, looking along it. The seal
+        // and its exhibit should appear side by side, left of the hero.
+        const FVector Local=RoomId==0 ? FVector(-284,395,0) :
+            RoomId==7 ? FVector(-310,248,0) : FVector(-166,317,0);
+        const FVector Ground=Exhibit.Base+Exhibit.Facing.RotateVector(Local)+FVector(0,0,Floor==2 ? 11 : 0);
+        const FVector Focus=Exhibit.Base+Exhibit.Facing.RotateVector(FVector(0,295,0));
+        const FVector Facing=(Focus-Ground).GetSafeNormal2D();
+        Place(Ground);
+        PC->SetViewTarget(Player);
+        PC->SetControlRotation(FRotator(RoomId==0 ? -17. : RoomId==7 ? -20. : -22.,Facing.Rotation().Yaw,0));
+        Player->SetActorRotation(Facing.Rotation());
+        Advance(EStoryFrame::Settle);
+        return false;
+    }
+    case EStoryFrame::Settle:
+    {
+        if (StepAge<.22f) return false;
+        // Legacy Campaign omits the journey tick. Call the production
+        // observer on the actual character, with all its guards intact.
+        if (!Mode->UsesJourneyFlow())
+        {
+            const bool Read=Journal->KnowsNote(Floor,RoomId);
+            const auto Notes=Journal->Profile.FieldNotes;
+            const auto Expiry=Journal->DiscoveryUntil;
+            Journal->ObserveFieldNote(*Dungeon,*Player);
+            if (Read && (Notes!=Journal->Profile.FieldNotes || Expiry!=Journal->DiscoveryUntil))
+            {
+                Check(false,TEXT("STORY_CAPTURE standing by a letter must not grant or announce it twice"));
+                Finish();
+                return false;
+            }
+        }
+        if (StepAge<.66f || (!Journal->KnowsNote(Floor,RoomId) && StepAge<2.f)) return false;
+        const bool Lamp=Floor==2 && RoomId==3;
+        // Wait for a real bright beat. Low/low-flash uses the steady wick
+        // instead. Never advance the lamp's time or override its colour.
+        if (Lamp && Dungeon->SignalLevel<18 && StepAge<2.85f) return false;
+        const int32 NoteId=RogueNotes::Index(Floor,RoomId);
+        const bool Caption=NoteId>=0 && Journal->DiscoveryUntil>GetWorld()->GetTimeSeconds() &&
+            Journal->Discovery.Contains(RogueNotes::At(NoteId).Title);
+        const bool Lit=!Lamp || (Dungeon->HarborSignal.IsValid() && Dungeon->HarborSignal->IsVisible() &&
+            Dungeon->SignalLevel>=18 && Dungeon->HarborSignal->PerInstanceSMCustomData.Num()==6 &&
+            Dungeon->HarborSignal->PerInstanceSMCustomData[3]>.21f);
+        int32 Width=0, Height=0;
+        PC->GetViewportSize(Width,Height);
+        FVector2D Projected=FVector2D::ZeroVector;
+        const bool Framed=PC->ProjectWorldLocationToScreen(Letter,Projected) &&
+            Projected.X>.14*Width && Projected.X<.86*Width && Projected.Y>.12*Height && Projected.Y<.82*Height;
+        const FVector Eye=PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : Player->GetPawnViewLocation();
+        const bool Clear=!GetWorld()->LineTraceTestByChannel(Eye,Letter,ECC_Visibility,
+            FCollisionQueryParams(SCENE_QUERY_STAT(StorySightline),false,Player));
+        const bool Visible=RoomId!=3 || (Dungeon->ExitRecord.IsValid() && Dungeon->ExitRecord->IsVisible());
+        const bool Found=Journal->KnowsNote(Floor,RoomId) && Dungeon->GetCurrentRoomId()==RoomId &&
+            Dungeon->GetActiveRoomId()==INDEX_NONE && PC->IsGameplayInputAllowed() &&
+            Player->GetCharacterMovement()->IsMovingOnGround() && FVector::Dist2D(Player->GetActorLocation(),Letter)<=610.;
+        Check(Found && Framed && Clear && Visible && Caption && Lit,FString::Printf(
+            TEXT("STORY_CAPTURE field note found=%d framed=%d clear=%d visible=%d title=%d lit=%d pixel=%.0f,%.0f"),
+            Found,Framed,Clear,Visible,Caption,Lit,Projected.X,Projected.Y));
+        UE_LOG(LogTemp,Display,TEXT("STORY_MEDIA floor=%d room=%d letter=%s eye=%s"),Floor,RoomId,
+            *Letter.ToCompactString(),*Eye.ToCompactString());
+        Shot(TEXT("story"));
+        ++StoryPhotos;
+        Advance(EStoryFrame::Captured);
+        return false;
+    }
+    case EStoryFrame::Captured:
+        if (RoomId!=7) { Advance(EStoryFrame::Approach); return true; }
+        ReleaseNextFrame(ChartKey);
+        Advance(EStoryFrame::OpenMap);
+        return false;
+    case EStoryFrame::OpenMap:
+        if (!PC->IsRoomMapVisible() && Elapsed<2.) return false;
+        if (!PC->IsRoomMapVisible())
+        {
+            Check(false,TEXT("STORY_CAPTURE bound map input failed to open the notes"));
+            Finish();
+            return false;
+        }
+        MapPauseStart=GetWorld()->GetTimeSeconds();
+        Advance(EStoryFrame::ReadMap);
+        return false;
+    case EStoryFrame::ReadMap:
+        if (Elapsed<.24) return false;
+        Check(PC->IsRoomMapVisible() && PC->IsPaused() && PC->MapSelection==RoomId &&
+            Dungeon->GetRooms()[RoomId].bDiscovered && Journal->KnowsNote(Floor,0) && Journal->KnowsNote(Floor,7) &&
+            FMath::IsNearlyEqual(double(GetWorld()->GetTimeSeconds()),MapPauseStart,.001),
+            TEXT("STORY_CAPTURE map input pauses on the station note and retains the entrance note"));
+        Shot(TEXT("notes"));
+        ++NoteMaps;
+        Advance(EStoryFrame::CloseMap);
+        return false;
+    case EStoryFrame::CloseMap:
+        if (Elapsed<.16) return false;
+        ReleaseNextFrame(ChartKey);
+        Advance(EStoryFrame::Resume);
+        return false;
+    case EStoryFrame::Resume:
+        if (PC->IsRoomMapVisible() && Elapsed<2.) return false;
+        if (PC->IsRoomMapVisible())
+        {
+            Check(false,TEXT("STORY_CAPTURE map key failed to close the notes"));
+            Finish();
+            return false;
+        }
+        Check(!PC->IsPaused() && PC->IsGameplayInputAllowed() && Dungeon->GetCurrentRoomId()==7,
+            TEXT("STORY_CAPTURE same map binding resumes station exploration"));
+        Advance(EStoryFrame::Approach);
+        return true;
+    }
+    return false;
+}
+
 bool ARogueliteCampaignVerification::SweepLane(FVector Start, FVector End, float Rise)
 {
     // Exercise the possessed character's actual walking solver including floor
@@ -414,6 +556,14 @@ void ARogueliteCampaignVerification::AuditCrossings()
                 Corridor &= FVector::DotProduct(Back-Here,Out)<-120 && Dungeon->FindRoom(Back,120)==Source.Id;
             }
         }
+        // Crossing the 60 cm room threshold can happen one frame before
+        // CurrentRoomId changes. The old room must still point forwards.
+        for (double Inset : {65.,75.,130.})
+        {
+            const FVector Here=Leave+Out*Inset+FVector(0,0,93);
+            const FVector Marker=Dungeon->GetRouteWaypoint(Destination.Id,Here);
+            Corridor &= FVector::DotProduct(Marker-Here,Out)>25. && Dungeon->FindRoom(Marker,120)==Destination.Id;
+        }
         SignedBridges+=Corridor;
 
         // Steer the possessed pawn only by the waypoint that the map pin
@@ -425,7 +575,13 @@ void ARogueliteCampaignVerification::AuditCrossings()
         Movement->AdjustFloorHeight();
         FVector Waypoint=FVector::ZeroVector;
         bool Entered=false;
-        for (int32 MoveIndex=0; MoveIndex<520; ++MoveIndex)
+        // Reuse SweepLane's conservative 4 cm/step lower bound. The walk
+        // includes the source's detour around cover, the complete bridge
+        // and the approach to the inset marker, even for a short gallery.
+        const double Allowance=FVector::Dist2D(Enter,Leave)+2.55*FVector::Dist2D(Source.Center,Enter)+165.;
+        const int32 Limit=8+FMath::CeilToInt(Allowance/4.);
+        int32 MoveIndex=0;
+        for (; MoveIndex<Limit; ++MoveIndex)
         {
             const FVector Here=Player->GetActorLocation();
             Waypoint=Dungeon->GetRouteWaypoint(Destination.Id,Here);
@@ -439,8 +595,9 @@ void ARogueliteCampaignVerification::AuditCrossings()
         Movement->StopMovementImmediately();
         Guided+=Entered;
         if (!Entered || !Corridor)
-            UE_LOG(LogTemp,Warning,TEXT("REGION_V7 pin route seed=%d level=%d from=%d to=%d connector=%d at=%s marker=%s"),
-                Dungeon->RunSeed,Floor,Source.Id,Destination.Id,Corridor,*Player->GetActorLocation().ToCompactString(),
+            UE_LOG(LogTemp,Warning,TEXT("REGION_V7 pin route seed=%d level=%d from=%d to=%d connector=%d steps=%d/%d inset=%.1f at=%s marker=%s"),
+                Dungeon->RunSeed,Floor,Source.Id,Destination.Id,Corridor,MoveIndex,Limit,
+                FVector::DotProduct(Player->GetActorLocation()-Leave,Out),*Player->GetActorLocation().ToCompactString(),
                 *Waypoint.ToCompactString());
     };
     for (auto& Door : Dungeon->GetDoors())
@@ -609,6 +766,27 @@ void ARogueliteCampaignVerification::AuditCrossings()
     Check(Guided==2*Links && SignedBridges==2*Links && Links>0,
         FString::Printf(TEXT("REGION_V7 pin-guided pawn routes=%d/%d bridge turns=%d/%d seed=%d"),
             Guided,2*Links,SignedBridges,2*Links,Dungeon->RunSeed));
+    int32 Readable=0;
+    for (int32 Location : {0,7,3})
+    {
+        const auto& Room=Rooms[Location];
+        FVector Letter;
+        if (!Dungeon->GetStoryAnchor(Location,Letter)) continue;
+        const FVector Out=Location==7 ? FVector::ForwardVector :
+            (Rooms[Room.Neighbors.Last()].Center-Room.Center).GetSafeNormal2D();
+        const double Edge=FMath::Abs(Out.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
+        const FVector Ground=Room.Center+FVector(0,0,Floor==2 ? 10 : 0);
+        const FVector From=Ground+Out*(Location==3 ? Edge-332. : Location==7 ? -170. : 0.);
+        const FVector To=Ground+Out*(Location==3 ? Edge-152. : Location==7 ? 0. : 350.);
+        const bool Reached=SweepLane(From,To,0) && FVector::Dist2D(Player->GetActorLocation(),Letter)<510.;
+        const bool InSight=!GetWorld()->LineTraceTestByChannel(Player->GetPawnViewLocation(),Letter,ECC_Visibility,
+            FCollisionQueryParams(SCENE_QUERY_STAT(StoryRoute),false,Player));
+        if (Reached && InSight) ++Readable;
+        else UE_LOG(LogTemp,Warning,TEXT("STORY_ROUTE floor=%d room=%d seed=%d walked=%d clear=%d at=%s marker=%s"),
+            Floor,Location,Dungeon->RunSeed,Reached,InSight,*Player->GetActorLocation().ToCompactString(),*Letter.ToCompactString());
+    }
+    Check(Readable==3,FString::Printf(TEXT("REGION_V7 along-road letters within reach and sight=%d/3 seed=%d"),
+        Readable,Dungeon->RunSeed));
     TraversedDoors += Links;
     TraversedSlopes += Slopes;
 
@@ -789,6 +967,8 @@ void ARogueliteCampaignVerification::AuditFloor()
     Check(HitFeature > 0, FString::Printf(TEXT("REGION_V7 terrain collision %s physical=%d"),*Feature.ToString(),HitFeature));
     int32 Landmarks = 0, MainMarkers = 0, SideMarkers = 0, BadBatches = 0;
     int32 Beds = 0, Facades = 0, Gateways = 0, Services = 0, InvalidDecor = 0;
+    TSet<int32> SealedLetters;
+    int32 Exhibits=0, Signals=0;
     TArray<const UInstancedStaticMeshComponent*> Accents, Permanent;
     TArray<const AActor*> AmbientActors, Streams;
     const UInstancedStaticMeshComponent* EntryDetail = nullptr;
@@ -809,7 +989,28 @@ void ARogueliteCampaignVerification::AuditFloor()
             const bool Service = Mesh->ComponentHasTag(TEXT("RegionService")) || (Trial && Mesh->IsVisible());
             const bool Secondary = Mesh->ComponentHasTag(TEXT("RegionDetail"));
             const bool Animated = Mesh->ComponentHasTag(TEXT("RegionAmbient"));
-            if (Inlay || Skyline || Gateway || Service || Secondary || Animated)
+            const bool Record=Mesh->ComponentHasTag(TEXT("RegionFieldNote"));
+            const bool Signal=Mesh->ComponentHasTag(TEXT("RegionHarborSignal"));
+            if (Record)
+            {
+                ++Exhibits;
+                for (int32 Location : {0,7,3})
+                {
+                    FVector Seal;
+                    if (!Dungeon->GetStoryAnchor(Location,Seal)) continue;
+                    for (int32 I=0;I<Mesh->GetInstanceCount();++I)
+                    {
+                        FTransform Stamp;
+                        if (!Mesh->GetInstanceTransform(I,Stamp,true) || !Stamp.GetLocation().Equals(Seal,.1)) continue;
+                        if (Mesh->IsVisible()==(Location!=3 || Rooms[3].State==ERogueliteRoomState::Cleared))
+                            SealedLetters.Add(Location);
+                        if (Location!=3) Permanent.Add(Mesh);
+                        break;
+                    }
+                }
+            }
+            if (Signal && Mesh->GetInstanceCount()==1 && Dungeon->HarborSignal.Get()==Mesh) ++Signals;
+            if (Inlay || Skyline || Gateway || Service || Secondary || Animated || Record || Signal)
             {
                 if (!Mesh->GetMaterial(0) || Mesh->NumCustomDataFloats!=6 || !Mesh->GetInstanceCount() ||
                     Mesh->PerInstanceSMCustomData.Num()!=Mesh->GetInstanceCount()*6 ||
@@ -865,6 +1066,8 @@ void ARogueliteCampaignVerification::AuditFloor()
         FString::Printf(TEXT("REGION_V7 visual batches floor=%d beds=%d outlines=%d entry=%d detail=%d motion=%d invalid=%d"),
             Floor,Beds,Facades,Gateways,Accents.Num(),AmbientActors.Num(),InvalidDecor));
     Check(Services==3,FString::Printf(TEXT("REGION_V7 permanent shop and two event props floor=%d count=%d"),Floor,Services));
+    Check(Exhibits==3 && SealedLetters.Num()==3 && Signals==int32(Floor==2) && Dungeon->ExitRecord.IsValid(),
+        FString::Printf(TEXT("REGION_V7 story exhibits=%d letters=%d/3 signal=%d"),Exhibits,SealedLetters.Num(),Signals));
     if (bEventAudit)
     {
         const FString Signature=Dungeon->GetGenerationSignature();

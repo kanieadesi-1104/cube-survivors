@@ -782,8 +782,8 @@ namespace RogueRegionArt
         if (Site.Type==R::Shop)
         {
             Cover({461,0,0},94,408);
-            if (Floor>=2) Cover({295,-415,0},152,164);
-            else Cover({749,-235,0},115,126);
+            Cover({295,-415,0},152,164);
+            if (Floor==1) Cover({749,-235,0},115,126);
         }
         if (Site.Type==R::Shop || Site.EventId==0) Cover({727,741,0},100,100);
         if (Site.EventId==0) Cover({352,0,0},60,403);

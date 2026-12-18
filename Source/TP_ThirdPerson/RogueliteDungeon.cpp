@@ -305,7 +305,7 @@ int32 ARogueliteDungeon::FindRoom(const FVector& Position, float Margin) const
     return INDEX_NONE;
 }
 
-int32 ARogueliteDungeon::FindApproach(const FRogueliteRoom& Room,const FVector& Position) const
+int32 ARogueliteDungeon::FindApproach(const FRogueliteRoom& Room,const FVector& Position,double NeighborInset) const
 {
     // Test actual connectors. Adjacent grid cells may have a solid wall,
     // and opposite ends of a connector often have different room widths.
@@ -318,7 +318,7 @@ int32 ARogueliteDungeon::FindApproach(const FRogueliteRoom& Room,const FVector& 
         const double Here=AlongX ? Room.HalfExtent.X : Room.HalfExtent.Y;
         const double There=AlongX ? Other.HalfExtent.X : Other.HalfExtent.Y;
         const double Forward=FVector::DotProduct(Local,Out);
-        if (Forward>=Here-230. && Forward<=Spacing-There+65. &&
+        if (Forward>=Here-230. && Forward<=Spacing-There+NeighborInset &&
             FMath::Abs(AlongX ? Local.Y : Local.X)<=DoorHalfWidth-30.) return Id;
     }
     return INDEX_NONE;
@@ -328,7 +328,11 @@ FVector ARogueliteDungeon::GetRouteWaypoint(int32 ToRoom,const FVector& From) co
 {
     if (!Rooms.IsValidIndex(CurrentRoomId) || !Rooms[CurrentRoomId].Neighbors.Contains(ToRoom)) return From;
     const auto& Room=Rooms[CurrentRoomId];
-    const int32 Passage=FindApproach(Room,From);
+    // The controller and HUD can see a post-movement position before the
+    // dungeon's next pre-physics tick transfers ownership of the room. Keep
+    // aiming through the door all the way to the marker during that handoff.
+    constexpr double MarkerInset=165.;
+    const int32 Passage=FindApproach(Room,From,MarkerInset);
     if (Passage!=INDEX_NONE)
     {
         const auto& Neighbor=Rooms[Passage];
@@ -339,7 +343,7 @@ FVector ARogueliteDungeon::GetRouteWaypoint(int32 ToRoom,const FVector& From) co
         const FVector Delta=From-Room.Center;
         const double Along=FVector::DotProduct(Delta,Out);
         if (Passage==ToRoom && (FMath::Abs(AlongX ? Delta.Y : Delta.X)<185. || Along>Here-95.))
-            return Neighbor.Center-Out*(There-165.);
+            return Neighbor.Center-Out*(There-MarkerInset);
         // A new pin while out on a side bridge may require turning back.
         // Re-enter through the same door before turning towards another.
         if (Along>Here-95.) return Room.Center+Out*(Here-225.);
@@ -347,6 +351,7 @@ FVector ARogueliteDungeon::GetRouteWaypoint(int32 ToRoom,const FVector& From) co
     // Do not rebuild the local visibility graph for repeated HUD reads or
     // tiny camera adjustments. Only the current gate's marker is cached.
     if (RouteGuide.Room==CurrentRoomId && RouteGuide.To==ToRoom &&
+        FVector::DistSquared2D(From,RouteGuide.Waypoint)>FMath::Square(22.) &&
         FVector::DistSquared2D(From,RouteGuide.From)<FMath::Square(22.)) return RouteGuide.Waypoint;
     const FVector Out=(Rooms[ToRoom].Center-Room.Center).GetSafeNormal2D();
     const FVector Local=From-Room.Center;
@@ -1136,6 +1141,10 @@ void ARogueliteDungeon::DestroyFloor()
     CurrentRoomId = 0;
     SceneryClock = 0;
     RegionAmbientClock = 0;
+    ExitRecord.Reset();
+    HarborSignal.Reset();
+    SignalTime = 0;
+    SignalLevel = INDEX_NONE;
     bSceneryDetailed = true;
 }
 
