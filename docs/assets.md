@@ -14,6 +14,8 @@
 | Windows 启动图与程序图标 | [MakeWindowsBrand.ps1](../Scripts/MakeWindowsBrand.ps1) | 复用标题字笔画，程序绘制营地夜景、两位勘探者与定界楔。输出 `Content/Splash/Splash.bmp` 和 `Build/Windows/Application.ico`，加 `-Check` 可复核两份文件 |
 | 救援索、界轴、修桥与工作台 | [Finale](../Source/TP_ThirdPerson/RogueliteFinale.cpp)、[Homecoming](../Source/TP_ThirdPerson/RogueliteHomecoming.cpp) | 复用营地的实例材质，三维场景实时渲染 |
 | 营地与地区方块、材质 | [OutpostArt](../Source/TP_ThirdPerson/RogueliteOutpostArt.cpp)、[Regions](../Source/TP_ThirdPerson/RogueliteRegions.cpp)、[BuildOutpostMaterial.py](../Scripts/BuildOutpostMaterial.py) | `Content/Roguelite/Materials/M_OutpostVoxel.uasset` 读取每个实例的底色与发光色 |
+| 十八种武器插画与装配 | [武器侧视图](../Source/TP_ThirdPerson/RogueliteWorkshopArt.h)、[武器细节](../Source/TP_ThirdPerson/RogueliteWeaponDetail.cpp) | 工坊随面板绘制，人物装备在世界中装配 |
+| 沿途手记与九处实景 | [原文和批注](../Source/TP_ThirdPerson/RogueliteFieldNotes.cpp)、[地区造景](../Source/TP_ThirdPerson/RogueliteRegionArt.cpp) | 地区入口、驿站和清场出口，使用实例方块和地图标记 |
 | 七种基础战斗音效 | [GenerateCombatAudio.py](../Scripts/GenerateCombatAudio.py)、[音频清单](../SourceAssets/CombatAudio/manifest.json) | `Content/Roguelite/Audio` |
 | 七首主题的 17 条分轨、5 条环境声和 48 种音效 | [作者说明与曲目](../SourceAssets/ExpeditionAudio/README.md)、[分轨清单](../SourceAssets/ExpeditionAudio/manifest.json)、[合成器与乐谱](../Scripts/ExpeditionAudio.py)、[导入器](../Scripts/ImportExpeditionAudio.py) | `Content/Roguelite/Audio`，由 [Score](../Source/TP_ThirdPerson/RogueliteScore.cpp) 分层播放 |
 

@@ -20,6 +20,8 @@
 | 入口 | 范围与重要参数 |
 | --- | --- |
 | [VerifyWeaponMcp.ps1](../Scripts/VerifyWeaponMcp.ps1) | 原生武器测试；`-WithRoutes` 比较 12 行路线配置；`-WithFlightMeshes` 读回 6 个飞敌网格；`-WithBalance`、`-WithJourney` 扩展测试；`-Port` 必须来自当前编辑器配置 |
+| [VerifyPractice.ps1](../Scripts/VerifyPractice.ps1) | 独立报告目录，用 `-Rendered -Detail` 分别检查 28 类训练对手的演练与细节。`-Gunner -Palette 2 -LowFlash` 可复查低闪烁的配色。演练无正式战斗收益 |
+| [VerifyPlayerData.ps1](../Scripts/VerifyPlayerData.ps1) | 以 `-Report` 指定新的测试目录，使用合成存档和偏好核对复制、跳过已有档位与旧代隔离，不操作真实玩家档案 |
 | [VerifyJourney.ps1](../Scripts/VerifyJourney.ps1) | 从新档开始。默认测试阵亡救援，`-ReturnAfterGuardian` 先回营再出发，`-Ending` 经三章、三楔到片尾和收藏。可用 `-Gunner`、`-LaunchEntry`、`-Rendered`、`-LowQuality`。位置和清敌含注入，奖励、交互与片尾走实际菜单 |
 | [VerifyCampaign.ps1](../Scripts/VerifyCampaign.ps1) | `Campaign/Input/Weapons/Enemies/Routes`。地图用 `-RegionAudit`，九事件和驿站用 `-EventAudit`，整局操作用 `-Suite Input -FullInput -AbilityInput -MenuKeys -DefensiveInput -Detour -Fps 60`。加入 `-Gunner` 复验枪手 |
 | [VerifyChallenges.ps1](../Scripts/VerifyChallenges.ps1) | 用旧版偏好和独立档位依次运行首胜、五级深层、三个地区、限时与两种固定构筑。十二次启动共用该测试档，清场、站位和职业考验信号含注入。可加 `-Rendered` 采图 |
@@ -54,6 +56,10 @@
 普通 `-FullInput` 直接进入战役并自动控制转镜。`-JourneyInput` 从新档设置页开始，以输入事件走菜单、练习场、战役和片尾，`-PadInput` 改用模拟手柄按键和摇杆。两者都需复核完整日志中的开场、各区、锁楔、片尾、回营和正常退出。测试驱动可读取世界和目标位置，无法代替真人寻找路线、操作实体设备或主观评价。
 
 MCP 验证前必须确认监听者是当前工程的编辑器，再握手、枚举工具和读取资产。连接失败、端口冲突或插件缺失是环境限制，不能据此宣称资产不存在，也不应为文档任务重启编辑器。
+
+在 `VerifyCampaign.ps1` 中增加 `-Suite Weapons -Rendered -WeaponPortraits` 检查十八种武器的实装侧影。`-Suite Campaign -RegionAudit -Rendered -StoryFrames` 采集三地的入口、驿站、主路第三间和地图。核对场景可见性、信封与文字、发现时机和重复收录。`VerifyJourney.ps1 -Ending -Rendered` 还应检查跨职业试用后取消出发、恢复原配置及回营读信。截图需另行查看，存在文件不代表画面可读。
+
+发行包请在独立玩家目录上验证解压后的 `CubeSurvivors.exe`、根目录启动脚本和实际操作，记录可见画面和存档位置。Development 的 `-LaunchEntry` 不能替代发行版操作。
 
 ## 记录方式
 

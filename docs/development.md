@@ -12,7 +12,7 @@
 
 ## 保存格式
 
-档案第 3 版在各条冒险记录末尾存放潮汐目标进度，仍可读取第 1 和第 2 版。角色块 CUB4 在 CUB3 之后追加路线实际使用次数、游击移动是否已计入和旧记录缺失标志。遇到旧局只有触发机会而没有使用次数时，延续部分单独说明，避免将未知次数写成零。旧程序遇到较高档案版本会保护原件并拒绝写入。切回旧包前保存当前两代记录和原有备份。
+档案第 4 版在档尾追加九篇沿途手记的收录标记，载入早期档案时从零开始收集。第 3 版在各条冒险记录末尾存放潮汐目标进度，仍可读取第 1 和第 2 版。角色块 CUB4 在 CUB3 之后追加路线实际使用次数、游击移动是否已计入和旧记录缺失标志。遇到旧局只有触发机会而没有使用次数时，延续部分单独说明，避免将未知次数写成零。旧程序遇到较高档案版本会保护原件并拒绝写入。切回旧包前保存当前两代记录和原有备份。
 
 ## 现有构建入口
 
@@ -36,14 +36,16 @@ $report = 'Saved/Validation/Windows-Development-本次构建编号/Build.json'
 .\Scripts\VerifyWindows.ps1 -BuildReport $report
 ```
 
-确认候选包通过实际运行验证后，关闭正在使用当前 Windows 目录的游戏。以下命令保留原包和原来的玩家数据，将已有设置与存档复制到新包，再切换本地入口。校验已安装的包时，`-AllowProfile` 仅跳过玩家运行产生的 `UE5_RogueliteDemo/Saved`。
+确认候选包通过实际运行验证后，关闭正在使用当前 Windows 目录的游戏。以下命令保留原包和原来的玩家数据。只迁移 `GameUserSettings.ini` 与三档 `Slot1-A.sav` 至 `Slot3-B.sav`。同一档位只要目标已有其中一份，就整档跳过，避免混入旧代。不会用旧设置覆盖已有设置。Shipping 默认使用 `%LOCALAPPDATA%\UE5_RogueliteDemo\Saved`，Development 在包内保存。校验已安装的包时，`-AllowProfile` 仅跳过玩家运行产生的 `UE5_RogueliteDemo/Saved`。
 
 ```powershell
 .\Scripts\PublishWindows.ps1 -BuildReport $report
 .\Scripts\VerifyWindows.ps1 -BuildReport $report -Package Build/WindowsDemo -AllowProfile
 ```
 
-切换后使用 `-LaunchEntry` 检查根目录的启动脚本。验证脚本应明确指定隔离的用户目录，避免在正式存档槽进行回归。需回到上个版本时，先保留新旧两份存档，确认对应的 `Build/Previous-*` 与版本，再还原原包。
+发行包先在干净的 Shipping 候选上执行 `Scripts/ArchiveWindows.ps1 -BuildReport $report`。脚本复核候选，逐项回读 ZIP，核对文件名、长度与 SHA-256，在 `Build/Releases/` 下按版本及提交保留压缩包和独立校验值。输入目录含玩家数据时会中止。压缩后还需解压并启动实际入口。
+
+Development 切换后使用 `VerifyJourney.ps1 -LaunchEntry` 检查根目录的启动脚本。Shipping 不提供测试指令，直接启动 `LaunchDemo.cmd` 走可见菜单。验证脚本应明确指定隔离的用户目录，避免在正式存档槽进行回归。需回到上个版本时，先保留新旧两份存档，确认对应的 `Build/Previous-*` 与版本，再还原原包。
 
 ## 文档工具独立运行
 
