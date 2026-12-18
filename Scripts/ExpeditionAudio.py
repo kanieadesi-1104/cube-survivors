@@ -1,8 +1,8 @@
-"""In-progress expedition score and effects, with oscillator and noise models.
+"""Render the original expedition score and effects from oscillators and noise.
 
 Requires Python 3.10+ and NumPy. No samples, external services or soundfonts.
-Composition functions only. See the handoff in deliver-cube-survivors before using.
-Output masters are intended for Saved and imported SoundWave assets for Content.
+WAV masters are reproducible intermediates in Saved. Import the verified
+manifest with ImportExpeditionAudio.py in the editor commandlet.
 """
 from __future__ import annotations
 import argparse
@@ -363,3 +363,112 @@ def foley():
         (.144,slide(.68,571,337,.06,1.9),.42)])
     cue('Hammer','重锤抬起',[(0,metal(217,.72),.86),(.054,air(.73,210,1350,.158,2.89),.32),(.38,metal(307,.55),.41)])
     cue('Pulse','机枢脉冲',[(0,slide(.92,157,308,.022,2.3,3.4,.51),.74),(.22,slide(.71,386,787,.039,3.5,4),.44)])
+    cue('Bell','祭工摇铃',[(0,metal(721,.8),.86),(.135,metal(963,.63),.57),(.317,metal(721,.56),.7)])
+    cue('Ripple','潜袭者破水',[(0,air(.72,417,5100,.135,2.6),.75)]+[
+        (.033*i,slide(.19,f,f*2.13,.003,16,24),.33) for i,f in enumerate((363,242,304,278,450,375,715))])
+    cue('BossPhase','装甲重组',[(0,note('drum',32,.87),1),(0,metal(116,1.7),.61),
+        (.12,air(1,173,1850,.25,3.8),.35),(.36,clack(452),.7),(.52,clack(569),.88)])
+    cue('Wedge','定界楔锁合',[(0,clack(395),.77),(.06,metal(293.66,1.4),.61),
+        (.152,note('bell',69,1.24),.51),(.288,note('bell',74,1.24),.4)])
+    cue('Warning','地面机关启动',[(0,clack(810),.5),(.08,slide(.53,270,820,.075,2.5,5,.36),.63),
+        (.34,air(.52,780,3130,.1,4),.41)])
+    cue('Swap','武器嵌合',[(0,air(.236,370,1520,.047,10),.6),(.065,clack(666),1),(.123,clack(935),.66)],.105)
+    cue('ReloadCancel','中断装填',[(0,clack(731),.5),(.026,slide(.162,295,102,.008,12),.76)],.113)
+    cue('Skill0','破阵步',[(0,air(.36,180,1880,.042,6),.66),(.035,slide(.35,478,88,.066,5,6),.91),
+        (.148,metal(294,.58),.38),(.16,note('drum',40,.56),.68)])
+    cue('Skill1','守锋',[(0,clack(554),.87),(.027,metal(435,.77),.58),(.059,metal(654,.74),.4)])
+    cue('Skill2','牵制弹',[(0,air(.165,1210,7040,.005,16),.54),(.012,slide(.46,1203,343,.004,7.2,13),.63),
+        (.16,note('wood',77,.32),.63),(.26,note('wood',84,.32),.54)])
+    cue('Skill3','快装滑步',[(0,air(.46,335,2030,.062,5.8),.67),(.035,slide(.27,71,244,.028,7),.77),
+        (.122,clack(1102),.82),(.224,clack(1573),.78)])
+    cue('BurstReady','爆发就绪',[(i*.078,note('bell',k,.84),g) for i,(k,g) in
+        enumerate(((62,.63),(69,.51),(74,.62),(78,.48)))],.154)
+    cue('Burst','职业爆发',[(0,slide(.83,110,478,.151,2.4,4,.6),.37),(.02,air(.9,265,2030,.26,2.1),.35),
+        (.33,note('drum',34,.94),1.23),(.34,metal(144,1.3),.6),(.377,metal(216,1.16),.54)])
+    cue('BurstEnd','爆发退潮',[(0,slide(.8,511,132,.046,3,4),.43),(.05,air(.7,173,1745,.057,3),.21)],.102)
+    cue('Coin','拾取金币',[(0,note('wood',81,.11),.51),(.032,metal(1568,.185),.63)],.115)
+    cue('Chest','木箱开锁',[(0,clack(466),1),(.04,air(.424,172,973,.021,8.5),.54),
+        (.093,slide(.38,133,364,.034,5,9,.47),.48),(.303,note('bell',74,.76),.37)],.149)
+    cue('Trade','收讫',[(0,clack(1550),.81),(.062,clack(1206),1),(.141,note('pluck',76,.55),.41)],.15)
+    cue('Heal','生命补给',[(0,note('reed',67,.68),.46),(.118,note('bell',71,.67),.32),
+        (.238,note('bell',74,.77),.41)],.142)
+    cue('GuardRestore','护盾复位',[(0,slide(.43,262,523,.067,4,6,.2),.5),(.153,metal(784,.37),.31)],.098)
+    cue('Stamina','返还体力',[(0,air(.17,428,2700,.029,12),.25),(.052,note('wood',68,.24),.29)],.09)
+    cue('Map','摊开地图',[(0,air(.257,650,3760,.07,7),.43),(.08,note('pluck',66,.42),.41)],.084)
+    cue('MapPin','标记去向',[(0,clack(874),.29),(.027,note('bell',81,.45),.47)],.096)
+    cue('Select','切换焦点',[(0,note('wood',77,.079),.46),(0,air(.07,2600,6010,.003,61),.08)],.082)
+    for name,label,notes in (('Confirm','确认',(69,76)),('Back','返回',(69,62)),('Locked','暂不可用',(51,50))):
+        cue(name,label,[(i*.052,note('wood' if name=='Locked' else 'pluck',k,.287),.5) for i,k in enumerate(notes)],.113)
+    # Voiced nonverbal replies. The formants move between two vowels and
+    # the pitches slide independently of the dialogue's subtitle display.
+    def vowel(sec, f0, f1, start, end):
+        t = timebase(sec)
+        k = .5-.5*np.cos(np.pi*t/sec)
+        f = (1-k)*f0 + k*f1 + .012*f0*np.sin(31*t)
+        p = TAU*np.cumsum(f)/RATE
+        sig = np.zeros_like(t)
+        for n in range(1,30):
+            w = .64/n
+            for lo,hi,bw,g in zip(start,end,(92,164,244),(.67,.37,.117)):
+                w += g*np.exp(-.5*((n*f-((1-k)*lo+k*hi))/bw)**2)
+            sig += w*np.sin(n*p+.074*np.sin(2*p))
+        return (sig+.023*noise(len(t),380,4700))*env(t,.042,.35,.11)
+    m,u,a,i = (258,1080,2460),(346,831,2414),(672,1320,2580),(318,2160,2960)
+    cue('Keeper','记录员应答',[(0,vowel(.22,178,216,m,i),.51),(.237,vowel(.33,201,159,a,m),.55)],.129)
+    cue('Guide','领航员应答',[(0,vowel(.33,145,205,u,a),.54),(.291,vowel(.214,192,158,u,m),.46)],.129)
+    cue('Mechanic','修理师应答',[(0,vowel(.19,119,127,a,m),.68),(.203,vowel(.29,130,108,a,u),.51)],.129)
+
+
+def validate(manifest):
+    names = set()
+    tracks = {}
+    for item in manifest['sounds']:
+        name = item['name']
+        if name in names:
+            raise ValueError(f'duplicate cue {name}')
+        names.add(name)
+        path = OUT / (name+'.wav')
+        if hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
+            raise ValueError(f'master changed for {name}')
+        with wave.open(str(path),'rb') as src:
+            if (src.getframerate(),src.getsampwidth(),src.getnchannels(),src.getnframes()) != (
+                    RATE,2,item['channels'],item['samples']):
+                raise ValueError(f'inconsistent PCM format for {name}')
+            a = np.frombuffer(src.readframes(src.getnframes()),dtype='<i2').astype(float).reshape(-1,src.getnchannels())/32768
+        if np.abs(a).max()>.95 or np.std(a)<.01 or np.max(np.abs(a.mean(axis=0)))>.01:
+            raise ValueError(f'level outside headroom for {name}')
+        if item['looping']:
+            # Reject a join louder than an ordinary transient in the same stem.
+            if a.shape[1]!=2 or np.max(np.abs(a[0]-a[-1])) > np.percentile(np.abs(np.diff(a,axis=0)),99.999)+.002:
+                raise ValueError(f'loop join for {name}')
+        if name.startswith('MUS_'):
+            tracks.setdefault(item['theme'],{})[item['layer']] = item['samples']
+    if set(tracks)!=set(SCORE):
+        raise ValueError('missing score')
+    for key,part in SCORE.items():
+        n = round(64*60*RATE/part.bpm)
+        expected = ('Base',) if key in ('Camp','Dawn') else ('Base','Drive','Edge')
+        if tracks[key] != {layer:n for layer in expected}:
+            raise ValueError(f'unmatched stems for {key}')
+    print(f"Validated {len(names)} masters ({len(tracks)} themes) at {RATE} Hz.")
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check',action='store_true',help='read and verify masters without regenerating')
+    args = parser.parse_args()
+    manifest_path = SOURCE / 'manifest.json'
+    if args.check:
+        validate(json.loads(manifest_path.read_text(encoding='utf-8')))
+    else:
+        OUT.mkdir(exist_ok=True,parents=True)
+        SOURCE.mkdir(exist_ok=True,parents=True)
+        for key,item in SCORE.items():
+            compose(key,item)
+            note.cache_clear()
+        ambience()
+        foley()
+        manifest = dict(source='Scripts/ExpeditionAudio.py', sampleRate=RATE, seed=130163,
+                        origin='原创程序合成。振荡器、滤波噪声和自编曲谱，无外部采样。', sounds=ENTRIES)
+        validate(manifest)
+        manifest_path.write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8',newline='\n')
