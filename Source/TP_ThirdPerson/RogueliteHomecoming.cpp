@@ -36,7 +36,7 @@ namespace Homecoming
             A.Box(Head+FVector(20,S*11,0),{5,6,9},Ink);
             A.Box(Head+FVector(-7,S*22,9),{19,6,20},Bark);
         }
-        const FVector Hat=FMath::Lerp(Head+FVector(0,0,4+Remove*49),P+FVector(74,48,111),SetDown);
+        const FVector Hat=FMath::Lerp(Head+FVector(0,0,4+Remove*49),P+FVector(61,60,108),SetDown);
         A.Box(Hat+FVector(0,0,20),{53,55,12},Coat,.04);
         A.Box(Hat+FVector(-21,0,-1),{12,55,42},Coat);
         A.Box(Hat+FVector(4,0,27),{48,10,7},Gold,.15);
@@ -168,7 +168,7 @@ void ARogueliteFinale::Reconnect(Outpost::FBlocks& Art,float Time)
         Homecoming::Surveyor(Art,{-182,-35,0},*Traveller.Get(),Reach,0.,0.,1.-Quiet);
         const double Tremor=Motion?Viewer->Controls.Shake*FMath::Sin(Time*47.)*FMath::Sin(UE_DOUBLE_PI*Quiet)*2.:0.;
         const double Pan=Motion?Time/3.42:0.;
-        Camera(Axis+FVector(-378-140*Pan,257+173*Pan,189+80*Pan+Tremor),Axis+FVector(-72,0,87),53);
+        Camera(Axis+FVector(-411-132*Pan,310+151*Pan,216+74*Pan+Tremor),Axis+FVector(-76,0,94),56);
         Captions->Subtitle=Time<1.33f?TEXT("归零机枢  ·  复位中止。"):TEXT("向导  ·  等一下。听。");
         Cue(.91f,TEXT("Wedge"),.73f);
         Cue(1.57f,TEXT("ReloadDone"),.39f);
@@ -176,6 +176,22 @@ void ARogueliteFinale::Reconnect(Outpost::FBlocks& Art,float Time)
     }
     else
     {
+        // A pulse travels down the mill race as the axle starts. The first
+        // metre of free fall accelerates. Droplets then follow ballistic arcs.
+        Art.Place({1200,0,0});
+        const double Flow=FMath::Max(0.,Time-3.51);
+        for (int32 I=0;I<18;++I)
+        {
+            const double U=FMath::Frac(Flow*.94+I/18.);
+            const double V=U*U;
+            const FVector At=V<.43 ? FMath::Lerp(FVector(4560,0,1146),FVector(4716,0,885),V/.43):
+                FMath::Lerp(FVector(4716,0,885),FVector(4646,0,448),(V-.43)/.57);
+            Art.Box(At+FVector(-13,363+33.*(I%6),0),{15,18,24+26*V},Pale,.8);
+            const double T=FMath::Frac(Flow*1.51+I*.38197);
+            Art.Box({4547-147*T,439+((I*73)%137-68)*(1+1.3*T),452+338*T-365*T*T},
+                FVector(11+(I%3)*5),I%2?Pale:Foam,.58);
+        }
+        Art.Place();
         const double Pull=Motion?FMath::SmoothStep(3.43f,7.86f,Time):.69;
         const FVector Eye=FMath::Lerp(FVector(3795,2147,1527),FVector(-1289,4264,3210),Pull);
         const FVector Look=FMath::Lerp(FVector(5172,281,737),FVector(1930,0,297),Pull);
@@ -222,14 +238,19 @@ void ARogueliteFinale::Table(Outpost::FBlocks& Art,float Time)
         if (!Bounds.bIsValid) continue;
         const auto Origin=Bounds.GetCenter();
         const auto Span=Bounds.GetSize();
-        const double DX=FMath::Min(20.,79./FMath::Max(1.,Span.X));
-        const double DY=FMath::Min(10.,22./FMath::Max(1.,Span.Y));
+        // Fit the long axis of a district along its own strip of parchment.
+        // Most northbound routes would otherwise collapse into a few pixels.
+        const bool Rotate=Span.Y>Span.X;
+        const double DX=FMath::Min(24.,82./FMath::Max(1.,Rotate?Span.Y:Span.X));
+        const double DY=FMath::Min(13.,22./FMath::Max(1.,Rotate?Span.X:Span.Y));
         FVector Last=FVector::ZeroVector;
         bool bFirst=true;
         for (const FSurveyStop& Stop:Record.Stops)
         {
             if (Stop.Floor!=Area) continue;
-            const FVector At(-1.+(Stop.Grid.X-Origin.X)*DX,Row+(Stop.Grid.Y-Origin.Y)*DY,87.2);
+            const double X=Stop.Grid.X-Origin.X;
+            const double Y=Stop.Grid.Y-Origin.Y;
+            const FVector At(-3.+(Rotate?Y:X)*DX,Row+(Rotate?-X:Y)*DY,87.2);
             if (!bFirst) Art.Beam(Last,At,1.9,Inks[Area-1],.08,1.);
             const bool bGuard=Stop.Has(FSurveyStop::Guardian);
             const double Width=bGuard?6.:Stop.Has(FSurveyStop::Branch)?3.:4.4;
@@ -250,7 +271,7 @@ void ARogueliteFinale::Table(Outpost::FBlocks& Art,float Time)
         Art.Box({42,17,88.5},{8,8,1.8},Gold,.43,{0,45,0});
     }
     const double Q=Pan?FMath::SmoothStep(0.f,4.71f,Time):.5;
-    Camera(Workshop+FVector(-86+80*Q,389-129*Q,187+91*Q),Workshop+FVector(-9,0,111-19*Q),52,LastFrame<7.75f);
+    Camera(Workshop+FVector(-62+74*Q,436-312*Q,232+129*Q),Workshop+FVector(-6+9*Q,-7-9*Q,122-30*Q),55,LastFrame<7.75f);
     Captions->Subtitle=Time<2.83f?TEXT("记录员  ·  头盔搁这儿吧。我来压印航图。"):TEXT("记录员  ·  这一次，地图上有了回家的路。");
     if (Time>=2.83f) Captions->Notes=FString::Printf(TEXT("航图已收录    /    种子 %d      路线触发 %d 次"),Record.Seed,Record.Triggers);
     Cue(8.19f,TEXT("Keeper"),.71f);

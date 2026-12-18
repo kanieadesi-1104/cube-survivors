@@ -261,6 +261,7 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
     FString Label;
     auto Color = RewardColor;
     float Height = 180, Near = 230;
+    bool bOverSign=false;
     if (const auto* D = Mode->GetDungeon())
     {
         const auto* Room = FindRoom(D,D->GetCurrentRoomId());
@@ -306,6 +307,8 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
             Goal = RogueRegion::ServicePoint(*Room);
             Label = Room->Type==ERogueliteRoomType::Shop ? TEXT("补给台") : Room->EventState==ERogueEventState::Prize ? TEXT("领取奖励") : TEXT("事件");
             Near = Room->Type==ERogueliteRoomType::Shop ? 510 : 345;
+            bOverSign=true;
+            Height=Room->EventMarker.IsValid()?FMath::Clamp(float(Room->EventMarker->GetActorLocation().Z-Goal.Z),235.f,310.f):255.f;
         }
         else return;
     }
@@ -322,10 +325,14 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
     FVector2D Mark;
     const auto Middle = LayoutSize*.5;
     const bool bAhead = ProjectHUD(Goal+FVector(0,0,Height), Mark);
-    if (bAhead && Mark.X>95 && Mark.X<LayoutSize.X-95 && Mark.Y>150 && Mark.Y<LayoutSize.Y-193)
+    const bool bInside=bAhead && Mark.X>95 && Mark.X<LayoutSize.X-95 && Mark.Y>150 && Mark.Y<LayoutSize.Y-193;
+    if (bInside)
     {
-        DiamondHUD(Mark,10,Ink,5);
-        DiamondHUD(Mark,10,Color,2);
+        if (!bOverSign)
+        {
+            DiamondHUD(Mark,10,Ink,5);
+            DiamondHUD(Mark,10,Color,2);
+        }
     }
     else
     {
@@ -338,6 +345,9 @@ void ARogueliteHUD::DrawObjectiveGuidance(const ARoguelitePlayerCharacter* Hero,
     }
     const FString CaptionText = Label+FString::Printf(TEXT("   %.0f m"), Range*.01);
     const float Span = FMath::Min(182.f,TextSpan(CaptionText,13,true)+18);
-    RectHUD(Mark+FVector2D(-Span*.5,16), {Span,28}, Ink);
-    FitText(CaptionText, Mark+FVector2D(0,20),Span-12,13,Color,true,true);
+    // The gold 3D sign already marks the post. Keep the label above it
+    // and leave the speaker, their face and the approach lane clear.
+    const float Offset=bInside && bOverSign?-62.f:16.f;
+    RectHUD(Mark+FVector2D(-Span*.5,Offset), {Span,28}, Ink);
+    FitText(CaptionText, Mark+FVector2D(0,Offset+4),Span-12,13,Color,true,true);
 }

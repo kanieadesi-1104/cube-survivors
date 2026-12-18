@@ -94,6 +94,38 @@ void FBlocks::HorizonRoads(bool bRebuilding)
             // Rotation is about the Y axle. The rim shares one rigid instanced group.
             const FVector Center(4234,445,843);
             Beam({4234,203,843},{4234,762,843},132,Brass);
+            // The shaft bears on both sides of the wheel. The outer brace
+            // stays below the rim's upper arc so the buckets remain legible.
+            for (const double Side:{241.,707.})
+            {
+                for (const double Sign:{-1.,1.})
+                {
+                    const FVector Foot(4234+Sign*224,Side,356);
+                    Box(Foot,{162,122,122},Flint);
+                    Beam(Foot+FVector(0,0,54),{4234,Side,841},68,Cedar);
+                }
+                Box({4234,Side,825},{184,74,145},Oak);
+                Box({4234,Side,907},{192,85,28},Brass,.09);
+            }
+            Box({4234,776,843},{86,32,86},Indigo,.07,{0,0,0});
+            Box({4234,802,843},{58,24,58},bRepaired?Foam:Brass,bRepaired?.73:.08,{45,0,0});
+            Box({4908,445,1198},{503,231,65},Slate);
+            for (const double Side:{344.,546.})
+                Box({4908,Side,1261},{503,33,92},Brass);
+            Box({4908,445,1245},{502,170,34},bRepaired?Foam:Teal,bRepaired?.4:.075);
+            if (bRepaired)
+            {
+                // Spill onto the descending bank and return to the mill race.
+                for (int32 I=0;I<6;++I)
+                {
+                    const double Y=361.+I*33;
+                    Beam({4660,Y,1243},{4565,Y,1135},32,I%3==0?Foam:Teal,.32);
+                    Beam({4565,Y,1135},{4690,Y,903},34,I%3==0?Pale:Foam,.32);
+                    Beam({4690,Y,903},{4610,Y,386},34,I%3==0?Foam:Teal,.27);
+                }
+                Box({4516,405,410},{355,396,54},Teal,.14);
+                Box({4557,415,433},{215,232,35},Foam,.42);
+            }
             Layer=Wheel;
             Batches[Wheel].Pivot=Offset+Angle.RotateVector(Center);
             for (int32 I=0;I<16;++I)

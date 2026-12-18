@@ -216,7 +216,16 @@ void ARogueliteFinale::Rescue(Outpost::FBlocks& Art,float Time,float Step)
     if (Time>.25f) Hero->UpdateFighterVisuals(Step);
     Hero->SetActorLocation(Rest.GetLocation()+GetActorRotation().RotateVector(Carry),false,nullptr,ETeleportType::TeleportPhysics);
     const double Slack=(1.-Tension)*FMath::Sin(Time*8.7)*14.;
-    const FVector Hub=Carry+FVector(3,Slack,96+647*(1-Lower)+23*Tension);
+    // Clip into two shoulder loops on the moving torso. The harness stays
+    // outside the scarf even if the killing blow came from behind.
+    const auto Torso=Hero->BodyMesh->GetComponentTransform();
+    const auto Clip=[&](double Side,double Z)
+    {
+        const double Back=Hero->GetRole()==ERogueliteRole::Gunner?-29.:-34.;
+        return GetActorTransform().InverseTransformPosition(
+            Torso.TransformPositionNoScale({Back,Side*18.,Z}));
+    };
+    const FVector Hub=Clip(0.,20.)+FVector(0,Slack,102+647*(1-Lower)+23*Tension);
     const FVector Hook(-89.,92.,1160.);
     Art.Beam(Hub,Hook,6.5,Brass,.63);
     for (int32 I=0;I<8;++I)
@@ -228,12 +237,17 @@ void ARogueliteFinale::Rescue(Outpost::FBlocks& Art,float Time,float Step)
     Art.Box(Hub,{25,26,8},Gold,1.3);
     for (double Y:{-1.,1.})
     {
-        const FVector Cleat=Carry+FVector(0,Y*42.,-15+599*(1-Lower));
-        Art.Beam(Hub,Cleat,5.6,Gold,.89);
-        Art.Box(Cleat,{28,14,14},Brass,.38);
-        Art.Box(Cleat+FVector(-15,0,0),{6,14,9},Pale,1.4);
+        const FVector Anchor=Clip(Y,20.);
+        const FVector Cleat=Anchor+FVector(0,Slack*.33,614*(1-Lower));
+        const FVector Guide=FMath::Lerp(Hub,Cleat,.69)+FVector(0,0,-11*(1-Tension));
+        Art.Beam(Hub,Guide,4.1,Gold,.59);
+        Art.Beam(Guide,Cleat,4.1,Gold,.59);
+        Art.Beam(Clip(Y,-17.),Anchor,7.,Bark,.08);
+        Art.Beam(Anchor,GetActorTransform().InverseTransformPosition(
+            Torso.TransformPositionNoScale({0,Y*18.,34})),6.,Brass,.1);
+        Art.Box(Cleat,{12,13,12},Brass,.38);
+        Art.Box(Cleat+FVector(0,0,5),{10,9,6},Pale,.75);
     }
-    Art.Box(Carry+FVector(0,0,-18+599*(1-Lower)),{50,86,7},Oak);
     if (Time>.82f) Captions->Subtitle=TEXT("向导  ·  抓紧绳索，跟着灯回家！");
     else
     {
@@ -245,7 +259,7 @@ void ARogueliteFinale::Rescue(Outpost::FBlocks& Art,float Time,float Step)
     Cue(1.15f,TEXT("ReloadDone"),.84f);
     Cue(1.73f,TEXT("GuardRestore"),.66f);
     const bool Motion=!Viewer->Controls.bLowFlash && Viewer->Controls.Shake>0;
-    const FVector Eye=RescueEye*(Motion?1.-.10*Fall:1.);
-    const FVector Focus(65*(1-Fall),0,7-16*Fall+Carry.Z*.83);
-    Camera(Eye,Focus,Motion?61-7*Fall+12*Lift:64);
+    const FVector Eye=RescueEye*(Motion?1.-.045*Fall:1.);
+    const FVector Focus(40*(1-Fall),0,7-3*Fall+Carry.Z*.87);
+    Camera(Eye,Focus,Motion?64-4*Fall+11*Lift:67);
 }
