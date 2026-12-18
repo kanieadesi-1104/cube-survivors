@@ -1348,6 +1348,8 @@ void ARogueliteEnemy::Die()
 			Source->Mechanism.Reset();
 			if (DeviceKind == EDevice::Spikes) Source->CancelCommittedAttack();
 			if (DeviceKind == EDevice::Flag) Source->StopSupport();
+			if (DeviceKind == EDevice::Lamp && Source->EnemyType == ERogueliteEnemyType::DeepLantern)
+				Source->WithdrawEscorts();
 		}
 		return;
 	}

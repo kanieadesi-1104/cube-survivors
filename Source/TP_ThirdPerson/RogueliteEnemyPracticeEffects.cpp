@@ -65,6 +65,9 @@ void ARogueliteEnemy::UpdatePracticeSupport(float Now)
 	const FVector Forward = Practice.SupportAxis;
 	const FVector Side(-Forward.Y,Forward.X,0);
 	const FVector Base = Practice.Point + Forward*(bWitness ? -390.f : bPair ? 368.f : 254.f);
+	// The two escorts stand closer to the camera than the lamp or banner.
+	// Split them farther apart so neither hides the breakable silhouette.
+	const float Separation = bPair ? 246.f : 146.f;
 	for (int32 I=0; I<2; ++I)
 	{
 		auto& Weak = Practice.Allies[I];
@@ -87,7 +90,7 @@ void ARogueliteEnemy::UpdatePracticeSupport(float Now)
 			}
 			Weak = Projection;
 		}
-		const FVector Location = Base + Side*(I ? -146.f : 146.f) + FVector(0,0,64);
+		const FVector Location = Base + Side*(I ? -Separation : Separation) + FVector(0,0,64);
 		Weak->SetWorldLocationAndRotation(Location,Forward.Rotation());
 		if (!Weak->IsVisible()) Weak->SetVisibility(true,true);
 		const bool bLit = (bChannel && I==Practice.LinkIndex) || bWard;

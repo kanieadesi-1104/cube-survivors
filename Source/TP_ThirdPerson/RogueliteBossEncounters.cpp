@@ -54,12 +54,38 @@ void ARogueliteEnemy::CancelBossHazards()
 		if (It->GetOwner() == this) It->Destroy();
 }
 
+void ARogueliteEnemy::RegisterEscortWarning(ARoguelitePresentation* Warning)
+{
+	if (!IsValid(Warning) || !Warning->IsTelegraph() || Warning->GetOwner() ||
+		Warning->GetWorld()!=GetWorld() || !CanSummonEscorts()) return;
+	// The regular cast may finish while a pair is still arriving. Keep
+	// these marks independent from its transient attack telegraphs.
+	Warning->SetOwner(this);
+	EscortWarnings.RemoveAll([](const auto& Mark){ return !Mark.IsValid(); });
+	EscortWarnings.Add(Warning);
+}
+
+void ARogueliteEnemy::WithdrawEscorts()
+{
+	if (!GetWorld() || GetWorld()->bIsTearingDown || bTrainingDummy) return;
+	for (auto& Weak : EscortWarnings)
+		if (auto* Mark = Weak.Get(); Mark && Mark->GetOwner()==this && Mark->IsTelegraph()) Mark->Destroy();
+	EscortWarnings.Reset();
+	// Only a pending request owned by this actor can be withdrawn. The
+	// completed part of a split deployment remains in the fight.
+	if (auto* Dungeon = GetCombatDungeon(); IsValid(Dungeon) && Dungeon->EscortCaller.Get()==this &&
+		Dungeon->Rooms.IsValidIndex(Dungeon->ActiveRoomId))
+		Dungeon->CancelInvalidEscorts(Dungeon->Rooms[Dungeon->ActiveRoomId]);
+}
+
 void ARogueliteEnemy::RemoveEncounterEffects()
 {
 	if (IsGuard() && !bTrainingDummy && GetWorld() && !GetWorld()->bIsTearingDown) CancelBossHazards();
 	if (WedgePlayer.IsValid()) WedgePlayer->OnDamageReceived.RemoveAll(this);
 	WedgePlayer.Reset();
 	ClearDevice();
+	if (EnemyType==ERogueliteEnemyType::Stormcaller || EnemyType==ERogueliteEnemyType::DeepLantern)
+		WithdrawEscorts();
 	StopSupport();
 	for (auto& Part : WedgeParts) if (IsValid(Part)) Part->DestroyComponent();
 	WedgeParts.Reset();
@@ -124,6 +150,7 @@ void ARogueliteEnemy::EnterBossPhase(int32 Phase)
 	if (Phase <= BossPhase || Phase > 3 || !IsGuard() || bDead) return;
 	CancelBossHazards();
 	BossPhase = Phase;
+	if (EnemyType==ERogueliteEnemyType::Stormcaller) WithdrawEscorts();
 	GuardAttackSequence = CombatCycle = 0;
 	bEscortsCalled = false;
 	bNextStep = EnemyType == ERogueliteEnemyType::Guard;

@@ -182,11 +182,26 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	Dummy->AdjustPracticeHit(Hero,Damage,Stagger);
 	Dummy->ReceiveDamage(100.f,Hero);
 	TestTrue(TEXT("A flank deals full damage and earns only local feedback"),Damage==100 && Dummy->HasPracticeSuccess() && Safe());
+	const auto ClearDeviceView = [&]()
+	{
+		const auto* Device = Dummy->Mechanism.Get();
+		if (!Device) return false;
+		const FVector Axis = Dummy->Practice.SupportAxis;
+		const FVector Side(-Axis.Y,Axis.X,0);
+		for (const auto& Ally : Dummy->Practice.Allies)
+		{
+			if (!Ally.IsValid() || !Ally->IsVisible()) return false;
+			const FVector Offset = Ally->GetComponentLocation()-Device->GetActorLocation();
+			if (FMath::Abs(FVector::DotProduct(Offset,Side))<115.) return false;
+		}
+		return true;
+	};
 	Start(E::BannerBulwark);
 	Release();
 	Damage = 100;
 	Dummy->AdjustPracticeHit(Hero,Damage,Stagger);
 	TestTrue(TEXT("The rehearsal guard visibly shares frontal damage"),
+		ClearDeviceView() &&
 		Dummy->Decorations.IsValidIndex(7) && Dummy->Decorations[7]->GetRelativeScale3D().X>.44 &&
 		FMath::IsNearlyEqual(Damage,44.f,.01f) && Dummy->LinkVisual && Dummy->LinkVisual->IsVisible() &&
 		Dummy->Practice.Allies[0].IsValid() && Dummy->Practice.Allies[1].IsValid());
@@ -200,6 +215,11 @@ bool FRoguePracticeTest::RunTest(const FString&)
 		Dummy->LinkVisual && !Dummy->LinkVisual->IsVisible() && Dummy->Practice.Allies[0].IsValid() &&
 		Dummy->Practice.Allies[1].IsValid() && !Dummy->Practice.Allies[0]->IsVisible() && !Dummy->Practice.Allies[1]->IsVisible());
 	Start(E::Riveter);
+	TestTrue(TEXT("The visible hub and its warning share one off-centre position that still threatens the learner"),
+		Dummy->Mechanism.IsValid() && Dummy->Mechanism->CanTakeCombatHit() &&
+		FVector::Dist2D(Dummy->PatternEnd,Dummy->Mechanism->GetActorLocation())<.1 &&
+		FMath::Abs(Dummy->PatternEnd.Y-Hero->GetActorLocation().Y)>110. &&
+		Dummy->PatternContains(Hero->GetActorLocation()) && Dummy->InWarningArea(Hero->GetActorLocation()));
 	if (!Dismantle(D::Spikes)) return false;
 	TestTrue(TEXT("Breaking the rivet cancels the unresolved warning and all teeth"),!Dummy->IsTelegraphing() &&
 		Dummy->Pattern==P::None && !Dummy->ActiveTelegraph.IsValid() && Dummy->AdditionalWarnings.IsEmpty());
@@ -227,6 +247,7 @@ bool FRoguePracticeTest::RunTest(const FString&)
 	Release();
 	To(Dummy->Practice.NextPair);
 	TestTrue(TEXT("An intact lamp projects two unarmed escorts without enrolling real actors"),
+		ClearDeviceView() &&
 		Part(9).Z<65 && Part(10).Z<65 &&
 		Dummy->bEscortsCalled && Dummy->Practice.Allies[0].IsValid() && Dummy->Practice.Allies[1].IsValid() &&
 		Dummy->Practice.Allies[0]->GetCollisionEnabled()==ECollisionEnabled::NoCollision && Safe());

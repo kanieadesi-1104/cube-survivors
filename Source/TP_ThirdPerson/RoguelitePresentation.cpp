@@ -176,7 +176,9 @@ void ARoguelitePresentation::FinishRewrite()
     if (RewriteIndex == INDEX_NONE) return;
     check(RewriteIndex == Visuals.Num());
     RewriteIndex = INDEX_NONE;
-    for (auto& Group : Pieces) Group->MarkRenderStateDirty();
+    // Topology and materials are fixed for a given lease. Reuse the render
+    // proxy when writing transforms, including the last spark of a volley.
+    for (auto& Group : Pieces) Group->MarkRenderInstancesDirty();
     SetActorHiddenInGame(false);
     SetActorTickEnabled(true);
 }
@@ -575,10 +577,10 @@ void ARoguelitePresentation::Impact(UWorld* World, const FVector& Location, cons
     if (Lethal && !bLowFlash) Pulse(World, Location, 80, FLinearColor(0.25f, 0.95f, 0.68f, 0.45f));
 }
 
-void ARoguelitePresentation::SpawnWarning(UWorld* World, const FVector& Ground, float Duration)
+ARoguelitePresentation* ARoguelitePresentation::SpawnWarning(UWorld* World, const FVector& Ground, float Duration)
 {
     ARoguelitePresentation* Effect = NewEffect(World, Ground + FVector(0, 0, 5));
-    if (!Effect) return;
+    if (!Effect) return nullptr;
     Effect->Lifetime = Duration;
     Effect->bTelegraph = true;
     const FLinearColor Violet = RogueWarningArt::Spawn;
@@ -592,6 +594,7 @@ void ARoguelitePresentation::SpawnWarning(UWorld* World, const FVector& Ground, 
         Effect->AddLine(Out * 62.f, Out * 103.f, 13.f, Light, 5.f);
         Effect->AddPiece(Out * 103.f + FVector(0,0,25), FVector(.12f,.12f,.5f), FRotator::ZeroRotator, Violet);
     }
+    return Effect;
 }
 
 void ARoguelitePresentation::Pulse(UWorld* World, const FVector& Location, float Radius, const FLinearColor& Color, float Duration)
@@ -680,7 +683,7 @@ void ARoguelitePresentation::Tick(float DeltaSeconds)
             Transform.SetRotation(FRotator(Piece.Spin.X * Age, Piece.Spin.Y * Age, Piece.Spin.Z * Age).Quaternion() * Piece.Initial.GetRotation());
             Pieces[Piece.Group]->UpdateInstanceTransform(Piece.Instance, Transform, false, false, true);
         }
-        for (UInstancedStaticMeshComponent* Group : Pieces) Group->MarkRenderStateDirty();
+        for (UInstancedStaticMeshComponent* Group : Pieces) Group->MarkRenderInstancesDirty();
     }
 }
 

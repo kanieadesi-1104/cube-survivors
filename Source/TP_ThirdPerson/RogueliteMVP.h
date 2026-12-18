@@ -563,6 +563,7 @@ public:
 	bool IsHeavy() const;
 	bool IsDevice() const { return EnemyType == ERogueliteEnemyType::Device; }
 	bool CanSummonEscorts() const;
+	void RegisterEscortWarning(class ARoguelitePresentation* Warning);
 	int32 GetBossPhase() const { return BossPhase; }
 	int32 GetLockedWedges() const { return LockedWedges; }
 	float GetWedgeProgress() const { return WedgeHold; }
@@ -704,6 +705,7 @@ private:
 	void UpdateDevice(float Now);
 	void TickDeviceOwner(float Now);
 	void RemoveEncounterEffects();
+	void WithdrawEscorts();
 	void CancelBossHazards();
 	void UpdateBossHealth(float PreviousHealth);
 	void EnterBossPhase(int32 Phase);
@@ -755,6 +757,7 @@ private:
 	TWeakObjectPtr<ARogueliteEnemy> Mechanism, AllyTarget, LastAlly;
 	TWeakObjectPtr<ARoguelitePlayerCharacter> WedgePlayer;
 	TArray<TWeakObjectPtr<AActor>> AdditionalWarnings;
+	TArray<TWeakObjectPtr<ARoguelitePresentation>> EscortWarnings;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Decorations;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> WedgeParts;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> LinkVisual;

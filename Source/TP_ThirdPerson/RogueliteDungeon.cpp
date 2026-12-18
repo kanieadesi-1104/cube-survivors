@@ -573,6 +573,7 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
         return true;
     }
     using E = ERogueliteEnemyType;
+    const bool bWing = Type==E::WindDiver || Type==E::WindAlpha || Type==E::HoverArcher;
     auto Valid = [&](const FVector& Where)
     {
         FNavLocation Projected;
@@ -582,6 +583,10 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
         if (Reserved.ContainsByPredicate([&](const FVector& Other){return FVector::DistSquared2D(Other,Position)<FMath::Square(140.0);})) return false;
         FCollisionQueryParams Query(SCENE_QUERY_STAT(DungeonSpawn),false,Player);
         if (GetWorld()->OverlapBlockingTestByChannel(Position,FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(43,61),Query)) return false;
+        // The marker is on the walking surface. Reserve enough room for
+        // the ascent to the real cruise height as well as the landing.
+        if (bWing && GetWorld()->SweepTestByChannel(Position,Projected.Location+FVector(0,0,286),
+            FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(42,53),Query)) return false;
         auto* Path = Nav->FindPathToLocationSynchronously(GetWorld(),Projected.Location,PlayerFloor.Location);
         if (!Path || !Path->IsValid() || Path->IsPartial()) return false;
         OutLocation = Position;
@@ -593,6 +598,32 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
     {
         const double Bank = (Pocket & 2) ? 1. : -1.;
         using F = RogueRegion::EFeature;
+        if (FloorNumber==1 && Room.Id==1 && Room.WaveNumber==1 && Type==E::Shooter && Rooms.IsValidIndex(0))
+        {
+            // From the entrance, show the archer just beyond a pillar.
+            // Leave more than a second of travel before it can even aim
+            // at a stationary newcomer, followed by the full shot warning.
+            const int32 From = Rooms.IsValidIndex(Room.StagedFrom) ? Room.StagedFrom : 0;
+            const FVector TowardDoor = (Rooms[From].Center-Room.Center).GetSafeNormal2D();
+            const FVector Across(-TowardDoor.Y,TowardDoor.X,0);
+            const double Edge = FMath::Abs(TowardDoor.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
+            const FVector Threshold = Room.Center+TowardDoor*(Edge-96.)+FVector(0,0,96);
+            const auto& Bow = RogueEnemyV8::Spec(Type);
+            const double MinRange = Bow.NormalAttack.Range+Bow.MoveSpeed*1.25;
+            const FCollisionQueryParams Sight(SCENE_QUERY_STAT(EntranceShooter),false,Player);
+            for (const auto& Pillar : RogueRegion::Features(FloorNumber,Room))
+            {
+                if (Pillar.Type!=F::Pillar || FVector::DotProduct(Pillar.Base,TowardDoor)<=0.) continue;
+                const double DepthToEdge = FVector::DotProduct(Pillar.Size,TowardDoor.GetAbs())*.5;
+                const double WidthToEdge = FVector::DotProduct(Pillar.Size,Across.GetAbs())*.5;
+                const FVector Rear = Room.Center+Pillar.Base-TowardDoor*(DepthToEdge+152.);
+                const FVector Outside = Across*FMath::Sign(FVector::DotProduct(Pillar.Base,Across));
+                for (double Side : {WidthToEdge+244.,-WidthToEdge-163.,WidthToEdge+306.})
+                    if (Valid(Rear+Outside*Side) && FVector::Dist2D(OutLocation,Threshold)>MinRange &&
+                        !GetWorld()->SweepTestByChannel(Threshold,OutLocation+FVector(0,0,29),FQuat::Identity,
+                            ECC_Visibility,FCollisionShape::MakeSphere(28.f),Sight)) return true;
+            }
+        }
         if (FloorNumber==1 && !Room.bElite && Room.TemplateIndex==1 && Room.WaveNumber==1 && Type==E::Shooter)
         {
             // The stelae are at (+/-645,+/-620), with shorter cover on
@@ -635,29 +666,106 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
                         if (Valid(Room.Center+FVector(Forward*X,Side*1360,0))) return true;
             }
         }
-        if (Type == E::SeedLobber || Type == E::TideCaster)
+        if (Index>0 && !Reserved.IsEmpty() && Room.EnemyTypes.IsValidIndex(Index-1))
         {
-            for (const auto& Shape : RogueRegion::Features(FloorNumber,Room))
+            // Reserve a diagonal sight line between the support and its
+            // actual ally. The side lane also leaves a route to the healer.
+            const E Previous = E(Room.EnemyTypes[Index-1]);
+            const bool bBehind = (Type==E::CoreMender && Previous==E::ForgeCharger) ||
+                (Type==E::BellKeeper && Previous==E::Grunt);
+            const bool bAhead = (Previous==E::MasterMender && Type==E::ForgeCharger) ||
+                (Previous==E::BannerBulwark && Type==E::Grunt);
+            if (bBehind || bAhead)
             {
-                if ((Shape.Type == F::Terrace && Type == E::SeedLobber) ||
-                    (Shape.Type == F::Quay && Type == E::TideCaster && Shape.Base.Y*Bank>0))
-                    if (Valid(Room.Center+Shape.Base+FVector(0,0,Shape.Size.Z))) return true;
+                const FVector Ally = Reserved.Last();
+                const FVector Forward = ((bStaging ? Room.Center : Player->GetActorLocation())-Ally).GetSafeNormal2D();
+                const FVector Side(-Forward.Y,Forward.X,0);
+                const FCollisionQueryParams Sight(SCENE_QUERY_STAT(SupportSpawn),false,Player);
+                for (double Offset : {236.,-236.,354.,-354.})
+                {
+                    const FVector Site = Ally+Forward*(bBehind ? -268. : 268.)+Side*(Bank*Offset)-FVector(0,0,70);
+                    if (Valid(Site) && !GetWorld()->LineTraceTestByChannel(OutLocation+FVector(0,0,32),
+                        Ally+FVector(0,0,32),ECC_Visibility,Sight)) return true;
+                }
             }
         }
-        else if (Type == E::Riveter || Type == E::RuinsMite)
+        if (Type==E::SeedLobber || Type==E::TideCaster || (bWing && FloorNumber==3))
         {
-            for (const auto& Shape : RogueRegion::Features(FloorNumber,Room))
-            {
-                if (Shape.Base.Y*Bank<0 || (Type == E::Riveter ? Shape.Type!=F::Bench : Shape.Type!=F::Root)) continue;
-                const double Inward = Shape.Base.X>0 ? -1. : 1.;
-                if (Valid(Room.Center+Shape.Base+FVector(Inward*(Shape.Size.X*.5+149),0,0))) return true;
-            }
+            const F Deck = bWing ? F::Gantry : Type==E::SeedLobber ? F::Terrace : F::Quay;
+            const auto Features = RogueRegion::Features(FloorNumber,Room);
+            for (double Side : {Bank,-Bank})
+                for (const auto& Shape : Features)
+                {
+                    if (Shape.Type!=Deck || Shape.Base.Y*Side<0.) continue;
+                    const FVector Top = Room.Center+Shape.Base+FVector(0,0,Shape.Size.Z);
+                    for (double Along : {0.,.29,-.29})
+                        if (Valid(Top+FVector(Along*Shape.Size.X,0,0)) &&
+                            FMath::Abs(OutLocation.Z-70.-Top.Z)<32.) return true;
+                }
         }
-        else if (Type == E::WaterAmbusher)
+        else if (Type==E::Riveter || Type==E::RuinsMite || (bWing && FloorNumber==1))
         {
-            for (const double X : {.45,-.45,.17,-.17})
-                if (Valid(Room.Center+FVector(X*Room.HalfExtent.X,Bank*Room.HalfExtent.Y*.37,0)) &&
-                    OutLocation.Z<108.) return true;
+            const auto Features = RogueRegion::Features(FloorNumber,Room);
+            if (Type==E::WindDiver && Room.Id==1 && Room.WaveNumber==2 && Depth==0)
+            {
+                // A new player can finish the first wave anywhere in the
+                // court. Prefer a visible outside flank near that position.
+                const FVector Hero = Player->GetActorLocation();
+                const FCollisionQueryParams Sight(SCENE_QUERY_STAT(FirstFlight),false,Player);
+                TArray<FVector,TInlineAllocator<4>> Perches;
+                for (const auto& Shape : Features)
+                    if (Shape.Type==F::Pillar)
+                    {
+                        const double X = FMath::Sign(Shape.Base.X), Y = FMath::Sign(Shape.Base.Y);
+                        Perches.Add(Room.Center+Shape.Base+FVector(X*(Shape.Size.X*.5+224.),-Y*134.,0));
+                        Perches.Add(Room.Center+Shape.Base+FVector(-X*134.,Y*(Shape.Size.Y*.5+224.),0));
+                    }
+                Perches.StableSort([&](const FVector& A,const FVector& B)
+                    { return FVector::DistSquared2D(A,Hero)<FVector::DistSquared2D(B,Hero); });
+                for (const FVector& Site : Perches)
+                    if (Valid(Site) && !GetWorld()->LineTraceTestByChannel(OutLocation+FVector(0,0,193),
+                        Hero,ECC_Visibility,Sight)) return true;
+            }
+            for (double Side : {Bank,-Bank})
+                for (const auto& Shape : Features)
+                {
+                    if (Shape.Base.Y*Side<0.) continue;
+                    if (bWing)
+                    {
+                        if (Shape.Type!=F::Pillar && Shape.Type!=F::Root) continue;
+                        const double Outer = Shape.Base.X>0 ? 1. : -1.;
+                        const FVector Flank(Outer*(Shape.Size.X*.5+224.),-Side*134.,0);
+                        if (Valid(Room.Center+Shape.Base+Flank)) return true;
+                        continue;
+                    }
+                    if (Shape.Type!=(Type==E::Riveter ? F::Bench : F::Root)) continue;
+                    const double Inward = Shape.Base.X>0 ? -1. : 1.;
+                    const FVector Along(Inward*(Shape.Size.X*.5+149.),0,0);
+                    const FVector Across(0,-Side*(Shape.Size.Y*.5+149.),0);
+                    for (const FVector& Offset : {Along,Across,-Along,-Across})
+                        if (Valid(Room.Center+Shape.Base+Offset)) return true;
+                }
+        }
+        else if (Type==E::GateRoller || Type==E::TwinRoller)
+        {
+            const double End = Pocket&1 ? 1. : -1.;
+            for (double Side : {Bank,-Bank})
+                for (double X : {.48,-.48,.68,-.68,.25,-.25})
+                {
+                    const FVector Site = Room.Center+FVector(End*X*Room.HalfExtent.X,Side*.789*Room.HalfExtent.Y,0);
+                    if (Valid(Site) && FMath::Abs(OutLocation.Y-Site.Y)<74. && OutLocation.Z-Room.Center.Z<108.) return true;
+                }
+        }
+        else if (Type==E::WaterAmbusher)
+        {
+            for (double Side : {Bank,-Bank})
+                for (double Y : {.37,.595,.235})
+                    for (double X : {.45,-.45,.17,-.17})
+                    {
+                        const FVector Site = Room.Center+FVector(X*Room.HalfExtent.X,Y*Side*Room.HalfExtent.Y,0);
+                        if (RogueRegion::InShallows(Room,Site) && Valid(Site) &&
+                            RogueRegion::InShallows(Room,OutLocation)) return true;
+                    }
         }
     }
     const bool Rear = Type == E::Shooter || Type == E::TideCaster || Type == E::SeedLobber ||
@@ -674,6 +782,7 @@ bool ARogueliteDungeon::FindSpawnPoint(const FRogueliteRoom& Room,int32 Index,FV
 
 bool ARogueliteDungeon::FindFormationPoint(const FRogueliteRoom& Room, int32 Index, FVector& OutLocation, TConstArrayView<FVector> Reserved, bool bStaging) const
 {
+    if (!Room.EnemyTypes.IsValidIndex(Index)) return false;
     const bool bOriginal = FindSpawnPoint(Room, Index, OutLocation, Reserved, bStaging);
     if (!RogueV8::UseBehavior() || Room.Type != ERogueliteRoomType::Combat || IsBridgeFormation(FloorNumber,Room) ||
         (Depth >= 1 && Room.WaveNumber > 1))
@@ -682,6 +791,25 @@ bool ARogueliteDungeon::FindFormationPoint(const FRogueliteRoom& Room, int32 Ind
     // rooms reached after opening the first chest. Keep the existing enemy roster.
     const bool bVanguard = Index == 0 && !Room.bElite && (!bStaging || (FloorNumber == 1 && Room.bMainRoute));
     const auto Type = ERogueliteEnemyType(Room.EnemyTypes[Index]);
+    // Keep the first crawler at a real root, and an elite's front guard
+    // within sight. Other melee slots may still close up to the entry.
+    if (bOriginal && !bVanguard)
+    {
+        using E = ERogueliteEnemyType;
+        if (Type==E::RuinsMite && Room.EnemyTypes.IndexOfByKey(uint8(E::RuinsMite))==Index)
+            for (const auto& Shape : RogueRegion::Features(FloorNumber,Room))
+            {
+                if (Shape.Type!=RogueRegion::EFeature::Root) continue;
+                const FVector Offset = (OutLocation-Room.Center-Shape.Base).GetAbs()-Shape.Size*.5;
+                if (FMath::Max(Offset.X,Offset.Y)<230.) return true;
+            }
+        if (Index>0 && !Reserved.IsEmpty() && FVector::DistSquared2D(Reserved.Last(),OutLocation)<FMath::Square(560.))
+        {
+            const E Leader = E(Room.EnemyTypes[Index-1]);
+            if ((Leader==E::MasterMender && Type==E::ForgeCharger) ||
+                (Leader==E::BannerBulwark && Type==E::Grunt)) return true;
+        }
+    }
     const bool bGroundMelee = Type == ERogueliteEnemyType::Grunt || Type == ERogueliteEnemyType::Runner ||
         Type == ERogueliteEnemyType::RuinsMite || Type == ERogueliteEnemyType::ForgeCharger || Type == ERogueliteEnemyType::Bulwark;
     if (!bGroundMelee && Type != ERogueliteEnemyType::Shooter && Type != ERogueliteEnemyType::TideCaster) return bOriginal;
@@ -882,7 +1010,11 @@ void ARogueliteDungeon::DeployRoom(FRogueliteRoom& Room)
         const float Notice = SpawnWarningSeconds * FMath::Max(1.f,RogueExpedition::WarningScale(this));
         Room.SpawnAt = GetWorld()->GetTimeSeconds() + Notice;
         for (const FVector& P : Room.AnnouncedSpawns)
-            ARoguelitePresentation::SpawnWarning(GetWorld(), P - FVector(0,0,66), Notice);
+        {
+            auto* Mark = ARoguelitePresentation::SpawnWarning(GetWorld(), P - FVector(0,0,66), Notice);
+            if (auto* Caller = EscortCaller.Get(); Caller && EscortFirstIndex!=INDEX_NONE && Room.NextSpawnIndex>=EscortFirstIndex)
+                Caller->RegisterEscortWarning(Mark);
+        }
         return;
     }
     if (GetWorld()->GetTimeSeconds() < Room.SpawnAt) return;

@@ -126,8 +126,8 @@ bool FRogueEnemySignalTest::RunTest(const FString&)
 			FVector::DotProduct((WorldTip.GetLocation()-Bolt->GetActorLocation()).GetSafeNormal(),FlightPath)>.999 &&
 			FVector::DotProduct((WorldShaft.GetLocation()-Bolt->GetActorLocation()).GetSafeNormal(),FlightPath)<-.999);
 		const float Glow = Shape->PerInstanceSMCustomData[3];
-		PC->Controls.bLowFlash = true;
-		RogueBoltShape::Paint(*CastChecked<UInstancedStaticMeshComponent>(Bolt->GetRootComponent()),Style);
+		TGuardValue<bool> BoltFlash(PC->Controls.bLowFlash,true);
+		RogueBoltShape::Paint(*CastChecked<UInstancedStaticMeshComponent>(Bolt->GetRootComponent()),RogueEnemySignals::Read(World));
 		TestTrue(TEXT("Low flash attenuates emission without shrinking or recoloring the swept head"),
 			Shape->PerInstanceSMCustomData[3]<Glow && Dye(0).Equals(Style.Bolt()) &&
 			Shape->GetInstanceCount()==RogueBoltShape::PartCount);
@@ -178,19 +178,51 @@ bool FRogueEnemySignalTest::RunTest(const FString&)
 		Layer(Dive,15) && Layer(Shot,15) && Layer(Strike,15) &&
 		Layer(Dive,15)->GetInstanceCount()==Layer(Strike,15)->GetInstanceCount()+4 &&
 		Layer(Shot,15)->GetInstanceCount()==Layer(Dive,15)->GetInstanceCount()+2);
-	auto Sparks = [&](bool bLow)
+	struct FSparkSample
 	{
-		PC->Controls.bLowFlash = bLow;
-		const FVector At(570,113,bLow ? 340 : 160);
+		int32 Count = 0, Lit = 0;
+		float Hit = 0.f, MinAlpha = 1.f, MaxAlpha = 0.f;
+	};
+	auto Sparks = [&](bool bLow, float Height)
+	{
+		// Snapshot each style under test. A preceding palette or projectile
+		// check must not supply either side of the brightness comparison.
+		TGuardValue<bool> SparkFlash(PC->Controls.bLowFlash,bLow);
+		FSparkSample Sample;
+		Sample.Hit = RogueEnemySignals::Read(World).HitStrength(1.f);
+		const FVector At(570,113,Height);
 		ARoguelitePresentation::Impact(World,At,Forward,false);
 		for (TActorIterator<ARoguelitePresentation> It(World); It; ++It)
-			if (It->GetActorLocation().Equals(At,.01f)) return It->GetVisiblePieceCount();
-		return 0;
+		{
+			if (!It->GetActorLocation().Equals(At,.01f) || It->IsHidden()) continue;
+			Sample.Count += It->GetVisiblePieceCount();
+			TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(*It);
+			for (auto* Group : Groups)
+			{
+				if (!Group->IsVisible() || Group->GetInstanceCount()==0) continue;
+				const float Opacity = Alpha(Group);
+				Sample.MinAlpha = FMath::Min(Sample.MinAlpha,Opacity);
+				Sample.MaxAlpha = FMath::Max(Sample.MaxAlpha,Opacity);
+				if (Opacity>0.f) Sample.Lit += Group->GetInstanceCount();
+			}
+		}
+		return Sample;
 	};
-	const int32 Full = Sparks(false);
-	const int32 Reduced = Sparks(true);
+	const FSparkSample Full = Sparks(false,160.f);
+	const FSparkSample Reduced = Sparks(true,340.f);
+	const FSparkSample Restored = Sparks(false,520.f);
+	TestEqual(TEXT("Standard impact emits seven visible sparks"),Full.Count,7);
+	TestEqual(TEXT("Low flash still emits three visible sparks"),Reduced.Count,3);
+	TestTrue(TEXT("Every spark group uses the selected material opacity"),
+		Full.Lit==Full.Count && Reduced.Lit==Reduced.Count &&
+		FMath::IsNearlyEqual(Full.MinAlpha,.9f,.002f) && FMath::IsNearlyEqual(Full.MaxAlpha,.9f,.002f) &&
+		FMath::IsNearlyEqual(Reduced.MinAlpha,.32f,.002f) && FMath::IsNearlyEqual(Reduced.MaxAlpha,.32f,.002f));
 	TestTrue(TEXT("Reduced flashing keeps physical sparks but reduces count and hit brightness"),
-		Reduced > 0 && Reduced < Full && RogueEnemySignals::Read(World).HitStrength(1.f) < Style.HitStrength(1.f));
+		Reduced.Count>0 && Reduced.Count<Full.Count && Reduced.MaxAlpha<Full.MinAlpha && Reduced.Hit<Full.Hit &&
+		FMath::IsNearlyEqual(Full.Hit,.8f,.002f) && FMath::IsNearlyEqual(Reduced.Hit,.14f,.002f));
+	TestTrue(TEXT("Switching back restores the full flash and all seven visible sparks"),
+		Restored.Count==Full.Count && Restored.Lit==Full.Count && Restored.Hit==Full.Hit &&
+		Restored.MinAlpha==Full.MinAlpha && Restored.MaxAlpha==Full.MaxAlpha);
 	return true;
 }
 
@@ -965,13 +997,62 @@ bool FRogueEncounterTest::RunTest(const FString&)
 	Hero->SetActorLocation({0,0,96});
 	Reset();
 
+	auto MarkEscort = [&](ARogueliteEnemy* Caller, const FVector& Point)
+	{
+		auto* Mark = ARoguelitePresentation::SpawnWarning(World,Point-FVector(0,0,66),.85f);
+		Caller->RegisterEscortWarning(Mark);
+		return TWeakObjectPtr<ARoguelitePresentation>(Mark);
+	};
 	auto* Lamp = Spawn(E::DeepLantern,{-560,0,63});
-	if (!Lamp || !Lamp->PlaceDevice(D::Lamp,{-280,0,4})) return false;
+	auto* OtherBeacon = Spawn(E::DeepLantern,{560,0,63});
+	if (!Lamp || !Lamp->PlaceDevice(D::Lamp,{-280,0,4}) ||
+		!OtherBeacon || !OtherBeacon->PlaceDevice(D::Lamp,{280,0,4})) return false;
 	TestTrue(TEXT("Living lamp can announce one pair"),Lamp->CanSummonEscorts() && Dungeon->SpawnEscortPair(Lamp));
 	TestTrue(TEXT("Second simultaneous call refused"),Room.PendingEnemies==2 && !Dungeon->SpawnEscortPair(Lamp));
+	// One arrived, one remains announced. An unrelated beacon can lose
+	// its own independent signal without withdrawing this pending call.
+	auto* Arrived = Spawn(E::Grunt,{740,360,63});
+	if (!Arrived) return false;
+	Room.NextSpawnIndex = 1;
+	Room.PendingEnemies = 1;
+	Room.AnnouncedSpawns.Add(FVector(-905,600,70));
+	const auto PendingMark = MarkEscort(Lamp,Room.AnnouncedSpawns[0]);
+	const auto ForeignMark = MarkEscort(OtherBeacon,FVector(905,600,70));
+	OtherBeacon->RegisterEscortWarning(PendingMark.Get());
+	if (!TestTrue(TEXT("Each beacon exclusively owns its own marked site"),
+		PendingMark.IsValid() && ForeignMark.IsValid() && Lamp->EscortWarnings.Num()==1 &&
+		OtherBeacon->EscortWarnings.Num()==1 && PendingMark->GetOwner()==Lamp &&
+		ForeignMark->GetOwner()==OtherBeacon)) return false;
+	Lamp->CancelCommittedAttack();
+	OtherBeacon->Mechanism->ReceiveDamage(100,Hero);
+	TestTrue(TEXT("Cancelling a cast or an unrelated beacon preserves the active reinforcement"),
+		!ForeignMark.IsValid() && PendingMark.IsValid() && Dungeon->EscortCaller.Get()==Lamp &&
+		Room.PendingEnemies==1 && Room.AnnouncedSpawns.Num()==1);
+
+	// Ordinary tracers may be returned and reacquired during the same
+	// warning. An enemy must never take ownership of their pooled actors.
+	const FVector TracerA(1111,71,121), TracerB(1111,460,121);
+	ARoguelitePresentation::Tracer(World,TracerA,TracerB,FLinearColor::Green,.08f);
+	ARoguelitePresentation* ReusedLine = nullptr;
+	for (TActorIterator<ARoguelitePresentation> It(World); It; ++It)
+		if (It->GetActorLocation().Equals(TracerA,.01) && It->GetVisiblePieceCount()==2) ReusedLine = *It;
+	if (!ReusedLine) { AddError(TEXT("Missing independent tracer")); return false; }
+	Lamp->RegisterEscortWarning(ReusedLine);
+	ReusedLine->Tick(.10f);
+	if (!TestTrue(TEXT("Tracer recycles outside the pending warning set"),
+		IsValid(ReusedLine) && ReusedLine->IsHidden() && Lamp->EscortWarnings.Num()==1)) return false;
+	ARoguelitePresentation::Tracer(World,TracerB,TracerA,FLinearColor::Yellow,.4f);
 	Lamp->Mechanism->ReceiveDamage(100,Hero);
-	Dungeon->CancelInvalidEscorts(Room);
-	TestTrue(TEXT("Breaking the beacon cancels all unspawned reserves"),!Lamp->CanSummonEscorts() && Room.PendingEnemies==0);
+	TestTrue(TEXT("Breaking the beacon immediately erases only the undeployed reserve and its mark"),
+		!Lamp->CanSummonEscorts() && Room.PendingEnemies==0 && Room.AnnouncedSpawns.IsEmpty() &&
+		Room.bDeploymentComplete && !PendingMark.IsValid() && Lamp->EscortWarnings.IsEmpty() &&
+		!Dungeon->EscortCaller.IsValid() && Dungeon->EscortFirstIndex==INDEX_NONE &&
+		Room.EnemyCount==1 && Room.NextSpawnIndex==1 && Room.EnemyTypes.Num()==1 &&
+		Room.EnemyTypes[0]==uint8(E::Grunt) && Arrived->IsAlive() &&
+		Room.Enemies.ContainsByPredicate([Arrived](const auto& Member){ return Member.Get()==Arrived; }));
+	TestTrue(TEXT("The recycled tracer survives an unrelated reinforcement cancellation"),
+		IsValid(ReusedLine) && !ReusedLine->IsHidden() && !ReusedLine->GetOwner() &&
+		ReusedLine->GetActorLocation().Equals(TracerB,.01) && ReusedLine->GetVisiblePieceCount()==2);
 	Reset();
 
 	auto* Shooter = Spawn(E::Shooter,{-750,0,63});
@@ -1219,6 +1300,7 @@ bool FRogueEncounterTest::RunTest(const FString&)
 			Guardian->GetBossPhase()==2 && !Guardian->IsTelegraphing() && !Guardian->ActiveTelegraph.IsValid() &&
 			!World->GetTimerManager().IsTimerActive(Guardian->GuardSlamTimer) && (!IsValid(Bolt) || Bolt->IsActorBeingDestroyed()));
 		const bool bStorm = Type == E::Stormcaller;
+		TWeakObjectPtr<ARoguelitePresentation> LeftReserve, RightReserve;
 		if (Type != E::Guard)
 		{
 			Advance(1.2f);
@@ -1254,6 +1336,11 @@ bool FRogueEncounterTest::RunTest(const FString&)
 					Room.PendingEnemies==2 && Room.EnemyTypes.Num()==2);
 				Guardian->TickDeviceOwner(World->GetTimeSeconds()+1.f);
 				TestTrue(TEXT("No repeated call within the same phase"),Room.PendingEnemies==2 && Room.EnemyTypes.Num()==2);
+				Room.AnnouncedSpawns = {FVector(-800,480,70),FVector(800,-480,70)};
+				LeftReserve = MarkEscort(Guardian,Room.AnnouncedSpawns[0]);
+				RightReserve = MarkEscort(Guardian,Room.AnnouncedSpawns[1]);
+				TestTrue(TEXT("Phase two shows two independent active reinforcement marks"),
+					LeftReserve.IsValid() && RightReserve.IsValid() && Guardian->EscortWarnings.Num()==2);
 			}
 		}
 		else
@@ -1266,10 +1353,11 @@ bool FRogueEncounterTest::RunTest(const FString&)
 		}
 		Guardian->ReceiveDamage(Guardian->MaxHealth * (First-Second) + .01f,Hero);
 		TestEqual(Guardian->GetEnemyLabel()+TEXT(" enters phase three"), Guardian->GetBossPhase(),3);
-		Dungeon->CancelInvalidEscorts(Room);
 		TestTrue(Guardian->GetEnemyLabel()+TEXT(" withdraws every old hazard, reservation and queued escort"),
 			Guardian->Pattern==P::None && !Guardian->HasActiveHazard() && !Guardian->bAttackReserved && !Guardian->ActiveTelegraph.IsValid() &&
-			!Guardian->AreaBoundary.IsValid() &&
+			!Guardian->AreaBoundary.IsValid() && !LeftReserve.IsValid() && !RightReserve.IsValid() &&
+			Guardian->EscortWarnings.IsEmpty() && Room.AnnouncedSpawns.IsEmpty() && !Dungeon->EscortCaller.IsValid() &&
+			Dungeon->EscortFirstIndex==INDEX_NONE && Dungeon->EscortPhase==INDEX_NONE &&
 			(!Guardian->ActionVisual || (!Guardian->ActionVisual->IsVisible() &&
 			!Guardian->ActionVisual->GetChildComponent(0)->IsVisible())) && Room.PendingEnemies==0);
 		if (bStorm)

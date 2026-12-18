@@ -132,12 +132,13 @@ namespace RogueRegion
 
             if (Floor == 1 && Room.Id == 1)
             {
-                // The first ranged shot and the first dive never compete for a tutorial window.
+                // A bite is a short swept lunge, not another patrol punch.
+                // Keep the landing lesson free of it and of straight shots.
                 Add(E::Grunt);
                 Add(Wave == 1 ? E::Shooter : E::WindDiver);
                 Add(E::Grunt);
                 Add(E::Grunt);
-                if (Wave == 2) { Add(E::RuinsMite); Add(E::RuinsMite); }
+                if (Wave == 2) Add(E::Grunt);
                 return;
             }
             if (Floor == 2 && !Room.bElite && Room.TemplateIndex == 7)
@@ -147,45 +148,93 @@ namespace RogueRegion
                 if (Wave == 3) { Add(E::Grunt); Add(E::MistMage); Add(E::Runner); Add(E::Grunt); }
                 return;
             }
-            // Each column introduces a regional threat, before the same family is remixed.
-            const E Species[3][3] = {
-                {E::RootWhip,E::SeedLobber,E::BellKeeper},
-                {E::GateRoller,E::WaterAmbusher,E::MistMage},
-                {E::Riveter,E::ChainWarden,E::CoreMender}
-            };
-            const int32 Column = (Wave-1 + (Room.bMainRoute ? 0 : Room.TemplateIndex)) % 3;
-            const E Special = Species[Floor-1][Column];
-            Add(Wave == 1 ? E::Grunt : E::Runner);
-            Add(Special);
-            if (Special == E::CoreMender) Add(E::ForgeCharger);
-            else if (Wave == 2 && Floor > 1) Add(E::HoverArcher);
-            else if (Wave == 2 || Room.TemplateIndex == 4) Add(E::WindDiver);
-            else if (Special != E::SeedLobber) Add(Floor == 2 ? E::TideCaster : E::Shooter);
-            if (Floor >= 2 && Wave >= 2 && Special != E::ChainWarden) Add(E::Bulwark);
-            if (Floor == 3 && Wave == 1) Add(E::ForgeCharger);
+
+            // Room 5 can precede room 2. Room 6 always follows room 2 but can
+            // precede room 3. Use only lessons guaranteed on every path here,
+            // including when the previous template omitted its third wave.
+            if (Floor==1)
+            {
+                E Focus;
+                if (Room.Id==2)
+                    Focus = Wave==1 ? E::RuinsMite : Wave==2 ? E::Bulwark : E::Runner;
+                else if (Room.bElite)
+                    Focus = Wave==1 ? E::Runner : E::BellKeeper;
+                else if (Room.Id==5)
+                {
+                    const E Detour[] = {E::Runner,E::RootWhip,E::SeedLobber};
+                    Focus = Wave==1 ? E::RuinsMite : Wave==2 ? Detour[Room.TemplateIndex%3] : E::BellKeeper;
+                }
+                else
+                    Focus = Wave==1 ? E::RootWhip : Wave==2 ? E::SeedLobber : E::BellKeeper;
+
+                Add(E::Grunt);
+                if (!Room.bElite && Room.TemplateIndex==1 && Wave==1)
+                {
+                    // Both crossing shots are familiar. Keep their front
+                    // slots fixed so the stele deployment has opposite ends.
+                    Add(E::Shooter);
+                    Add(E::Shooter);
+                    Add(Focus);
+                }
+                else
+                {
+                    Add(Focus);
+                    Add(Wave==2 || Room.TemplateIndex==4 ? E::WindDiver : E::Shooter);
+                    if (Focus==E::RuinsMite)
+                        Add(Room.TemplateIndex==4 ? E::Shooter : E::WindDiver);
+                    else if (Room.bElite || (Room.Id==2 && Wave==3) || (Room.Id==3 && Wave>1))
+                        Add(E::Bulwark);
+                }
+            }
+            else
+            {
+                // The first court introduces the fork and the high shot
+                // separately, even if it happens to be the bridge template.
+                // In the forge, teach the ram before the disarmable spike.
+                const E Tide[] = {E::GateRoller,E::WaterAmbusher,E::MistMage};
+                const E Foundry[] = {E::Riveter,E::ChainWarden,E::CoreMender};
+                const int32 Column = (Wave-1 + (Room.bMainRoute ? 0 : Room.TemplateIndex)) % 3;
+                E Focus = Floor==2 ? Tide[Column] : Foundry[Column];
+                if (Room.Id==1)
+                {
+                    const E FirstTide[] = {E::Bulwark,E::Runner,E::GateRoller};
+                    const E FirstForge[] = {E::Bulwark,E::Riveter,E::ChainWarden};
+                    const int32 Lesson = FMath::Clamp(Wave-1,0,2);
+                    Focus = Floor==2 ? FirstTide[Lesson] : FirstForge[Lesson];
+                }
+                if (Room.bElite && Floor==2 && Room.TemplateIndex==1)
+                    Focus = Wave==1 ? E::MistMage : E::WaterAmbusher;
+                Add(Wave==1 ? E::Grunt : E::Runner);
+                if (Focus==E::CoreMender)
+                {
+                    // Deploy the patient first so the mender can take a
+                    // visible flank behind its actual reinforcement marker.
+                    Add(E::ForgeCharger);
+                    Add(Focus);
+                }
+                else
+                {
+                    Add(Focus);
+                    if (Wave==2) Add(E::HoverArcher);
+                    else if (Room.TemplateIndex==4 && !(Floor==2 && Room.Id==1)) Add(E::WindDiver);
+                    else Add(Floor==2 ? E::TideCaster : E::Shooter);
+                }
+                if (Wave>=2 && Focus!=E::ChainWarden) Add(E::Bulwark);
+                if (Floor==3 && Wave==1 && Focus!=E::CoreMender) Add(E::ForgeCharger);
+            }
+
+            // Roll only familiar fillers. An otherwise optional scout lesson
+            // is guaranteed by the gate approach before the second region.
             const int32 Budget = (Room.bElite ? 8 : 7) + Floor*2 + (Wave-1) + Group.RandRange(0,2);
+            const bool bScouts = Floor>1 || Room.EnemyTypes.Contains(uint8(E::Runner));
             int32 Spent = 0;
             for (const uint8 Type : Room.EnemyTypes) Spent += Cost(E(Type));
             while (Spent < Budget && Room.EnemyTypes.Num() < 6 + Floor)
             {
                 E Filler = Floor == 1 && Group.FRand() < .45f ? E::RuinsMite : E::Grunt;
-                if (Spent+2 <= Budget && Group.FRand() < .32f) Filler = E::Runner;
+                if (bScouts && Spent+2 <= Budget && Group.FRand() < .32f) Filler = E::Runner;
                 Add(Filler);
                 Spent += Cost(Filler);
-            }
-            if (Floor==1 && !Room.bElite && Room.TemplateIndex==1 && Wave==1)
-            {
-                // The two diagonal stelae frame a pair of crossing shots.
-                // Exchange the 2-point regional slot and another 2 points
-                // from the rolled formation. The first melee approach and
-                // the exact seeded threat total survive the substitution.
-                Room.EnemyTypes[1]=uint8(E::Shooter);
-                if (Cost(E(Room.EnemyTypes[2]))==1)
-                {
-                    if (Cost(E(Room.EnemyTypes.Last()))==1) Room.EnemyTypes.Pop();
-                    else Room.EnemyTypes.Last()=uint8(E::Grunt);
-                }
-                Room.EnemyTypes[2]=uint8(E::Shooter);
             }
         }
     }

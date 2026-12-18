@@ -137,6 +137,14 @@ void ARogueliteEnemy::BeginPreview(float Now)
 			PatternEnd = PatternStart + AttackDirection*254.f + Side * (Practice.LinkIndex ? -146.f : 146.f);
 		else if (Pattern == EPattern::Banner || Pattern == EPattern::Fog)
 			PatternEnd = PatternStart + AttackDirection*243.f + Side*121.f;
+		else if (Pattern == EPattern::Spikes)
+		{
+			// Offset the single real target beside the learner's silhouette.
+			// Both the ring and the disarmable hub use this same locked point.
+			// At camp arrival the player is still inside the 176 cm radius.
+			const float Reach = FMath::Clamp(Distance-94.f,95.f,556.f);
+			PatternEnd = PatternStart + AttackDirection*Reach + Side*122.f;
+		}
 		else if (Pattern == EPattern::Step) PatternEnd = PatternStart + AttackDirection*162.f;
 		else if (Pattern == EPattern::Emerge) PatternEnd = PatternStart + AttackDirection*FMath::Min(Ahead,260.f);
 		FindGround(PatternEnd+FVector(0,0,69),PatternEnd);
