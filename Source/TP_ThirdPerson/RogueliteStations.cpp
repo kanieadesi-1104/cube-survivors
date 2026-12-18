@@ -25,11 +25,9 @@ namespace RogueRegion
     {
         if (Weapon < 0 || Weapon >= 18) return TEXT("暂无可用形态");
         const int32 Family = Weapon/3, Form = Weapon%3;
-        const int32 Current = Player.GetWeaponVariant(Family);
         const bool bLoan = !RogueExpedition::HasVariant(&Player,Family,Form);
-        return FString::Printf(TEXT("%s%s%s"), bLoan ? TEXT("本局借用 · ") : TEXT(""),
-            Current < 0 ? TEXT("补入空槽 · ") : *FString::Printf(TEXT("替换%s · "),*Player.WeaponLabel(Family,Current)),
-            *Player.WeaponDescription(Family,Form));
+        const FString Comparison = Player.GetWeaponComparison(Family,Form);
+        return bLoan ? TEXT("本局借用 · ")+Comparison : Comparison;
     }
 
     int32 PickCircuit(const ARoguelitePlayerCharacter& Player, FRandomStream& Stream, bool bNewOnly, int32 Exclude)
@@ -79,22 +77,32 @@ void ARogueliteDungeon::ChooseCircuit(int32 Id, int32 Rank, int32 Cost, TFunctio
     {
         const int32 Old = Hero->GetCircuitId(I);
         const int32 Grade = Hero->GetCircuitRank(Old);
-        Slots.Add({TEXT("移除 ")+Hero->CircuitLabel(Old,Grade),Hero->CircuitDescription(Old,Grade),
-            Old >= 18 ? TEXT("移除组合，无法再组合") : TEXT("替换")});
+        Slots.Add({TEXT("移除 ")+Hero->CircuitLabel(Old,Grade),Hero->GetCircuitComparison(Id,Rank,I),
+            Old >= 18 ? TEXT("放弃组合") : TEXT("替换")});
     }
     const TWeakObjectPtr<ARogueliteDungeon> Weak(this);
     const int32 At = CurrentRoomId;
     const int32 Level = FloorNumber;
     RogueExpedition::Choose(this,Hero->CircuitLabel(Id,Rank),
-        FString::Printf(TEXT("选择要移除的回路 · %s · 确认支付 %d 金"),*Hero->CircuitDescription(Id,Rank),Cost),MoveTemp(Slots),
+        FString::Printf(TEXT("选择要移除的回路 · 余额 %d 金 · 确认支付 %d 金"),Hero->GetGold(),Cost),MoveTemp(Slots),
         [Weak,At,Level,Id,Rank,Cost,Callback](int32 Slot)
         {
             if (!Weak.IsValid() || Weak->FloorNumber != Level || Slot < 0 || Slot >= 3) return;
             auto* Player = Weak->HeroInRoom(At);
-            if (!Player || Weak->ActiveRoomId != INDEX_NONE) return;
+            if (!Player || Weak->ActiveRoomId != INDEX_NONE || Player->GetCircuitRank(Id) != 0) return;
             const FRogueliteRoom& Room = Weak->Rooms[At];
-            if (At == 7 && (Weak->Station.bCircuitSold || Weak->Station.Circuit != Id)) return;
-            if (At != 7 && Room.EventState != ERogueEventState::Available && Room.EventState != ERogueEventState::Prize) return;
+            if (At == 7)
+            {
+                if (!Weak->IsNearService(Room,Player->GetActorLocation()) ||
+                    Weak->Station.bCircuitSold || Weak->Station.Circuit != Id) return;
+            }
+            else
+            {
+                const bool Escort = Room.EventId==2 && Room.EventState==ERogueEventState::Prize &&
+                    (Room.Choices[0]==Id || Room.Choices[1]==Id);
+                const bool Sluice = Room.EventId==3 && Room.EventState==ERogueEventState::Available && Room.Choices[0]==Id;
+                if ((!Escort && !Sluice) || Cost != 0) return;
+            }
             Callback(Player->GrantCircuit(Id,Rank,Slot,Cost));
         });
 }
@@ -108,7 +116,7 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
     const bool Wounded = Hero->GetHealth() < Hero->GetMaxHealth();
     const int32 Id = Station.Circuit;
     const int32 Weapon = Station.Weapon;
-    const int32 Rank = Id >= 0 ? Hero->GetCircuitRank(Id)+1 : 3;
+    const int32 Rank = Id < 0 ? 3 : Station.bCircuitSold ? FMath::Max(1,Hero->GetCircuitRank(Id)) : Hero->GetCircuitRank(Id)+1;
     const int32 Cost = Rank == 1 ? 60 : 100;
     const auto Profession = Hero->GetRole();
     const int32 Other = 1-Hero->GetSkillIndex();
@@ -117,7 +125,8 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
     FString Title = GetPlaceName(Rooms[7]);
     if (Page == 0)
     {
-        Options.Add({TEXT("岸灯补给"),FString::Printf(TEXT("回复 %d 生命，本区一次"),Heal),
+        Options.Add({FloorNumber == 1 ? TEXT("树荫补给") : FloorNumber == 2 ? TEXT("岸灯补给") : TEXT("炉旁补给"),
+            FString::Printf(TEXT("回复 %d 生命，本区一次"),Heal),
             Station.bFreeHeal ? TEXT("已领取") : Wounded ? TEXT("免费") : TEXT("生命已满"),Wounded && !Station.bFreeHeal});
         Options.Add({TEXT("商人"),TEXT("额外治疗、回路和武器变体。可花 30 金刷新一次。"),TEXT("查看货架")});
         Options.Add({TEXT("切换为 ")+P::SkillLabel(Profession,Other),SkillReady ? P::SkillDescription(Profession,Other)+TEXT(" · 更换后需等待完整冷却") :
@@ -129,13 +138,18 @@ void ARogueliteDungeon::OpenStation(int32 Page, FString Message)
     else if (Page == 1)
     {
         Title = TEXT("驿站商人");
-        auto Price = [](int32 Amount,bool bSold) -> FString
-            { return bSold ? FString(TEXT("已售罄")) : FString::Printf(TEXT("%d 金"),Amount); };
+        auto Price = [Balance](int32 Amount,bool bSold) -> FString
+        {
+            if (bSold) return TEXT("已售罄");
+            return Balance<Amount ? FString::Printf(TEXT("%d 金 · 还差 %d"),Amount,Amount-Balance) :
+                FString::Printf(TEXT("%d 金"),Amount);
+        };
         Options.Add({TEXT("额外治疗"),TEXT("恢复 3 生命，每站一次。"),
             !Wounded && !Station.bPaidHeal ? FString(TEXT("生命已满")) : Price(60,Station.bPaidHeal),
             Wounded && !Station.bPaidHeal && Balance>=60});
         Options.Add({Id < 0 ? FString(TEXT("暂无回路")) : P::CircuitLabel(Id,FMath::Min(2,Rank)),
-            Rank > 2 ? FString(TEXT("已达最高阶。")) : P::CircuitDescription(Id,Rank),
+            Station.bCircuitSold ? P::CircuitDescription(Id,Rank) :
+                Rank > 2 ? FString(TEXT("已达最高阶。")) : Hero->GetCircuitComparison(Id,Rank),
             Price(Cost,Station.bCircuitSold),!Station.bCircuitSold && Rank<=2 && Balance>=Cost});
         Options.Add({Weapon < 0 ? FString(TEXT("暂无变体")) : P::WeaponLabel(Weapon/3,Weapon%3),
             RogueRegion::WeaponTrade(*Hero,Weapon),Price(90,Station.bWeaponSold),

@@ -101,6 +101,7 @@ void ARogueliteCampaignVerification::ObserveService()
         if (!Pick(0)) { Finish(); return; }
         Check(Dungeon->IsEventRunning() && !Dungeon->IsSafeToSave(),TEXT("bridge challenge requires three landings and a final interaction"));
         BridgeStep = 0;
+        bBridgeJump = bBridgeBrake = bBridgeAir = false;
         Delay = .09f;
         Next(EStep::Bridge);
         return;
@@ -157,19 +158,54 @@ void ARogueliteCampaignVerification::ObserveBridge()
     const auto& Room = Dungeon->GetRooms()[RoomId];
     if (!Dungeon->IsEventRunning())
     {
+        Key(EKeys::W,false);
+        Key(EKeys::S,false);
         Check(false,TEXT("bridge stopped before the winch was reached"));
         Finish();
         return;
     }
-    if (StepAge < Delay || !Player->GetCharacterMovement()->IsMovingOnGround()) return;
+    auto* Movement = Player->GetCharacterMovement();
+    if (StepAge < Delay) return;
     if (BridgeStep < 4)
     {
-        if (Dungeon->EventStep != BridgeStep) return;
-        // Isolate the landing order and winch state machine from jump-input timing.
-        Place(RogueRegion::BridgePoint(Room,++BridgeStep));
-        Delay = StepAge + .12f;
+        const FVector Target = RogueRegion::BridgePoint(Room,BridgeStep+1);
+        const FVector Travel = Target-Player->GetActorLocation();
+        if (!bBridgeJump)
+        {
+            if (!Movement->IsMovingOnGround() || Dungeon->EventStep != BridgeStep) return;
+            EntryHeading = Travel.GetSafeNormal2D();
+            PC->SetControlRotation(FRotator(-25,EntryHeading.Rotation().Yaw,0));
+            Key(EKeys::W,true);
+            ReleaseNextFrame(EKeys::SpaceBar);
+            bBridgeJump = true;
+            return;
+        }
+        if (Movement->IsFalling())
+        {
+            bBridgeAir = true;
+            const double Speed = FVector::DotProduct(Movement->Velocity,EntryHeading);
+            const double AirBrake = FMath::Max(1.,double(Movement->MaxAcceleration * Movement->AirControl));
+            if (!bBridgeBrake && FVector::DotProduct(Travel,EntryHeading) <= Speed*Speed/(2*AirBrake)+25.)
+            {
+                Key(EKeys::W,false);
+                Key(EKeys::S,true);
+                bBridgeBrake = true;
+            }
+            if (bBridgeBrake && Speed <= 22 && PC->IsInputKeyDown(EKeys::S)) Key(EKeys::S,false);
+            return;
+        }
+        if (!bBridgeAir || !Movement->IsMovingOnGround()) return;
+        Key(EKeys::W,false);
+        Key(EKeys::S,false);
+        const bool Landed = Travel.Size2D() < 165;
+        Check(Landed,FString::Printf(TEXT("bridge input W+Space landing=%d miss_cm=%.1f"),BridgeStep+1,Travel.Size2D()));
+        if (!Landed) { Finish(); return; }
+        ++BridgeStep;
+        bBridgeJump = bBridgeBrake = bBridgeAir = false;
+        Delay = StepAge + .20f;
         return;
     }
+    if (!Movement->IsMovingOnGround()) return;
     Dungeon->TryInteract(Player);
     Check(Player->GetGold()-BalanceAtService == 50 && Room.EventState == ERogueEventState::Complete,
         TEXT("ordered bridge landings and winch interaction grant 50 once"));

@@ -5,12 +5,16 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "UnrealClient.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 
 namespace
 {
@@ -220,6 +224,9 @@ void ARogueliteCampaignVerification::NextSurvey()
         if (bEventAudit)
         {
             Check(SurveyedEvents.Num()==9 && Stations==3,TEXT("all nine event spaces and all station tiers exercised"));
+            Check(VerifiedPrizes==4,FString::Printf(TEXT("paid and challenge prize restore transactions=%d/4"),VerifiedPrizes));
+            if (bRendered) Check(CapturedScenes.Num()==48,
+                FString::Printf(TEXT("EVENT_MEDIA shoulder views captured=%d/48"),CapturedScenes.Num()));
             UE_LOG(LogTemp,Display,TEXT("EVENT_VERIFY COMPLETE cases=%d failures=%d events=%d stations=%d"),
                 Cases,Failures,SurveyedEvents.Num(),Stations);
             Finish();
@@ -240,6 +247,83 @@ void ARogueliteCampaignVerification::NextSurvey()
     Check(Dungeon->ValidateLayout() && Dungeon->HasUsedFallback()==(Choice.Z != 0),
         FString::Printf(TEXT("REGION_V7 built live survey seed=%d level=%d fallback=%d"),Choice.X,Choice.Y,Choice.Z));
     Next(EStep::Survey);
+}
+
+bool ARogueliteCampaignVerification::CaptureSurveyViews()
+{
+    // Only the opt-in, rendered event survey pauses between rooms. The player
+    // camera (including its collision and lag) supplies the evidence frame.
+    using R = ERogueliteRoomType;
+    if (FScreenshotRequest::IsScreenshotRequested()) return false;
+    const auto& Rooms = Dungeon->GetRooms();
+    for (const auto& Room : Rooms)
+    {
+        int32 Scene = 0;
+        const TCHAR* Kind = TEXT("entry");
+        switch (Room.Type)
+        {
+        case R::Start: break;
+        case R::Combat:
+            Scene = 1+Room.TemplateIndex+(Room.bElite ? 8 : 0);
+            Kind = Room.bElite ? TEXT("elite") : TEXT("arena");
+            break;
+        case R::Shop: Scene = 11; Kind = TEXT("station"); break;
+        case R::Boss: Scene = 12; Kind = TEXT("guardian"); break;
+        case R::Event: Scene = 13+Room.EventId%3; Kind = TEXT("event"); break;
+        default: continue;
+        }
+        const int32 KeyId = Scene+(Floor-1)*16;
+        if (CapturedScenes.Contains(KeyId)) continue;
+        RoomId = Room.Id;
+        if (SceneStarted<0)
+        {
+            const FVector Entry = (Rooms[Room.Neighbors[0]].Center-Room.Center).GetSafeNormal2D();
+            const double Edge = FMath::Abs(Entry.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
+            FVector Ground = Room.Center+Entry*(Edge-205);
+            FVector Facing = -Entry;
+            float Pitch = -18;
+            if (Room.Type==R::Start)
+            {
+                Ground = Room.Center-Entry*200;
+                Facing = Entry;
+                Pitch = -8;
+            }
+            else if (Room.Type==R::Shop || Room.Type==R::Event)
+            {
+                const FVector Site = RogueRegion::ServicePoint(Room);
+                Ground = Site+FVector(Room.EventId==2 ? -280 : -415,-230,0);
+                Facing = (Site+FVector(141,0,0)-Ground).GetSafeNormal2D();
+                Pitch = -17;
+                if (Room.EventId==1 || Room.EventId==7)
+                {
+                    Ground = Room.Center+FVector(-782,-461,0);
+                    Facing = (Room.Center+FVector(59,Room.EventId==1 ? 430 : 0,0)-Ground).GetSafeNormal2D();
+                    Pitch = -16;
+                }
+            }
+            if (Floor==2) Ground.Z += 11;
+            // Survey mode suppresses encounter activation, so its regular
+            // Tick cannot refresh the location label as the capsule moves.
+            Dungeon->CurrentRoomId = Room.Id;
+            Place(Ground);
+            PC->SetViewTarget(Player);
+            PC->SetControlRotation(FRotator(Pitch,Facing.Rotation().Yaw,0));
+            Player->SetActorRotation(Facing.Rotation());
+            SceneStarted = StepAge;
+            return false;
+        }
+        if (StepAge-SceneStarted<.58f) return false;
+        const FString File = FString::Printf(TEXT("scene-%02d-%s"),KeyId,Kind);
+        Shot(*File);
+        const FVector Eye = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : Player->GetPawnViewLocation();
+        UE_LOG(LogTemp,Display,TEXT("EVENT_MEDIA scene=%02d level=%d seed=%d room=%d template=%d event=%d eye=%s"),
+            KeyId,Floor,Dungeon->RunSeed,RoomId,Room.TemplateIndex,Room.EventId,*Eye.ToCompactString());
+        CapturedScenes.Add(KeyId);
+        SceneStarted = -1;
+        return false;
+    }
+    Dungeon->CurrentRoomId = 0;
+    return true;
 }
 
 bool ARogueliteCampaignVerification::SweepLane(FVector Start, FVector End, float Rise)
@@ -274,7 +358,22 @@ bool ARogueliteCampaignVerification::SweepLane(FVector Start, FVector End, float
 void ARogueliteCampaignVerification::AuditCrossings()
 {
     int32 Links = 0, Slopes = 0, Wanted = 0;
+    int32 ClearViews = 0, ServiceRoutes = 0;
     const auto& Rooms = Dungeon->GetRooms();
+    // Probe both shoulder views at every portal while its gate is open.
+    // A wall behind the spring arm may shorten it, but the player's head and
+    // the first two metres must stay in view.
+    auto CheckView = [&](const FVector& At,const FVector& Forward)
+    {
+        const FVector Pivot = At+FVector(0,0,160);
+        const FVector Eye = Pivot-Forward*602+FVector(0,0,244);
+        FHitResult Hit;
+        if (!GetWorld()->SweepSingleByChannel(Hit,Pivot,Eye,FQuat::Identity,ECC_Camera,
+            FCollisionShape::MakeSphere(12),FCollisionQueryParams(SCENE_QUERY_STAT(RegionCamera),false,Player)) ||
+            Hit.Distance>200) ++ClearViews;
+        else UE_LOG(LogTemp, Warning, TEXT("REGION_V7 blocked camera seed=%d floor=%d pivot=%s distance=%.1f actor=%s"),
+            Dungeon->RunSeed,Floor,*Pivot.ToCompactString(),Hit.Distance,*GetNameSafe(Hit.GetActor()));
+    };
     for (auto& Door : Dungeon->GetDoors())
     {
         const auto& A = Rooms[Door->RoomA];
@@ -285,13 +384,43 @@ void ARogueliteCampaignVerification::AuditCrossings()
         const FVector Exit = B.Center - Dir*((AlongX ? B.HalfExtent.X : B.HalfExtent.Y)-85);
         const bool Locked = Door->IsSealed();
         if (Locked) Door->SetSealed(false,true);
-        if (SweepLane(Entry,Exit,0)) ++Links;
+        CheckView(Exit,Dir);
+        CheckView(Entry,-Dir);
+        if (SweepLane(Entry,Exit,0) && SweepLane(Exit,Entry,0)) ++Links;
         else UE_LOG(LogTemp,Warning,TEXT("REGION_V7 blocked crossing seed=%d floor=%d a=%d b=%d at=%s"),
             Dungeon->RunSeed,Floor,A.Id,B.Id,*Player->GetActorLocation().ToCompactString());
         if (Locked) Door->SetSealed(true,true);
     }
     for (const auto& Room : Rooms)
     {
+        if (Room.Type==ERogueliteRoomType::Event || Room.Type==ERogueliteRoomType::Shop ||
+            Room.Type==ERogueliteRoomType::Boss)
+        {
+            // Check access from every threshold to a usable side of the
+            // device. The bridge can be started from the floor beside step 0.
+            FVector Stop = RogueRegion::ServicePoint(Room);
+            if (Room.EventId==1) Stop += FVector(0,-300,-132);
+            if (Floor==2) Stop.Z += 10;
+            auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+            FNavLocation Goal;
+            bool Access = Nav && Nav->ProjectPointToNavigation(Stop,Goal,FVector(82,82,155));
+            for (int32 DoorId : Room.DoorIds)
+            {
+                if (!Access) break;
+                const ARogueliteRoomDoor* Gate = Dungeon->GetDoors()[DoorId];
+                const FVector Dir = (Gate->Ground-Room.Center).GetSafeNormal2D();
+                const double Edge = FMath::Abs(Dir.X)>.5 ? Room.HalfExtent.X : Room.HalfExtent.Y;
+                FNavLocation Start;
+                Access = Nav->ProjectPointToNavigation(Room.Center+Dir*(Edge-110),Start,FVector(80,80,160));
+                const auto* RouteToService = Access ?
+                    Nav->FindPathToLocationSynchronously(GetWorld(),Start.Location,Goal.Location) : nullptr;
+                Access = RouteToService && RouteToService->IsValid() && !RouteToService->IsPartial();
+            }
+            if (Access && SweepLane(Stop-FVector(268,0,0),Stop,0) &&
+                Dungeon->IsNearService(Room,Player->GetActorLocation())) ++ServiceRoutes;
+            else UE_LOG(LogTemp,Warning,TEXT("REGION_V7 service unreachable seed=%d level=%d room=%d event=%d at=%s"),
+                Dungeon->RunSeed,Floor,Room.Id,Room.EventId,*Player->GetActorLocation().ToCompactString());
+        }
         if (Room.Type!=ERogueliteRoomType::Combat) continue;
         TraversedTemplates.Add(10*(Floor-1)+Room.TemplateIndex+(Room.bElite ? 8 : 0));
         for (const auto& Shape : RogueRegion::Features(Floor,Room))
@@ -306,7 +435,8 @@ void ARogueliteCampaignVerification::AuditCrossings()
                     const FVector Boundary = Room.Center+Shape.Base+FVector(Sign*Shape.Size.X*.5,Offset*Shape.Size.Y,0);
                     const FVector Start = Boundary+FVector(Sign*(Shape.Ramp+50),0,Floor==2 ? 10 : 0);
                     const FVector End = Boundary-FVector(Sign*60,0,0);
-                    if (SweepLane(Start,End,Shape.Size.Z)) { Climbed=true; break; }
+                    if (SweepLane(Start,End,Shape.Size.Z) &&
+                        SweepLane(End+FVector(0,0,Shape.Size.Z),Start,-Shape.Size.Z)) { Climbed=true; break; }
                 }
                 if (Climbed) ++Slopes;
                 else UE_LOG(LogTemp,Warning,TEXT("REGION_V7 blocked climb seed=%d floor=%d room=%d template=%d side=%d at=%s"),
@@ -315,10 +445,109 @@ void ARogueliteCampaignVerification::AuditCrossings()
         }
     }
     Check(Links==Dungeon->GetDoors().Num() && Slopes==Wanted,
-        FString::Printf(TEXT("REGION_V7 movement solver seed=%d links=%d/%d slopes=%d/%d"),
+        FString::Printf(TEXT("REGION_V7 movement solver bidirectional seed=%d links=%d/%d slopes=%d/%d"),
             Dungeon->RunSeed,Links,Dungeon->GetDoors().Num(),Slopes,Wanted));
+    Check(ClearViews==2*Dungeon->GetDoors().Num() && ServiceRoutes==4,
+        FString::Printf(TEXT("REGION_V7 shoulder clearance=%d/%d services=%d/4 seed=%d"),
+            ClearViews,2*Dungeon->GetDoors().Num(),ServiceRoutes,Dungeon->RunSeed));
     TraversedDoors += Links;
     TraversedSlopes += Slopes;
+
+    // Exercise the optional hazard tests after the route walk. Fallen stones
+    // temporarily modify collision, so no route test can inherit the debris.
+    if (!bEventAudit) return;
+    for (auto& Room : Dungeon->Rooms)
+    {
+        if (Room.Type!=ERogueliteRoomType::Combat || Room.bElite || Room.TemplateIndex!=6) continue;
+        RoomId = Room.Id;
+        TArray<uint8> Loadout;
+        {
+            FMemoryWriter Backup(Loadout,true);
+            Player->SerializeExpedition(Backup);
+            if (Backup.IsError()) { Check(false,TEXT("hazard loadout backup")); return; }
+        }
+        const float Shield = Player->GetShield(), Health = Player->GetHealth();
+        auto* Movement = Player->GetCharacterMovement();
+        const FVector Start = Room.Center+FVector(0,0,Floor==2 ? 10 : 0);
+        auto BeginWarning = [&]()
+        {
+            Dungeon->ResetHazards();
+            Place(Start);
+            Movement->ClearAccumulatedForces();
+            Movement->SetMovementMode(MOVE_Walking);
+            Movement->FindFloor(Player->GetActorLocation(),Movement->CurrentFloor,false);
+            Movement->AdjustFloorHeight();
+            Dungeon->TickHazards(Room,*Player,2.01f);
+            return Dungeon->bHazardArmed && Dungeon->HazardClock>=1.29f &&
+                Dungeon->Warnings.Num()==(Floor==2 ? 4 : 1) &&
+                !Dungeon->Warnings.ContainsByPredicate([](const auto& Mark){ return !Mark.IsValid(); }) &&
+                Movement->CurrentFloor.IsWalkableFloor() && Player->GetShield()==Shield && Player->GetHealth()==Health;
+        };
+        auto ClearWarning = [&]()
+        {
+            const auto Active = Dungeon->Warnings;
+            Dungeon->ResetHazards();
+            return !Dungeon->bHazardArmed && Dungeon->Warnings.IsEmpty() &&
+                !Active.ContainsByPredicate([](const auto& Mark)
+                    { return Mark.IsValid() && !Mark->IsActorBeingDestroyed(); });
+        };
+        const bool Armed = BeginWarning();
+        const FVector Forward = Dungeon->HazardAxis;
+        const FVector Walk = Floor==1 ? FVector::RightVector : FVector(-Forward.Y,Forward.X,0);
+        const double Clearance = Dungeon->HazardRadius+105;
+        constexpr float Dt = 1.f/60.f;
+        for (int32 StepIndex=0; StepIndex<200 && Dungeon->bHazardArmed; ++StepIndex)
+        {
+            const double Left = Clearance-FVector::DotProduct(Player->GetActorLocation()-Room.Center,Walk);
+            Movement->Velocity = Walk*FMath::Clamp(Left/Dt,0.,double(Movement->GetMaxSpeed()));
+            Movement->StartNewPhysics(Dt,0);
+            Dungeon->TickHazards(Room,*Player,Dt);
+        }
+        Movement->StopMovementImmediately();
+        const double Travel = FVector::DotProduct(Player->GetActorLocation()-Room.Center,Walk);
+        const bool Avoided = Dungeon->HazardIndex==1 && !Dungeon->bHazardArmed &&
+            Travel>Dungeon->HazardRadius+50 && Player->GetShield()==Shield && Player->GetHealth()==Health &&
+            Movement->PendingLaunchVelocity.IsNearlyZero() && Movement->IsMovingOnGround();
+        int32 Solids=0;
+        if (Floor==1)
+        {
+            for (const auto& Mark : Dungeon->Warnings)
+            {
+                if (!Mark.IsValid() || !Mark->GetActorEnableCollision()) continue;
+                const FVector Base = Mark->GetActorLocation();
+                FHitResult Hit;
+                if (Mark->ActorLineTraceSingle(Hit,Base+FVector(0,0,180),Base-FVector(0,0,180),
+                    ECC_Pawn,FCollisionQueryParams::DefaultQueryParam)) ++Solids;
+            }
+        }
+        const bool Gone = ClearWarning();
+        Check(Armed && Avoided && Gone && (Floor!=1 || Solids==4),
+            FString::Printf(TEXT("REGION_V7 hazard floor=%d armed=%d travel=%.1f avoided=%d solid_rubble=%d retired=%d"),
+                Floor,Armed,Travel,Avoided,Solids,Gone));
+
+        // Staying at the origin must produce the advertised effect, including
+        // a real pending launch along the indicated direction in the canal.
+        const bool Repeated = BeginWarning();
+        Dungeon->TickHazards(Room,*Player,Dungeon->HazardClock+.01f);
+        bool Impact = Player->GetShield()+Player->GetHealth()<Shield+Health;
+        if (Floor==2)
+        {
+            const bool Launched = Movement->HandlePendingLaunch();
+            Movement->StartNewPhysics(.05f,0);
+            Impact = Launched && FVector::DotProduct(Player->GetActorLocation()-Start,Dungeon->HazardAxis)>25 &&
+                Player->GetShield()==Shield && Player->GetHealth()==Health;
+        }
+        const bool Retired = ClearWarning();
+        Place(Start);
+        Movement->ClearAccumulatedForces();
+        Movement->SetMovementMode(MOVE_Walking);
+        FMemoryReader Restore(Loadout,true);
+        Player->SerializeExpedition(Restore);
+        Check(Repeated && Impact && Retired && !Restore.IsError() && Restore.AtEnd() &&
+            Player->GetHealth()==Health && Player->GetShield()==Shield,
+            FString::Printf(TEXT("REGION_V7 hazard floor=%d direct impact=%d cleanup=%d loadout restored"),
+                Floor,Impact,Retired));
+    }
 }
 
 void ARogueliteCampaignVerification::AuditFloor()
@@ -361,18 +590,64 @@ void ARogueliteCampaignVerification::AuditFloor()
         if (Extent.Z > 0 && A->ActorLineTraceSingle(Hit,Center+FVector(0,0,Extent.Z+15), Center-FVector(0,0,Extent.Z+15),ECC_Visibility,FCollisionQueryParams::DefaultQueryParam)) ++HitFeature;
     }
     Check(HitFeature > 0, FString::Printf(TEXT("REGION_V7 terrain collision %s physical=%d"),*Feature.ToString(),HitFeature));
-    int32 Landmarks = 0, MainMarkers = 0, SideMarkers = 0;
+    int32 Landmarks = 0, MainMarkers = 0, SideMarkers = 0, BadBatches = 0;
+    TSet<const AActor*> MainLinks, SideLinks;
+    TArray<FVector> Emblems;
     for (TActorIterator<AActor> It(GetWorld()); It; ++It)
     {
         TInlineComponentArray<UInstancedStaticMeshComponent*> Instances(*It);
         for (const auto* Mesh : Instances)
         {
+            const bool MainRoad = Mesh->ComponentHasTag(TEXT("MainConnector"));
+            const bool Branch = Mesh->ComponentHasTag(TEXT("SideConnector"));
+            const bool EventSign = Mesh->ComponentHasTag(TEXT("EventTrailMarker"));
+            if (MainRoad) MainLinks.Add(*It);
+            if (Branch) SideLinks.Add(*It);
+            if (EventSign)
+            {
+                FTransform Plaque;
+                if (Mesh->GetInstanceTransform(0,Plaque,true)) Emblems.Add(Plaque.GetLocation());
+            }
+            if (MainRoad || Branch || EventSign)
+            {
+                if (!Mesh->GetMaterial(0) || Mesh->NumCustomDataFloats!=6 || Mesh->GetInstanceCount()==0 ||
+                    Mesh->PerInstanceSMCustomData.Num()!=Mesh->GetInstanceCount()*6 ||
+                    Mesh->CanEverAffectNavigation() || (Mesh->GetCollisionResponseToChannel(ECC_Pawn)==ECR_Block &&
+                    Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision))
+                    ++BadBatches;
+            }
             if (Mesh->ComponentHasTag(TEXT("AreaLandmark"))) Landmarks += Mesh->GetInstanceCount();
             if (Mesh->ComponentHasTag(TEXT("MainTrailMarker"))) MainMarkers += Mesh->GetInstanceCount();
             if (Mesh->ComponentHasTag(TEXT("SideTrailMarker"))) SideMarkers += Mesh->GetInstanceCount();
         }
     }
     Check(Landmarks && MainMarkers && SideMarkers,FString::Printf(TEXT("REGION_V7 live instances landmark=%d main=%d side=%d"),Landmarks,MainMarkers,SideMarkers));
+    // Both entries to each event need a readable plaque alongside the
+    // passage. Keeping its inner edge outside the opening also avoids a
+    // foreground sign obscuring the view from the next room's camera.
+    int32 SideSigns=0;
+    for (const auto& Room : Rooms)
+    {
+        if (Room.Type!=ERogueliteRoomType::Event) continue;
+        for (int32 Id : Room.Neighbors)
+        {
+            const auto& Other = Rooms[Id];
+            const FVector Out=(Room.Center-Other.Center).GetSafeNormal2D();
+            const FVector Side(-Out.Y,Out.X,0);
+            const double Edge=FMath::Abs(Out.X)>.5 ? Other.HalfExtent.X : Other.HalfExtent.Y;
+            const FVector Portal=Other.Center+Out*Edge;
+            SideSigns+=Emblems.ContainsByPredicate([&](const FVector& Point)
+            {
+                const FVector Local=Point-Portal;
+                const double Lateral=FMath::Abs(FVector::DotProduct(Local,Side));
+                return FMath::Abs(FVector::DotProduct(Local,Out))<170 && Lateral>=343 && Lateral<520 &&
+                    Local.Z>200 && Local.Z<480;
+            });
+        }
+    }
+    Check(SideLinks.Num()==6 && MainLinks.Num()+SideLinks.Num()==Dungeon->GetDoors().Num() && BadBatches==0 &&
+        SideSigns==4,FString::Printf(TEXT("REGION_V7 signs clear of camera=%d/4 main_links=%d side_links=%d bad_batches=%d"),
+            SideSigns,MainLinks.Num(),SideLinks.Num(),BadBatches));
 }
 
 bool ARogueliteCampaignVerification::SetInspectionCamera(FVector Eye, FVector Target, float FieldOfView)

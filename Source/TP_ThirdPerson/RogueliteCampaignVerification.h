@@ -37,9 +37,12 @@ private:
     void StartRoom();
     void AuditSeeds();
     void AuditFloor();
+    bool CaptureSurveyViews();
     void NextSurvey();
     void AuditCrossings();
     void AuditEvent(FRogueliteRoom& Room);
+    bool JumpBridge(FRogueliteRoom& Room, int32 Landing, bool bMiss);
+    void AuditPrizeReloads();
     void AuditTrading();
     bool SweepLane(FVector Start, FVector End, float Rise);
     void ObserveService();
@@ -53,11 +56,26 @@ private:
     TArray<FIntVector> Surveys;
     TSet<int32> TraversedTemplates;
     TSet<int32> SurveyedEvents;
+    TSet<int32> CapturedScenes;
+    float SceneStarted = -1;
+    bool bSurveyReady = false;
+    struct FPendingEvent
+    {
+        int32 Room = INDEX_NONE;
+        int32 Event = INDEX_NONE;
+        int32 Gold = 0;
+        int32 Item = INDEX_NONE;
+        FVector Position = FVector::ZeroVector;
+        TArray<uint8> Bytes;
+    };
+    TArray<FPendingEvent> PrizeChecks;
+    int32 VerifiedPrizes = 0;
     bool bEventAudit = false;
     int32 OriginalSeed = 0, TraversedDoors = 0, TraversedSlopes = 0;
     int32 Stations = 0, Events = 0, BridgeStep = 0, BossPhase = 0, HeldWedges = 0;
     int32 BalanceAtService = 0, GoldGranted = 0;
     bool bHolding = false, bCancelled = false, bCheckedReset = false;
+    bool bBridgeJump = false, bBridgeBrake = false, bBridgeAir = false;
     FVector EntryHeading = FVector::ForwardVector;
     void CaptureFloor(const FRogueliteRoom& Room);
     bool ObserveAir(const FRogueliteRoom& Room, const TArray<ARogueliteEnemy*>& Alive);

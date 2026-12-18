@@ -326,6 +326,17 @@ void ARogueliteCampaignVerification::ObserveChest()
         if (Part->GetStaticMesh() && Part->GetStaticMesh()->GetPathName().StartsWith(TEXT("/Game/Roguelite/V3/SM_Chest"))) ++AuthoredParts;
     Check(AuthoredParts == 2, TEXT("both original chest meshes load from cooked game content"));
     const FVector At = Loot->GetActorLocation();
+    if (Floor==2 && Room.Type==ERogueliteRoomType::Combat && !Room.bElite && Room.TemplateIndex==7)
+    {
+        const auto Quays = RogueRegion::Features(Floor,Room);
+        Check(Quays.ContainsByPredicate([&](const RogueRegion::FFeature& F)
+        {
+            const FVector Local = At-Room.Center-F.Base;
+            return F.Type==RogueRegion::EFeature::Quay && FMath::Abs(Local.X)<F.Size.X*.5-45 &&
+                FMath::Abs(Local.Y)<F.Size.Y*.5-45 && Local.Z>=F.Size.Z-4;
+        }) && Dungeon->GetObjectiveText().Contains(TEXT("高堤")),
+            TEXT("tidal courtyard reward sits on a dry high quay and the objective names it"));
+    }
     Place(At + FVector(125, 150, 0));
     PC->SetControlRotation(FRotator(-18, 180, 0));
     GoldAtOpen = Player->GetGold();
@@ -368,10 +379,10 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
         Check(PC->IsPaused() && PC->GetMenuScreen() == ERogueliteMenuScreen::Pause, TEXT("in-run settings returns to paused game"));
         PC->ResumeGame();
         PC->SetViewTarget(Player);
-        if (bEventAudit) { NextSurvey(); break; }
-        Check(Player->GetHealth() == (RogueV8::UseReferenceStats() ? 6 : 10) && Player->GetShield() == (RogueV8::UseReferenceStats() ? 5 : 10) && Player->GetStamina() == Player->GetMaxStamina(), TEXT("starts with the selected profile's full health, shield and stamina"));
         bRendered = FParse::Value(FCommandLine::Get(), TEXT("capturefolder="), CaptureDirectory);
         if (bRendered) IFileManager::Get().MakeDirectory(*CaptureDirectory, true);
+        if (bEventAudit) { NextSurvey(); break; }
+        Check(Player->GetHealth() == (RogueV8::UseReferenceStats() ? 6 : 10) && Player->GetShield() == (RogueV8::UseReferenceStats() ? 5 : 10) && Player->GetStamina() == Player->GetMaxStamina(), TEXT("starts with the selected profile's full health, shield and stamina"));
         PositionBefore = Player->GetActorLocation();
         Key(EKeys::W, true);
         Next(EStep::Walk);
@@ -427,13 +438,20 @@ void ARogueliteCampaignVerification::Tick(float DeltaSeconds)
         else Next(EStep::Floor);
         break;
     case EStep::Survey:
-        if (StepAge < .45f || !Dungeon->ValidateNavigation()) break;
+        if (!bSurveyReady)
+        {
+            if (StepAge < .45f || !Dungeon->ValidateNavigation()) break;
+            bSurveyReady = true;
+        }
+        if (bEventAudit && bRendered && !CaptureSurveyViews()) break;
+        bSurveyReady = false;
         AuditFloor();
         AuditCrossings();
         if (bEventAudit)
         {
             for (auto& Room : Dungeon->Rooms) if (Room.EventId >= 0) AuditEvent(Room);
             AuditTrading();
+            AuditPrizeReloads();
         }
         NextSurvey();
         break;

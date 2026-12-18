@@ -117,7 +117,9 @@ FString ARogueliteDungeon::GetObjectiveText() const
     if (IsFinalArena()) return TEXT("三楔已归位 · 可先观察场地，返回起点确认开战");
     if (Room.Type == ERogueliteRoomType::Boss && bRegionExitReady)
         return FloorNumber == 3 ? TEXT("前往三色楔座，开启界轴中庭") : TEXT("前往金纹出口，继续勘探");
-    if (Room.bRewardGranted && !IsRewardClaimed(CurrentRoomId)) return TEXT("前往中央领取宝箱");
+    if (Room.bRewardGranted && !IsRewardClaimed(CurrentRoomId))
+        return FloorNumber==2 && Room.Type==ERogueliteRoomType::Combat && !Room.bElite && Room.TemplateIndex==7 ?
+            TEXT("前往高堤领取宝箱") : TEXT("前往中央领取宝箱");
     if (Player && (Room.Id == 1 || Room.Id == 2))
         return Room.Id == 1 ? TEXT("金纹直达主路 · 双纹通往支房和事件") : TEXT("金纹通往驿站 · 锯齿门内有精英与遗物");
     return {};
@@ -179,10 +181,14 @@ bool ARogueliteDungeon::TryInteract(ARoguelitePlayerCharacter* Player)
     if (Room.Type == ERogueliteRoomType::Event) { OpenEvent(Room); return true; }
     if (Room.Type != ERogueliteRoomType::Boss || !bRegionExitReady) return false;
     const int32 Floor = FloorNumber;
-    int32 Unclaimed = 0;
-    for (const auto& Other : Rooms) if (Other.bRewardGranted && !IsRewardClaimed(Other.Id)) ++Unclaimed;
+    int32 Unclaimed = 0, Prizes = 0;
+    for (const auto& Other : Rooms)
+    {
+        Unclaimed += Other.bRewardGranted && !IsRewardClaimed(Other.Id);
+        Prizes += Other.EventState==ERogueEventState::Prize;
+    }
     RogueExpedition::Choose(this,Floor==3 ? TEXT("定界楔座") : TEXT("区域出口"),
-        FString::Printf(TEXT("本区尚有 %d 个未领宝箱。离开后无法返回本区。"),Unclaimed),
+        FString::Printf(TEXT("尚有 %d 个宝箱和 %d 份事件奖励未领取。离开后无法返回本区。"),Unclaimed,Prizes),
         {{Floor == 3 ? TEXT("嵌入三枚定界楔") : TEXT("前往下一地区"),
             Floor == 3 ? TEXT("抵达中庭后可先检查构筑，确认后才开战。") : TEXT("携带本局钱包与装备通过出口。"),TEXT("继续")},
          {TEXT("留在本区"),TEXT("可以继续探索支线与领取宝箱。"),TEXT("返回")}},
@@ -293,8 +299,7 @@ void ARogueliteDungeon::TickEvent(FRogueliteRoom& Room, ARoguelitePlayerCharacte
             Player.GetCharacterMovement()->StopMovementImmediately();
             Player.SetActorLocation(RogueRegion::BridgePoint(Room,0)+FVector(0,0,Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+3),
                 false,nullptr,ETeleportType::TeleportPhysics);
-            RogueExpedition::Threat(this,RogueRegion::BridgePoint(Room,0),TEXT("断桥机关"),TEXT("坠落或超时"));
-            Player.LoseEventHealth(1);
+            Player.LoseEventHealth(1,EventTime>=30 ? TEXT("过桥超时") : TEXT("跌落"));
             Player.SetStatusMessage(TEXT("未能过桥 · 失去 1 生命，可重试或放弃"));
             SetEventMarker(Room);
             if (!Player.IsDead()) RogueExpedition::Checkpoint(this);

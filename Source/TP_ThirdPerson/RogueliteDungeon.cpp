@@ -24,12 +24,12 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "NavigationSystem.h"
+#include "NavigationOctree.h"
 #include "NavigationData.h"
 #include "NavigationPath.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "TimerManager.h"
 
 namespace
 {
@@ -62,7 +62,11 @@ ARogueliteRoomDoor::ARogueliteRoomDoor()
     Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
     Mesh->SetCollisionProfileName(TEXT("BlockAll"));
     Mesh->SetCollisionObjectType(ECC_WorldStatic);
+    // A newly registered door is open. A solid placeholder at the spawn
+    // transform can otherwise cut the navigation mesh before initialization.
+    Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Mesh->SetCanEverAffectNavigation(true);
+    PrimaryActorTick.bStartWithTickEnabled = false;
 }
 
 void ARogueliteRoomDoor::Initialize(int32 NewId, int32 A, int32 B, const FVector& InGround, float Yaw, float Height, const FLinearColor& Color)
@@ -78,6 +82,7 @@ void ARogueliteRoomDoor::SetSealed(bool bSealed, bool bInstant)
 {
     TargetAlpha = bSealed ? 1.0f : 0.0f;
     if (bInstant) { Alpha = TargetAlpha; Tick(0); }
+    else SetActorTickEnabled(Alpha != TargetAlpha);
 }
 
 void ARogueliteRoomDoor::Tick(float DeltaSeconds)
@@ -87,6 +92,7 @@ void ARogueliteRoomDoor::Tick(float DeltaSeconds)
     const float HalfHeight = GetActorScale3D().Z * 50.f;
     SetActorLocation(Ground + FVector(0, 0, FMath::Lerp(-HalfHeight - 12, HalfHeight, Alpha)));
     Mesh->SetCollisionEnabled(Alpha > .001f ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+    if (Alpha == TargetAlpha) SetActorTickEnabled(false);
 }
 
 ARogueliteDungeon::ARogueliteDungeon()
@@ -184,16 +190,28 @@ void ARogueliteDungeon::BuildGeometry()
             MakeBox(Mid+FVector(0,0,-20),FVector(CorridorLength,520,40),Out.Rotation().Yaw,Trim);
             for (int32 Sign : {-1,1}) MakeBox(Mid+Side*(Sign*290)+FVector(0,0,RimHeight*.5f),FVector(CorridorLength,60,RimHeight),Out.Rotation().Yaw,Wall);
             BuildConnector(Room,Rooms[Next],Mid,CorridorLength);
-            if (ARogueliteRoomDoor* Door = GetWorld()->SpawnActor<ARogueliteRoomDoor>())
+            if (ARogueliteRoomDoor* Door = GetWorld()->SpawnActor<ARogueliteRoomDoor>(Mid,Out.Rotation()))
             {
                 Door->Initialize(Doors.Num(),Room.Id,Next,Mid,Out.Rotation().Yaw,RimHeight,Trim);
                 Room.DoorIds.Add(Door->Id); Rooms[Next].DoorIds.Add(Door->Id); Doors.Add(Door);
             }
         }
-    if (ADirectionalLight* Sun = GetWorld()->SpawnActor<ADirectionalLight>(FVector(0,0,1200),FRotator(-58,-28,0)))
-    { Sun->GetLightComponent()->SetMobility(EComponentMobility::Movable); Sun->GetLightComponent()->SetIntensity(4); Geometry.Add(Sun); }
+    // Long shadows give the gate its silhouette. Keep a cooler, more overhead key on the water.
+    static constexpr float Pitch[]={-42,-54,-37,-49};
+    static constexpr float Energy[]={2.48f,2.29f,2.14f,2.46f};
+    static const FColor Day[]={{255,242,208},{199,232,255},{255,196,152},{239,219,255}};
+    const int32 Area=FMath::Clamp(FloorNumber-1,0,3);
+    if (ADirectionalLight* Sun=GetWorld()->SpawnActor<ADirectionalLight>(FVector(0,0,1200),FRotator(Pitch[Area],-34,0)))
+    {
+        Sun->Tags.Add(TEXT("SurveyDaylight"));
+        auto* Key=Sun->GetLightComponent();
+        Key->SetMobility(EComponentMobility::Movable);
+        Key->SetLightColor(FLinearColor(Day[Area]));
+        Key->SetIntensity(Energy[Area]);
+        Geometry.Add(Sun);
+    }
     if (ASkyLight* Sky = GetWorld()->SpawnActor<ASkyLight>())
-    { Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable); Sky->GetLightComponent()->SetIntensity(1.2f); Sky->GetLightComponent()->RecaptureSky(); Geometry.Add(Sky); }
+    { Sky->Tags.Add(TEXT("SurveyDaylight")); Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable); Sky->GetLightComponent()->SetIntensity(1.2f); Sky->GetLightComponent()->RecaptureSky(); Geometry.Add(Sky); }
     FBox Extents(ForceInit);
     for (const FRogueliteRoom& Room : Rooms) { Extents+=Room.Center-FVector(Room.HalfExtent.X+200,Room.HalfExtent.Y+200,300); Extents+=Room.Center+FVector(Room.HalfExtent.X+200,Room.HalfExtent.Y+200,1100); }
     if (ANavMeshBoundsVolume* Bounds = GetWorld()->SpawnActor<ANavMeshBoundsVolume>(Extents.GetCenter(),FRotator::ZeroRotator))
@@ -207,26 +225,6 @@ void ARogueliteDungeon::BuildGeometry()
             const FBox Actual = Bounds->GetComponentsBoundingBox(true);
             UE_LOG(LogTemp,Display,TEXT("REGION_NAV floor=%d seed=%d planned=%s volume=%s"),
                 FloorNumber,RunSeed,*Extents.ToCompactString(),*Actual.ToCompactString());
-            // An empty arena can finish world initialization before its first
-            // runtime bounds exist. Let queued geometry register before checking
-            // the default agent. Leave normal asynchronous builds untouched.
-            if (GetWorld()->IsGameWorld() && Mode)
-            {
-                FTimerHandle Probe;
-                GetWorld()->GetTimerManager().SetTimer(Probe,FTimerDelegate::CreateWeakLambda(this,
-                    [this,Volume=TWeakObjectPtr<ANavMeshBoundsVolume>(Bounds)]()
-                    {
-                        if (!Volume.IsValid() || Rooms.IsEmpty()) return;
-                        auto* System = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
-                        if (!System || System->IsNavigationBuildingLocked() || System->IsNavigationBuildInProgress()) return;
-                        FNavLocation At;
-                        if (System->ProjectPointToNavigation(Rooms[0].Center,At,FVector(90,90,160))) return;
-                        auto* Agent = System->GetDefaultNavDataInstance(FNavigationSystem::Create);
-                        UE_LOG(LogTemp,Display,TEXT("REGION_NAV initial rebuild floor=%d agent=%s registered=%d"),
-                            FloorNumber,*GetNameSafe(Agent),System->GetNavigationBounds().Num());
-                        if (Agent && Agent->SupportsRuntimeGeneration()) System->Build();
-                    }),.35f,false);
-            }
         }
     }
 }
@@ -769,6 +767,7 @@ void ARogueliteDungeon::AbortDeployment(FRogueliteRoom& Room,const FString& Reas
         LastFailure = Reason;
         StopEvent(Room);
         Room.EventState = ERogueEventState::Available;
+        SetEventMarker(Room);
         if (auto* Hero = HeroInRoom(Room.Id)) Hero->SetStatusMessage(TEXT("护卫部署中断 · 可重新尝试"));
         return;
     }
@@ -809,7 +808,9 @@ bool ARogueliteDungeon::SpawnReward(FRogueliteRoom& Room)
     FActorSpawnParameters Params;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     const bool bBoss = Room.Type == ERogueliteRoomType::Boss;
-    const FVector ChestGround = Room.Center + (FloorNumber == 2 ? FVector(0,0,12) : FVector::ZeroVector);
+    const bool bHighBank=FloorNumber==2 && !bBoss && !Room.bElite && Room.TemplateIndex==7;
+    const FVector ChestGround = Room.Center + (bHighBank ? FVector(-785,1010,88) :
+        FloorNumber==2 ? FVector(0,0,12) : FVector::ZeroVector);
     auto* Chest = GetWorld()->SpawnActor<ARogueliteChest>(ChestGround, FRotator::ZeroRotator, Params);
     if (!Chest) return false;
     FRandomStream Loot(int32(uint32(RunSeed) ^ uint32(Room.Id * 15991 + FloorNumber * 7177)));
@@ -873,7 +874,9 @@ void ARogueliteDungeon::ClearRoom(FRogueliteRoom& Room, ARoguelitePlayerCharacte
     Player->CollectRoomRewards(bBoss);
     RogueExpedition::RoomCleared(this,FloorNumber,Room.Id,Room.bElite,bBoss);
     Player->SetStatusMessage(bBoss ? TEXT("守卫已败 · 开启金箱取得定界楔") :
-        Room.bElite ? TEXT("精英已败 · 前往中央选择遗物") : TEXT("清场 · 20 金与 6 经验已入账，中央宝箱可领取"));
+        Room.bElite ? TEXT("精英已败 · 前往中央选择遗物") :
+        FloorNumber==2 && Room.TemplateIndex==7 ? TEXT("清场奖励已入账 · 宝箱在桥外高堤上") :
+        TEXT("清场奖励已入账 · 中央宝箱可领取"));
     ARoguelitePresentation::Sound(GetWorld(),TEXT("Upgrade"),Room.Center,.45f);
     UE_LOG(LogTemp, Display, TEXT("DUNGEON_CLEAR floor=%d room=%d waves=%d rewards=%d"),
         FloorNumber, Room.Id, Room.WaveCount, Room.RewardCount);
@@ -1056,6 +1059,17 @@ bool ARogueliteDungeon::ValidateNavigation() const
             const FBox Bounds = Data ? Data->GetBounds() : FBox(ForceInit);
             FNavLocation Closest;
             const bool Found = Nav && Nav->ProjectPointToNavigation(Point,Closest,FVector(500,500,500));
+#if !UE_BUILD_SHIPPING
+            if (Nav && Nav->GetNavOctree() && !Nav->IsNavigationBuildInProgress())
+            {
+                const FBox Probe = FBox::BuildAABB(Point,FVector(110,110,200));
+                Nav->GetNavOctree()->FindElementsWithBoundsTest(Probe, [](const FNavigationOctreeElement& E)
+                {
+                    UE_LOG(LogTemp,Display,TEXT("REGION_NAV occupied=%s box=%s"),
+                        *E.GetSourceElement()->GetFullName(),*E.Bounds.GetBox().ToCompactString());
+                });
+            }
+#endif
             UE_LOG(LogTemp,Display,TEXT("REGION_NAV waiting=%s floor=%d id=%d point=%s from=%s nearest=%s seed=%d generating=%d data=%s bounds=%s"),
                 Reason,FloorNumber,Id,*Point.ToCompactString(),*From.ToCompactString(),
                 Found ? *Closest.Location.ToCompactString() : TEXT("none"),RunSeed,

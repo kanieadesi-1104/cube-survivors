@@ -82,6 +82,14 @@ bool FRogueDistrictPlanTest::RunTest(const FString&)
         {
             if (Room.Type != R::Combat && Room.Type != R::Boss)
             {
+                if (Room.EventId==2 || Room.EventId==4 || Room.EventId==6)
+                {
+                    if (Room.SpawnPoints.Num()!=20 || !RogueDungeonTests::HasClearance(Level,Room))
+                    {
+                        AddError(FString::Printf(TEXT("事件护卫刷点占用了装置 · 区域 %d 事件 %d"),Level,Room.EventId));
+                        return false;
+                    }
+                }
                 if (Room.WaveCount != 0 || Room.EnemyCount != 0 || !Room.EnemyTypes.IsEmpty())
                 {
                     AddError(TEXT("非战斗节点不应自动启动战斗"));
@@ -197,6 +205,16 @@ bool FRogueDungeonExpeditionTest::RunTest(const FString&)
         D->Station.bCircuitSold && !D->Station.bWeaponSold && D->Station.Circuit == 4 && D->Station.Weapon == 5);
     TestTrue(TEXT("事件完成与放弃分别保留"),D->Rooms[8].EventState == S::Complete && D->Rooms[8].ResultIndex == 2 &&
         D->Rooms[9].EventState == S::Abandoned && D->Rooms[6].bCharted && D->bChartNextStation);
+    {
+        TArray<uint8> Invalid;
+        auto& Corrupt = D->Rooms[8];
+        Corrupt.EventState = S::Prize;
+        // No tide event may have an unclaimed paid prize without its weapon pair.
+        FMemoryWriter Writer(Invalid,true);
+        D->SerializeExpedition(Writer);
+        TestTrue(TEXT("拒绝缺失候选的待领取事件"),Writer.IsError());
+        Corrupt.EventState = S::Complete;
+    }
     int32 Closed = 0;
     for (ARogueliteRoomDoor* Door : D->Doors)
     {

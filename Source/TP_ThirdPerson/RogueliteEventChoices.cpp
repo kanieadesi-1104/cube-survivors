@@ -31,12 +31,16 @@ namespace RogueEventChoices
         {
         case 0: return Room.ResultIndex == 3 ? TEXT("保留了原来的武器。") : TEXT("已从武器架取走一件变体。");
         case 1: return TEXT("断桥绞盘已复位，50 金和桥梁记录已入账。");
-        case 2: return bOther ? TEXT("已为记录员标记出口，获得 20 金。") : TEXT("记录员已安全通过，回路已领取。");
+        case 2:
+            if (Room.ResultIndex == 3) return TEXT("记录员已安全通过，你保留了原有回路。");
+            return bOther ? TEXT("已为记录员标记出口，获得 20 金。") : TEXT("记录员已安全通过，回路已领取。");
         case 3: return bOther ? TEXT("右闸已打开，回路已领取。") : TEXT("左闸已打开，治疗已领取。");
         case 4: return TEXT("沉箱已开启，绞盘停止运转。");
         case 5: return bOther ? TEXT("已经在航图上标出赤铁熔炉的武器商人。") : TEXT("已标记潮汐精英，遗物池包含岸灯、漂流结、闸轮芯与远潮镜。");
         case 6: return TEXT("过载锻台已冷却，回路已升阶。");
-        case 7: return bOther ? TEXT("已完成强化喷气挑战，80 金与遗物选择已结算。") : TEXT("已泄压，治疗已领取。");
+        case 7:
+            if (Room.ResultIndex == 3) return TEXT("高压挑战完成，已获得 80 金并保留原有遗物。");
+            return bOther ? TEXT("已完成强化喷气挑战，80 金与遗物选择已结算。") : TEXT("已泄压，治疗已领取。");
         case 8: return bOther ? TEXT("工匠已交付 30 金。") : TEXT("遗物已交换，工匠准备返程。");
         default: return TEXT("本次事件已结束。");
         }
@@ -131,7 +135,7 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
             const int32 Id = Room.Choices[I];
             const int32 Rank = Hero->GetCircuitRank(Id)+1;
             const FString Label = Event == 3 ? TEXT("开启右闸 · ") : TEXT("");
-            Add(A::TakeCircuit,Id,Label+P::CircuitLabel(Id,FMath::Min(2,Rank)),P::CircuitDescription(Id,Rank),
+            Add(A::TakeCircuit,Id,Label+P::CircuitLabel(Id,FMath::Min(2,Rank)),Hero->GetCircuitComparison(Id,FMath::Min(2,Rank)),
                 Rank <= 2 ? TEXT("免费") : TEXT("已满阶"),Id>=0 && Rank<=2);
         }
         if (bPrize) Add(A::Keep,0,TEXT("保留当前回路"),TEXT("不替换回路，结束事件。"),TEXT("保留"));
@@ -153,7 +157,7 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
         for (int32 I=0; I<18; ++I) if (Hero->GetCircuitRank(I) == 1)
         {
             ++Eligible;
-            if (bPrize) Add(A::TakeCircuit,I,P::CircuitLabel(I,2),P::CircuitDescription(I,2),TEXT("升阶"));
+            if (bPrize) Add(A::TakeCircuit,I,P::CircuitLabel(I,2),Hero->GetCircuitComparison(I,2),TEXT("升阶"));
         }
         if (bPrize) Subtitle = Eligible ? TEXT("锻台已稳定 · 选择一片已持有的 I 阶回路。") : TEXT("当前没有可升阶回路，可带一片 I 阶回路回来。");
         else
@@ -176,7 +180,7 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
         for (int32 I=0; I<Count; ++I)
         {
             const int32 Id = Room.Choices[I];
-            Add(A::TakeRelic,Id,P::RelicLabel(Id),P::RelicDescription(Id),
+            Add(A::TakeRelic,Id,P::RelicLabel(Id),Hero->GetRelicComparison(Id),
                 Event == 8 ? (Relic>=0 ? TEXT("交换") : TEXT("需旧遗物")) : TEXT("装备"),
                 Id >= 0 && Relic != Id && (Event==7 || Relic>=0));
         }
@@ -188,12 +192,13 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
     if (Options.IsEmpty()) Add(A::Leave,0,TEXT("稍后再来"),TEXT("保留已经取得的资格。"),TEXT("返回"));
     const int32 At = Room.Id;
     const S Before = Room.EventState;
+    const int32 Region = FloorNumber;
     const TWeakObjectPtr<ARogueliteDungeon> Weak(this);
     RogueExpedition::Choose(this,GetPlaceName(Room),FString::Printf(TEXT("%d 金 · %s"),Hero->GetGold(),*Subtitle),MoveTemp(Options),
-        [Weak,At,Event,Before,Relic,Actions=MoveTemp(Actions)](int32 I)
+        [Weak,At,Region,Event,Before,Relic,Actions=MoveTemp(Actions)](int32 I)
         {
             auto* Self = Weak.Get();
-            if (!Self || !Actions.IsValidIndex(I) || Self->ActiveRoomId != INDEX_NONE) return;
+            if (!Self || !Actions.IsValidIndex(I) || Self->ActiveRoomId != INDEX_NONE || Self->FloorNumber!=Region) return;
             auto* Player = Self->HeroInRoom(At);
             if (!Player) return;
             auto& Target = Self->Rooms[At];
@@ -211,14 +216,14 @@ void ARogueliteDungeon::OpenEvent(FRogueliteRoom& Room)
                 return;
             case A::TryWeapon:
                 if (Player->GetWeaponVariant(Id/3) == Id%3) return;
-                Self->TrialRoom = At;
                 Player->BeginVariantTrial(Id/3,Id%3);
+                if (Player->GetWeaponVariant(Id/3)==Id%3) Self->TrialRoom = At;
                 return;
             case A::TakeWeapon:
                 if (Player->GrantVariant(Id/3,Id%3)) Complete(TEXT("已带走 ")+P::WeaponLabel(Id/3,Id%3));
                 return;
             case A::Keep:
-                Complete(TEXT("已保留原有装备"), Event==7 ? 2 : 3);
+                Complete(TEXT("已保留原有装备"),3);
                 return;
             case A::TakeCircuit:
             {

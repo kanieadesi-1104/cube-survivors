@@ -12,6 +12,13 @@ namespace RogueRegion
         {
             Result.Add(FFeature{Kind, FVector(X,Y,0), FVector(Width,Length,Height), Ramp});
         };
+        if (Room.Type==ERogueliteRoomType::Event)
+        {
+            // Keep the guarded service furniture out of the enemy landing grid.
+            if (Room.EventId==4) Add(E::Bench,355,0,134,166,143);
+            if (Room.EventId==6) Add(E::Bench,476,0,232,292,119);
+            return Result;
+        }
         if (Room.Type == ERogueliteRoomType::Boss)
         {
             if (Floor == 1)

@@ -6,7 +6,7 @@
 void FRogueStation::Serialize(FArchive& Ar)
 {
     Ar << Circuit << Weapon << bFreeHeal << bPaidHeal << bCircuitSold << bWeaponSold << bRefreshed;
-    if (Circuit < -1 || Circuit >= 18 || Weapon < -1 || Weapon >= 18 ||
+    if (Circuit < -1 || Circuit >= 18 || Weapon < -1 || Weapon >= 18 || (Weapon>=0 && Weapon%3==0) ||
         (bCircuitSold && Circuit == -1) || (bWeaponSold && Weapon == -1))
         Ar.SetError();
 }
@@ -25,11 +25,32 @@ namespace RogueDungeonSave
         int32 A = INDEX_NONE;
         int32 B = INDEX_NONE;
 
+        bool HasValidEvent() const
+        {
+            using S = ERogueEventState;
+            const S Stage = S(EventState);
+            if (Outcome>3 || Stage==S::Running || Stage>S::Abandoned) return false;
+            if (Event==INDEX_NONE) return Stage==S::Available && !Outcome && A<0 && B<0;
+            if (Stage==S::Prize && Event!=2 && Event!=4 && Event!=6 && Event!=7) return false;
+            if (Stage==S::Failed && Event!=2 && Event!=4 && Event!=7) return false;
+            if (Stage!=S::Available && !bCleared) return false;
+            // Only the forge offers a dynamic list of eligible slots after
+            // payment. Other pending rewards need their exact saved pair.
+            if (A<0 && B<0) return Stage!=S::Prize || Event==6;
+            if (A<0 || B<0 || A==B) return false;
+            switch (Event)
+            {
+            case 0: case 4: return A/9==B/9 && A%3!=0 && B%3!=0;
+            case 2: case 3: return true;
+            case 7: case 8: return A>=8 && A<=11 && B>=8 && B<=11;
+            default: return false;
+            }
+        }
+
         void Serialize(FArchive& Ar)
         {
             Ar << bVisited << bCleared << bClaimed << bCharted << Event << EventState << Outcome << A << B;
-            if (Event < INDEX_NONE || Event >= 9 || EventState > uint8(ERogueEventState::Abandoned) ||
-                EventState == uint8(ERogueEventState::Running) || A < -1 || A >= 18 || B < -1 || B >= 18 ||
+            if (Event < INDEX_NONE || Event >= 9 || !HasValidEvent() || A < -1 || A >= 18 || B < -1 || B >= 18 ||
                 (bClaimed && !bCleared) || (bCleared && !bVisited)) Ar.SetError();
         }
     };
@@ -107,8 +128,7 @@ void ARogueliteDungeon::SerializeExpedition(FArchive& Ar)
         const FRoom& Record = State[I];
         const FRogueliteRoom& Room = Planned[I];
         const bool bCombat = Room.Type == ERogueliteRoomType::Combat || Room.Type == ERogueliteRoomType::Boss;
-        if (Record.Event != Room.EventId || (Record.Event < 0 && Record.EventState != 0) ||
-            (!bCombat && Record.bClaimed) || (Record.EventState != 0 && !Record.bCleared) ||
+        if (Record.Event != Room.EventId || (!bCombat && Record.bClaimed) ||
             (Room.Type == ERogueliteRoomType::Boss && Record.bCleared &&
                 !(State[1].bCleared && State[2].bCleared && State[3].bCleared)))
         {
