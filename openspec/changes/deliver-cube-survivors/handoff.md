@@ -1,6 +1,6 @@
 # 《方块幸存者》开发交接
 
-2026-12-18 已恢复开发。以 `5382797` 重新编译并核对本项目 UE MCP。种子 441 能离开营地，首区通行曾卡在门口，新测试定位到训练靶装饰生成的导航障碍，修复与回归进行中。`0d57e38` 保存了七首主题、五种环境及扩充的音效素材。未生成新 Windows 包，`LaunchDemo.cmd` 仍启动原有 `Build/WindowsDemo`。
+2026-12-18 从 `5382797` 恢复实施。现有 `LaunchDemo.cmd` 仍指向保留的 `Build/WindowsDemo`。尚未将候选替换为交付包。新包均在本机 `Build/Candidates/`，测试用独立 `-UserDir`，原件与截图保留在 `Saved/Validation/`。本文件仅供当前变更衔接，事实状态见[项目状态](../../../docs/status.md)。
 
 ## 恢复上下文
 
@@ -8,46 +8,31 @@
 
 用户已授权完整产品，包括设计中待定、建议及后续阶段的内容，可自主取舍冲突、开发、使用协作代理、操作本项目 UE、构建测试、本地提交和维护 OpenSpec。保留所有已有工作和未保存编辑，不付费、不对外发布、不上传私有材料。恢复后不需要重复立项或逐步征询。最终目标包含完整工程、可直接运行的 Windows 版本、文档及真实验证记录。
 
-本地 `main` 以 `5942788` 为起点。`44264b1` 保存方案与基线，`206995f` 引入引擎定位和候选包隔离，`39f9e8f` 集成游戏及首轮诊断修正，`9f9a7edf9e357c4e41a9a2a77329ac440551b751` 保存追加的战斗与压力测试以及未完成的配乐脚本。先看 `git status --short --branch` 和 `git log -6 --oneline`，直接沿现有分支接续，保留暂停期间的新改动。
+## 当前衔接点
 
-## 恢复操作
+1. 先看 `git status -sb`、`git log -8 --oneline` 和最近构建产生的 `Build.json`，核实当前工作区，保留用户改动。在本机用 PowerShell 7、UE 5.8.3、每次最多三个编译动作。重新启动前确认当前编辑器、引擎注册项、SDK、显卡、进程和端口。不要回退到上次中断编译的二进制。
+2. `0d57e38`、`482ace1` 新增七首原创音乐、五种环境、48 种效果与混音验证。`1fb283b` 加入营地与实例材质。`2bc88c2`、`fe34cb2`、`eaa5137`、`5c906c8` 完成上一轮的战斗、地图和输入恢复。首次导航超时来自装饰物与练习靶参与导航，已排除，门依旧保留阻挡。
+3. `6ad0236` 的 Windows 候选对应 `Windows-Development-20261218-115050-728-7648`。该版本的战役流程、武器和存档结果见下。新测试和 UI 变更须另行回归。
+4. `5997542` 修正悬翼射手演练测试时点、冲锋零行程和实例尾翼材质。`49dac7a` 支持首区结算留在本区和返回补领、航图货船试用。`9a5a84c` 接入 HUD、地图、宝箱侧视、练习与破盾动作。`164699c` 为候选增加全部文件校验和三份指南。对应 Editor 报告在 `Editor-20261218-121259-228-4344`，Windows 构建目录为 `Windows-Development-20261218-121319-126-4344`。第三版 51 项文件校验通过。
+5. 先核对 UE MCP 握手、工具、项目与 `/Game/Roguelite/Maps/RogueliteArena`。当前环境没有独立的 UE C++ Foundations skill，使用已安装引擎源码和 [EditorMcp](../../../Scripts/EditorMcp.ps1)。每次关闭前检查会话、打开资产、PIE、脏地图和未保存内容。只关自己确认过的本工程进程。
+6. `2bfa50e` 补地区远景、地表、日光与事件图示，`ea95656` 区分敌人支援、位移和危险，`1d6c47f` 补枪手肩位、镜头回弹、换弹表演、开箱与奖励图标、救援和终章。`a9012f3` 消除姿态变量遮蔽，Editor 报告在 `Editor-20261218-125001-047-6140`。Windows 报告目录 `Windows-Development-20261218-125010-960-6140`。新画面必须从对应包复核。
 
-上次使用 UE 5.8.3，16 GB 内存，编译并行数为 3。本机详情见 `Saved/Validation/Initial-5942788/Environment.json`。重新确认当前机器、引擎、SDK、可用 UE 专项技能与本项目编辑器状态。不要复用中断构建的二进制。以下命令在项目根目录的 PowerShell 7 中分步执行，编译成功后再启动测试。
+## 已执行检查的边界
 
-```powershell
-. .\Scripts\ProjectBuild.ps1
-$ctx = Get-CubeBuildContext
-$run = 'Validation/Resume-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
-.\Scripts\BuildEditor.ps1 -MaxActions 3
-```
+- `NavD-0d57e38/Audio/Measurements.json` 记录游戏分组录音验证，覆盖过渡、方向和静音。需在最新游戏包复测。真人听辨、耳机和音箱样本待验证。
+- `Native-Candidate2/MCP-Editor.json` 在该候选的编辑器上 15/16。武器、技能、回路、路线、交易和存档等专项通过。失败的是悬翼射手在瞄准后下沉 73 cm 时仍被旧断言当作最高点。修正拆分为准备、中点、出手、低位、返回五段，新构建需重跑。
+- `Candidate2/Journey` 剑士 Windows 渲染流程 60 项通过并正常退出，首开有 PSO 创建停顿。营地曝光修正后背面偏暗。战斗清敌含注入。
+- `Candidate2/Campaign` 种子 441 的战役含注入清场，18 箱 4 首领，623 项通过。300 普通和 300 强制回退地图，30 个实地布局、105 个连接和 110 个坡道。九事件与三驿站剑士无渲染 254 项、枪手渲染 255 项。武器、路线、敌人含冲锋收招、熔炉飞敌专项通过。输入测试另看同目录 `Input-*.json`，核对 `AbilitySummary`、`DetourEvents` 与 `Summary`，不与真人操作混同。
+- `Candidate2/Recovery/{Sword,Gunner}/Recovery.json` 每人连续 6 个游戏进程，比较角色、钱包、未领箱、交易、战斗回退、切区、死亡重试、撤回与第二、三档隔离。位置和部分清敌为注入，保存与继续为真实进程。
+- `Candidate2-Stress/Summary.json` 1080p 项目预设，RTX 3050 Laptop GPU，采样 9 秒、737 帧，平均 81.817 FPS、P95 15.6708 ms。该版尾翼有材质回退，短测不能替代修正后普通、精英、终局及长期压力。
+- 不注入清敌的按键测试分两版。种子 441，PC 自动转镜，60 帧上限、无声、无渲染，包含支路和菜单键。枪手在 `Candidate2/Campaign` 用时 741.13 秒。剑士该版在终局误触无进展保护，加入实际阶段与楔台进展信号后，`Candidate3/Campaign` 用时 1245.27 秒。两者都击败 212 敌、领取 13 箱、锁三楔通关。不是从标题开始的真人试玩。
+- `Native-Candidate3/MCP-Editor.json` 15/16，悬翼演练已过，破盾动作测试在不同时刻比较枪口导致偏差，已改同一动画时点对照。第三版 `Journey` 剑士 67 项、低画质枪手 68 项，`Recovery` 各六次重启，战役 630 项，事件和驿站 266/267 项，敌人 52+6 项和武器、路线通过。游戏总线 54.955 秒，48 kHz 双声道，峰值 -15.25 dB、零削波。
+- `Candidate3-Stress/Summary.json` 1080p 16 秒 1243 帧，平均 77.665 FPS、P95 18.5905 ms、GPU P95 11.5746 ms，材质用法干净，超过 16.67 ms 的尾帧仍需跟踪。该版有天空过曝、近景箱体裁切和准星遮挡头盔等问题，第四版对照同一机位复查。
 
-用 `UE5_RogueliteDemo.uproject` 启动或连接当前工程的 UE MCP，核对端口所属进程、握手、工具清单、工程和地图 `/Game/Roguelite/Maps/RogueliteArena`。上次监听者已退出，不假设端口固定。关闭任何编辑器前核查脏包、打开资产及 PIE。测试脚本自动隔离 UserDir，每次重跑换一个报告目录。
+- 第四版代码 `a9012f3`，构建目录 `Editor-20261218-125001-047-6140` 与 `Windows-Development-20261218-125010-960-6140`，清单 51 项匹配。`Native-Candidate4/MCP-Editor.json` 在当前地图通过 17/17，新增场景净空、预警配色、开箱和换弹，破盾对照修复。编辑器启动另有 13 行 Condition failed，需独立定位。首次渲染结局检查卡在第二区出口，排查交互位置与输入时机。
 
-```powershell
-.\Scripts\VerifyJourney.ps1 -Executable $ctx.Editor -EditorProject $ctx.Project -Report "$run/Journey"
-.\Scripts\VerifyCampaign.ps1 -Executable $ctx.Editor -EditorProject $ctx.Project -Suite Campaign -Seed 441 -RegionAudit -Report "$run/Campaign"
-Get-ChildItem "Saved/$run" -Recurse -Filter *.log | Select-String 'REGION_NAV|SURVEY_SNAPSHOT_REJECTED|failures=|FAIL'
-```
+## 下一步
 
-核对 JSON 的 Passed、失败计数及完成标志，进程退出码为零仍可能有失败。重点对比 `RogueliteDungeon.cpp` 的计划边界、导航体积、Recast 注册与最近投影，排查强制回退模板入口中心是否可达。保留真实通行断言。确认营地木靶数排除了地牢练习靶，检查首次快照拒绝及随后重试，核对回营与读档计时。
+按 [任务](tasks.md) 跟踪验收，避免把中间报告提升为新版本结论。按[验证指南](../../../docs/verification.md)跑编辑器原生、候选跨职业、存档、事件、输入、音频与图像回归。新场景重点看首箱位置、地图标记、金纹出口、楔台方向、营地和室外照明。继续覆盖三类挑战、五级深层、六项考验、可跳过的结局与救援演出、实机长期性能和首次启动停顿。
 
-## 上次证据及边界
-
-以下均在本机 `Saved/Validation/`，原始报告未入 Git。`docs/project-state.json` 只记录当前快照能支持的证据。以下中间构建结果不能直接转记给最新代码。
-
-- `Initial-5942788/` 保存原版环境、哈希、旧版 MCP 及原 Windows 包的双职业首轮、路线与输入记录。
-- `Editor-20261217-215803-116-11768/Build.json` 对应集成提交前的 Editor 构建。`Native-215803/MCP-Editor.json` 中原生测试 16/16 通过，包含 600 个布局样本和 9,920 波次生成。已读回 12 行路线与 6 个飞敌网格。存在缺音效警告，未验证实际导航、音画和真人体验。
-- `FirstEditor-215803/Sword-Continue-Headless.json` 及同名日志中 17 项有 2 项失败，阶段 8 木靶计数、阶段 10 导航超时。第一次 `SURVEY_SNAPSHOT_REJECTED floor=1 room=0 pawn=0 map=0` 约两秒后重试成功。
-- 同目录 `Campaign-441-Sword-Headless-Region.json` 及同名日志中 18 项有 1 项失败，阶段 6 回退模板在 `REGION_NAV waiting=room-center floor=1 id=0 point=V(0)` 等待约 45 秒。已加投影诊断、空闲且无投影时延迟 0.35 秒重建、木靶过滤和计时精度修正，尚未复测。
-- `Editor-20261217-220508-662-3988/Editor.log` 是用户要求暂停时中止的候选构建。Editor 编译进行至 67/78，尚未烹饪或暂存。当前源码的编译、Windows 运行、性能和真人试玩均待验证。
-
-## 后续开发入口
-
-任务验收以 [tasks.md](tasks.md) 为准，保留未完成项。以下路径省略 `Source/TP_ThirdPerson/Roguelite` 前缀。
-
-- `Expedition`、`Profile`、`Journey`、`DungeonSave`、`PlayerProgress` 负责三槽及双副本 CRC 存档、远征与恢复。用独立存档核查跨进程继续、损坏回退与重复结算。勿覆盖玩家的 `Saved/SaveGames/Survey`。
-- `Abilities`、`Circuits`、`Elements`、`BuildMenu`、`LootChest` 负责职业战斗与构筑。`DungeonLayout`、`RegionPlans`、`DungeonEvents`、`Stations` 与 `EnemyActions`、`EnemyStatus`、`BossEncounters` 等已接入四层内容，需验证实际交互、守卫和终局三楔。用 `-campaignverify -eventaudit` 核对九事件及三驿站的完成标志。
-- `FrontEnd`、`Slate`、`Pages`、`CampMenus`、`Archives`、`Options` 已有菜单。营地场景仍只有三个旧交互点，需补齐四处主题设施、夜景桥梁、角色叙事、失败和结局镜头。`CombatHUD` 仍需接入地图、指引、目标楔、技能爆发反馈与可访问性设置。
-- `Scripts/ExpeditionAudio.py` 是七主题草稿，仅做过语法解析，音效写到 Pulse，尚无生成入口和新导入资产。按 `RogueExpedition::Sound` 调用补齐清单，生成母带，参考 `Scripts/ImportCombatPresentation.py` 独立导入 SoundWave，完成分层混音、音量设置与实听。
-- 按 [验证指南](../../../docs/verification.md) 重跑 `VerifyWeaponMcp.ps1` 的 `-AllRoguelite -WithRoutes -WithFlightMeshes -WithJourney -WithBalance`，指定实际端口和新报告目录。恢复双职业、武器、路线、敌人、真实输入与 `VerifyPressure.ps1 -Capture` 回归。压力场景已有脚本，尚无实测指标。
-- 通过前置检查后运行 `.\Scripts\PackageDemo.ps1 -CandidateOnly -MaxActions 3`。核对 `Saved/Validation/Windows-*/Build.json` 与 `Build/Candidates`，先测试候选包，再用 `PublishWindows.ps1 -BuildReport` 指定已验证报告进行本地替换，复验 `LaunchDemo.cmd`。分别记录编译、原生、注入、输入、真人试玩，按工作流校验文档和 OpenSpec。
+完成开发后按[开发指南](../../../docs/development.md)对实际 Windows 包做文件复核、保留旧包并切换本地入口，复验 `LaunchDemo.cmd`。证据限定版本、设备和范围，按[工作流](../../../docs/workflow.md)同步规范与归档，运行文档检查与严格校验。

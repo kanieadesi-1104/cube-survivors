@@ -15,11 +15,17 @@
 | 能力 | 主要实现 | 行为契约 |
 | --- | --- | --- |
 | 营地、引导与结算 | [Journey](../Source/TP_ThirdPerson/RogueliteJourney.cpp)、[Menus](../Source/TP_ThirdPerson/RogueliteMenus.cpp) | [旅程](../openspec/specs/journey/spec.md) |
+| 营地设施与挑战 | [Outpost](../Source/TP_ThirdPerson/RogueliteOutpost.cpp)、[CampMenus](../Source/TP_ThirdPerson/RogueliteCampMenus.cpp)、[Archives](../Source/TP_ThirdPerson/RogueliteArchives.cpp) | [旅程](../openspec/specs/journey/spec.md) |
+| 断点、账本与档位 | [Profile](../Source/TP_ThirdPerson/RogueliteProfile.cpp)、[Expedition](../Source/TP_ThirdPerson/RogueliteExpedition.cpp)、[DungeonSave](../Source/TP_ThirdPerson/RogueliteDungeonSave.cpp) | [旅程](../openspec/specs/journey/spec.md) |
+| 救援、终章和航图 | [Finale](../Source/TP_ThirdPerson/RogueliteFinale.cpp)、[Homecoming](../Source/TP_ThirdPerson/RogueliteHomecoming.cpp) | [旅程](../openspec/specs/journey/spec.md) |
 | 移动、攻击、换弹与闪避 | [MVP](../Source/TP_ThirdPerson/RogueliteMVP.cpp)、[ManualCombat](../Source/TP_ThirdPerson/RogueliteManualCombat.cpp)、[Dash](../Source/TP_ThirdPerson/RogueliteDash.cpp) | [玩家战斗](../openspec/specs/player-combat/spec.md) |
 | 房间、门、主支路与区域 | [Dungeon](../Source/TP_ThirdPerson/RogueliteDungeon.cpp)、[Regions](../Source/TP_ThirdPerson/RogueliteRegions.cpp) | [地牢探索](../openspec/specs/dungeon/spec.md) |
+| 事件、驿站与布景 | [DungeonEvents](../Source/TP_ThirdPerson/RogueliteDungeonEvents.cpp)、[EventChoices](../Source/TP_ThirdPerson/RogueliteEventChoices.cpp)、[Stations](../Source/TP_ThirdPerson/RogueliteStations.cpp)、[RegionArt](../Source/TP_ThirdPerson/RogueliteRegionArt.cpp) | [地牢探索](../openspec/specs/dungeon/spec.md) |
 | 地面和空中敌人、攻击调度 | [Enemies](../Source/TP_ThirdPerson/RogueliteEnemies.cpp)、[Flight](../Source/TP_ThirdPerson/RogueliteFlight.cpp)、[RoomPressure](../Source/TP_ThirdPerson/RogueliteRoomPressure.cpp) | [敌人与遭遇](../openspec/specs/enemy-encounters/spec.md) |
 | 武器、宝箱、路线与成长 | [PlayerLoadout](../Source/TP_ThirdPerson/RoguelitePlayerLoadout.cpp)、[Build](../Source/TP_ThirdPerson/RogueliteBuild.cpp)、[LootChest](../Source/TP_ThirdPerson/RogueliteLootChest.cpp) | [奖励与构筑](../openspec/specs/rewards-builds/spec.md) |
 | 菜单、HUD、地图与反馈 | [CombatHUD](../Source/TP_ThirdPerson/RogueliteCombatHUD.cpp)、[Presentation](../Source/TP_ThirdPerson/RoguelitePresentation.cpp) | [界面与反馈](../openspec/specs/interface-feedback/spec.md) |
+| 输入、设置与焦点 | [Controls](../Source/TP_ThirdPerson/RogueliteControls.cpp)、[Input](../Source/TP_ThirdPerson/RogueliteInput.cpp)、[Options](../Source/TP_ThirdPerson/RogueliteOptions.cpp)、[Slate](../Source/TP_ThirdPerson/RogueliteSlate.cpp) | [界面与反馈](../openspec/specs/interface-feedback/spec.md) |
+| 战斗读数、地图与配乐 | [BattleReadout](../Source/TP_ThirdPerson/RogueliteBattleReadout.cpp)、[SurveyMap](../Source/TP_ThirdPerson/RogueliteSurveyMap.cpp)、[Score](../Source/TP_ThirdPerson/RogueliteScore.cpp) | [界面与反馈](../openspec/specs/interface-feedback/spec.md) |
 
 ## 数据来源
 

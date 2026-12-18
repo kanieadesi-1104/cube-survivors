@@ -9,8 +9,12 @@
 | 三种宝箱与六把武器 | [SourceAssets/V3](../SourceAssets/V3)、[BuildArmory.py](../SourceAssets/V3/BuildArmory.py)、[MeshManifest.json](../SourceAssets/V3/MeshManifest.json) | `Content/Roguelite/V3` |
 | 路线奖励 | [RouteRewards.json](../SourceAssets/V6/RouteRewards.json)、[ImportRouteRewards.py](../Scripts/ImportRouteRewards.py) | `Content/Roguelite/V6` |
 | 两种飞敌的六个网格部件 | [BuildFliers.py](../SourceAssets/V7/BuildFliers.py)、[FlightMeshes.json](../SourceAssets/V7/FlightMeshes.json) | `Content/Roguelite/V7` |
-| 区域天幕材质 | [BuildRegionSkyMaterial.py](../Scripts/BuildRegionSkyMaterial.py) | `Content/Roguelite/V7` |
-| 七种战斗音效 | [GenerateCombatAudio.py](../Scripts/GenerateCombatAudio.py)、[音频清单](../SourceAssets/CombatAudio/manifest.json) | `Content/Roguelite/Audio` |
+| 区域天幕材质 | [BuildRegionSkyMaterial.py](../Scripts/BuildRegionSkyMaterial.py)、[场景调色](../Source/TP_ThirdPerson/RogueliteRegionSky.cpp) | `Content/Roguelite/V7`。命令行加 `-skyonly` 可单独生成天幕 |
+| 标题字、职业、回路与遗物图标 | [SurveyStamps](../Source/TP_ThirdPerson/RogueliteSurveyStamps.h) | 项目内绘制，由 Slate 按视口缩放 |
+| 救援索、界轴、修桥与工作台 | [Finale](../Source/TP_ThirdPerson/RogueliteFinale.cpp)、[Homecoming](../Source/TP_ThirdPerson/RogueliteHomecoming.cpp) | 复用营地的实例材质，三维场景实时渲染 |
+| 营地与地区方块、材质 | [OutpostArt](../Source/TP_ThirdPerson/RogueliteOutpostArt.cpp)、[Regions](../Source/TP_ThirdPerson/RogueliteRegions.cpp)、[BuildOutpostMaterial.py](../Scripts/BuildOutpostMaterial.py) | `Content/Roguelite/Materials/M_OutpostVoxel.uasset` 读取每个实例的底色与发光色 |
+| 七种基础战斗音效 | [GenerateCombatAudio.py](../Scripts/GenerateCombatAudio.py)、[音频清单](../SourceAssets/CombatAudio/manifest.json) | `Content/Roguelite/Audio` |
+| 七首主题的 17 条分轨、5 条环境声和 48 种音效 | [作者说明与曲目](../SourceAssets/ExpeditionAudio/README.md)、[分轨清单](../SourceAssets/ExpeditionAudio/manifest.json)、[合成器与乐谱](../Scripts/ExpeditionAudio.py)、[导入器](../Scripts/ImportExpeditionAudio.py) | `Content/Roguelite/Audio`，由 [Score](../Source/TP_ThirdPerson/RogueliteScore.cpp) 分层播放 |
 
 音频生成器使用程序合成，清单记录格式、测量和哈希。`CombatAudioPreview.wav` 是试听拼接，不作为单独游戏音效导入。生成器仅更新音频与清单，说明统一在本页维护。导入流程见 [ImportCombatPresentation.py](../Scripts/ImportCombatPresentation.py)。
 

@@ -8,15 +8,15 @@
 
 | 能力 | 源码复核 | 验证结果 |
 | --- | --- | --- |
-| [营地、引导与返回](../openspec/specs/journey/spec.md) | 已核对实现入口 | 注入流程待验证（种子 441 营地至首区，木靶计数修正后尚未复测）；编译、原生测试、输入回归、真人试玩待验证 |
-| [玩家战斗与生存](../openspec/specs/player-combat/spec.md) | 已核对实现入口 | 全部待验证 |
-| [地牢与三地区](../openspec/specs/dungeon/spec.md) | 已核对实现入口 | 注入流程待验证（种子 441 首区回退布局，入口导航超时后已增加诊断，尚未复测）；编译、原生测试、输入回归、真人试玩待验证 |
-| [敌人与遭遇](../openspec/specs/enemy-encounters/spec.md) | 已核对实现入口 | 全部待验证 |
-| [奖励与构筑](../openspec/specs/rewards-builds/spec.md) | 已核对实现入口 | 全部待验证 |
-| [界面与音画反馈](../openspec/specs/interface-feedback/spec.md) | 已核对实现入口 | 全部待验证 |
-| [构建与交付](../openspec/specs/delivery-verification/spec.md) | 已核对实现入口 | 编译待验证（Editor 与 Windows 候选包，按用户要求暂停编译，尚未烹饪）；原生测试、注入流程、输入回归、真人试玩待验证 |
+| [营地、引导与返回](../openspec/specs/journey/spec.md) | 已核对实现入口 | 注入流程待复验（新档、首区、失败和回营，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；注入流程待复验（两职业跨进程恢复，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；编译通过（UE 编辑器模块，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；原生测试通过（引导与存档，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；输入回归、真人试玩待验证 |
+| [玩家战斗与生存](../openspec/specs/player-combat/spec.md) | 已核对实现入口 | 输入回归待复验（剑士三地区、支路与终局，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；编译通过（UE 编辑器模块，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；原生测试通过（战斗能力与武器，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；注入流程、真人试玩待验证 |
+| [地牢与三地区](../openspec/specs/dungeon/spec.md) | 已核对实现入口 | 注入流程待复验（布局、战役、事件与驿站，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；编译通过（UE 编辑器模块，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；原生测试通过（地牢规则与净空，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；输入回归、真人试玩待验证 |
+| [敌人与遭遇](../openspec/specs/enemy-encounters/spec.md) | 已核对实现入口 | 注入流程待复验（敌人和熔炉飞行专项，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；编译通过（UE 编辑器模块，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；原生测试通过（战斗规则与信号辨识，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；输入回归、真人试玩待验证 |
+| [奖励与构筑](../openspec/specs/rewards-builds/spec.md) | 已核对实现入口 | 注入流程待复验（武器与路线奖励，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；编译通过（UE 编辑器模块，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；原生测试通过（路线与奖励配置，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；输入回归、真人试玩待验证 |
+| [界面与音画反馈](../openspec/specs/interface-feedback/spec.md) | 已核对实现入口 | 注入流程待复验（游戏混音总线，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；编译通过（UE 编辑器模块，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；原生测试、输入回归、真人试玩待验证 |
+| [构建与交付](../openspec/specs/delivery-verification/spec.md) | 已核对实现入口 | 编译通过（UE 编辑器模块，Win64 / 5.8.3-58210709 / Development Editor / BLACKHOLE）；编译通过（Windows 运行包与清单，Win64 / 5.8.3-58210709 / Development / BLACKHOLE）；原生测试、注入流程、输入回归、真人试玩待验证 |
 
 ## 活跃工作
 
-- [deliver-cube-survivors](../openspec/changes/deliver-cube-survivors/tasks.md) · 进行中，任务 0/20
+- [deliver-cube-survivors](../openspec/changes/deliver-cube-survivors/tasks.md) · 进行中，任务 6/20
 - [verify-playable-baseline](../openspec/changes/verify-playable-baseline/tasks.md) · 进行中，任务 3/7

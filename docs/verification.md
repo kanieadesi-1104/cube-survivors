@@ -20,8 +20,12 @@
 | 入口 | 范围与重要参数 |
 | --- | --- |
 | [VerifyWeaponMcp.ps1](../Scripts/VerifyWeaponMcp.ps1) | 原生武器测试；`-WithRoutes` 比较 12 行路线配置；`-WithFlightMeshes` 读回 6 个飞敌网格；`-WithBalance`、`-WithJourney` 扩展测试；`-Port` 必须来自当前编辑器配置 |
-| [VerifyJourney.ps1](../Scripts/VerifyJourney.ps1) | 营地、引导、首区结算和回营地；可用 `-Gunner`、`-ReturnAfterGuardian`、`-LaunchEntry`；地牢部分使用注入清场 |
-| [VerifyCampaign.ps1](../Scripts/VerifyCampaign.ps1) | `Campaign/Input/Weapons/Enemies/Routes`；`-FullInput`、`-Detour`、`-RegionAudit`、`-FirstFloor` 按范围选择 |
+| [VerifyJourney.ps1](../Scripts/VerifyJourney.ps1) | 从新档开始。默认测试阵亡救援，`-ReturnAfterGuardian` 先回营再出发，`-Ending` 经三章、三楔到片尾和收藏。可用 `-Gunner`、`-LaunchEntry`、`-Rendered`、`-LowQuality`。位置和清敌含注入，奖励、交互与片尾走实际菜单 |
+| [VerifyCampaign.ps1](../Scripts/VerifyCampaign.ps1) | `Campaign/Input/Weapons/Enemies/Routes`。地图用 `-RegionAudit`，九事件和驿站用 `-EventAudit`，整局操作用 `-Suite Input -FullInput -AbilityInput -MenuKeys -DefensiveInput -Detour -Fps 60`。加入 `-Gunner` 复验枪手 |
+| [VerifyRecovery.ps1](../Scripts/VerifyRecovery.ps1) | 同一职业顺序启动六次，比较每次退出前与继续后的快照哈希，覆盖战斗回退、交易、换区、重试、结算与档位隔离。清敌和移动包含注入 |
+| [VerifyExpeditionAudio.ps1](../Scripts/VerifyExpeditionAudio.ps1) | 在游戏内录制分组混音，使用 [检查脚本](../Scripts/CheckExpeditionAudio.py) 复核电平、切换、左右定位、静音与削波。未观察耳机或音箱上的听辨 |
+| [VerifyPressure.ps1](../Scripts/VerifyPressure.ps1) | 单独运行普通、精英、终局和极限场景。`-Capture` 保存图像，`-Report` 接受简单目录名。用 `-LowQuality`、`-Palette 1`、`-Palette 2 -LowFlash` 对照画质与辅助，核对实际设置、帧时间、有效对象、危险节奏和材质回退 |
+| [VerifyWindows.ps1](../Scripts/VerifyWindows.ps1) | 对照构建报告与随包清单逐文件校验，未列出的文件、缺失、重复或哈希变化均报告失败。保留原包的流程见[开发指南](development.md#本地替换与完整性) |
 | [VerifyBuildMatrix.ps1](../Scripts/VerifyBuildMatrix.ps1) | 路线和构筑组合回归 |
 | [VerifyBalanceMatrix.ps1](../Scripts/VerifyBalanceMatrix.ps1) | 平衡与压力样本，不能作为真人难度评分 |
 

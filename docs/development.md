@@ -23,6 +23,24 @@
 
 执行 `Scripts/PackageDemo.ps1 -CandidateOnly` 默认重新构建编辑器和 Development 游戏。使用 `-Configuration Shipping` 选择发行配置。日志、版本和哈希留在 `Saved/Validation/` 子目录，候选目录位于 `Build/Candidates/`，具体路径见该次报告。只有已确认 Editor 对应同一源码时才使用 `-SkipEditorBuild`。验证命令及证据范围见 [验证指南](verification.md)。
 
+### 本地替换与完整性
+
+候选包带有 `SHA256SUMS.txt`、操作指南、三份专项手册和素材许可。构建报告独立保存所有文件的相对路径、长度与 SHA-256，包括校验清单本身。将下列 `$report` 指向本次生成并已经核对的 **Windows** 报告。不要选用 Editor 目标的同名报告。
+
+```powershell
+$report = 'Saved/Validation/Windows-Development-本次构建编号/Build.json'
+.\Scripts\VerifyWindows.ps1 -BuildReport $report
+```
+
+确认候选包通过实际运行验证后，关闭正在使用当前 Windows 目录的游戏。以下命令保留原包和原来的玩家数据，将已有设置与存档复制到新包，再切换本地入口。校验已安装的包时，`-AllowProfile` 仅跳过玩家运行产生的 `UE5_RogueliteDemo/Saved`。
+
+```powershell
+.\Scripts\PublishWindows.ps1 -BuildReport $report
+.\Scripts\VerifyWindows.ps1 -BuildReport $report -Package Build/WindowsDemo -AllowProfile
+```
+
+切换后使用 `-LaunchEntry` 检查根目录的启动脚本。验证脚本应明确指定隔离的用户目录，避免在正式存档槽进行回归。需回到上个版本时，先保留新旧两份存档，确认对应的 `Build/Previous-*` 与版本，再还原原包。
+
 ## 文档工具独立运行
 
 文档生成、检查与回归测试需要 Python 3.11+。OpenSpec 的 PowerShell 入口通过 npm 缓存使用 Node 22.22.0 和 OpenSpec 2.3.0。完整命令见[文档收尾](workflow.md#收尾)。
