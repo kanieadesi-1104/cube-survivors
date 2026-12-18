@@ -49,8 +49,101 @@ void ARogueliteDungeonVerification::RecordInputDamage(float Absorbed, float Heal
     InputHealthLost += HealthLost;
 }
 
+void ARogueliteDungeonVerification::ObserveAbilityInput()
+{
+    using EPress = FRogueAbilityInputProbe::EPress;
+    auto& Probe = AbilityInput;
+    const auto& State = Player->Combat;
+    const float Time = Player->CombatTime();
+    const float Cooldown = Player->GetSkillCooldownRemaining();
+    const bool bNewCast = State.SkillStarted > Probe.PriorSkill;
+    if (Probe.Pending == EPress::Skill && bNewCast)
+    {
+        const float Applied = State.SkillReadyAt - State.SkillStarted;
+        const bool bValid = Cooldown > 0 && FMath::IsNearlyEqual(Applied, Probe.ExpectedCooldown, .01f);
+        Probe.bInvalid |= !bValid;
+        ++Probe.SkillCasts;
+        Probe.bWatchingSkill = true;
+        Probe.Pending = EPress::None;
+        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cast=skill role=%d floor=%d room=%d slot=%d key=C cooldown=%.2f expected=%.2f valid=%d"),
+            int32(Player->GetRole()), InputFloor, Destination, Player->GetSkillIndex(), Applied, Probe.ExpectedCooldown, bValid);
+    }
+    else if (Probe.Pending == EPress::Cooldown && Time - Probe.PressAt >= .09f)
+    {
+        const bool bBlocked = !bNewCast && State.SkillReadyAt == Probe.PriorReady && Cooldown > 0;
+        Probe.bInvalid |= !bBlocked;
+        Probe.CooldownChecks += int32(bBlocked);
+        Probe.Pending = EPress::None;
+        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cooldown_probe key=C remaining=%.2f blocked=%d"), Cooldown, bBlocked);
+    }
+    else if (Probe.Pending == EPress::Burst && Player->GetBurstRemaining() > 0)
+    {
+        const int32 Spent = Probe.BeforeCharge - Player->GetBurstCharge();
+        const bool bValid = Spent == Probe.Cost && Player->GetBurstCharge() == 0 &&
+            FMath::IsNearlyEqual(State.BurstEnd - State.BurstStart, 4.f, .01f);
+        Probe.bInvalid |= !bValid;
+        ++Probe.BurstCasts;
+        Probe.ChargeSpent += Spent;
+        Probe.bWaitingForBurst = true;
+        Probe.Pending = EPress::None;
+        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT cast=burst role=%d floor=%d room=%d key=V before=%d after=%d cost=%d duration=%.2f valid=%d"),
+            int32(Player->GetRole()), InputFloor, Destination, Probe.BeforeCharge, Player->GetBurstCharge(),
+            Probe.Cost, State.BurstEnd - State.BurstStart, bValid);
+    }
+    // A key sent just as a movement/attack lock begins is not evidence.
+    // Let normal combat proceed, then retry with a fresh physical press.
+    if (Probe.Pending != EPress::None && Time - Probe.PressAt > .4f)
+    {
+        UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT unaccepted=%d floor=%d room=%d"), int32(Probe.Pending), InputFloor, Destination);
+        Probe.Pending = EPress::None;
+        Probe.TryAfter = Time + .4f;
+    }
+    if (Probe.bWatchingSkill && State.SkillDamage > Probe.SkillBaseline)
+    {
+        Probe.bWatchingSkill = false;
+        ++Probe.SkillHits;
+        if (Probe.SkillHits == 1)
+            UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT first_skill_hit=%.2f"), State.SkillDamage - Probe.SkillBaseline);
+    }
+    if (Probe.bWaitingForBurst && Player->IsBurstActive())
+    {
+        Probe.bWaitingForBurst = false;
+        Probe.bInBurst = true;
+        ++Probe.ActiveWindows;
+        Probe.LastDamage = State.WeaponDamage;
+        Probe.LastAttack = Player->GetAcceptedAttackCount();
+    }
+    if (Probe.bInBurst)
+    {
+        if (!Player->IsBurstActive()) { Probe.bInBurst = false; return; }
+        Probe.ActiveAttacks += FMath::Max(0, Player->GetAcceptedAttackCount() - Probe.LastAttack);
+        Probe.ActiveDamage += FMath::Max(0.f, State.WeaponDamage - Probe.LastDamage);
+        Probe.LastDamage = State.WeaponDamage;
+        Probe.LastAttack = Player->GetAcceptedAttackCount();
+    }
+}
+
+bool ARogueliteDungeonVerification::ReportAbilityInput() const
+{
+    const auto& Probe = AbilityInput;
+    const bool bPass = !Probe.bInvalid && Probe.SkillKeys >= Probe.SkillCasts + 1 &&
+        Probe.SkillCasts > 0 && Probe.CooldownChecks > 0 && Probe.SkillHits > 0 &&
+        Probe.BurstKeys >= Probe.BurstCasts && Probe.BurstCasts > 0 && Probe.ChargeSpent > 0 &&
+        Probe.ActiveWindows > 0 && Probe.ActiveAttacks > 0 && Probe.ActiveDamage > 0;
+    UE_LOG(LogTemp, Display, TEXT("ABILITY_INPUT TOTAL role=%d skill_keys=%d skill_casts=%d cooldown_checks=%d skill_hits=%d skill_damage=%.2f burst_keys=%d burst_casts=%d spent=%d active_windows=%d active_attacks=%d active_damage=%.2f valid=%d"),
+        int32(Player->GetRole()), Probe.SkillKeys, Probe.SkillCasts, Probe.CooldownChecks, Probe.SkillHits,
+        Player->Combat.SkillDamage, Probe.BurstKeys, Probe.BurstCasts, Probe.ChargeSpent,
+        Probe.ActiveWindows, Probe.ActiveAttacks, Probe.ActiveDamage, bPass);
+    return bPass;
+}
+
 void ARogueliteDungeonVerification::FinishRoomInput(bool Passed, const TCHAR* Reason)
 {
+    if (AbilityInput.bEnabled && !ReportAbilityInput() && Passed)
+    {
+        Passed = false;
+        Reason = TEXT("missing-ability-input-evidence");
+    }
     PC->PlayerInput->FlushPressedKeys();
     Phase = 999;
     UE_LOG(LogTemp, Display, TEXT("ROOMINPUT_V3 COMPLETE failures=%d reason=%s chests=%d kills=%d normal_attacks=%d floors_finished=%d"), Passed ? 0 : 1, Reason, Bought, Mode->GetKillCount(), Player->GetAcceptedAttackCount(), InputBosses);
@@ -84,6 +177,17 @@ bool ARogueliteDungeonVerification::PlanInputDetour(int32 SourceRoom)
 void ARogueliteDungeonVerification::RoomInputTick(double Now)
 {
     if (Now - Started < .8) return;
+    AbilityInput.bEnabled = FParse::Param(FCommandLine::Get(), TEXT("abilityinput"));
+    if (AbilityInput.bEnabled)
+    {
+        if (!FParse::Param(FCommandLine::Get(), TEXT("fullinput")) || FParse::Param(FCommandLine::Get(), TEXT("v8firstfloor"))
+            || FParse::Param(FCommandLine::Get(), TEXT("v8restart")))
+        {
+            FinishRoomInput(false, TEXT("abilityinput-requires-fullinput"));
+            return;
+        }
+        if (Mode->IsRunStarted()) ObserveAbilityInput();
+    }
     if (FParse::Param(FCommandLine::Get(), TEXT("v8restart")))
     {
         // OpenLevel replaces this verifier. Only a weak reference crosses world travel.
@@ -350,7 +454,7 @@ void ARogueliteDungeonVerification::RoomInputTick(double Now)
                 }
                 Key(EKeys::E,false);
             }
-            if (Player->IsBurstUnlocked() && Player->GetBurstCharge()>=Player->GetBurstCost() && Player->GetBurstRemaining()<=0) Pulse(EKeys::V);
+            if (!AbilityInput.bEnabled && Player->IsBurstUnlocked() && Player->GetBurstCharge()>=Player->GetBurstCost() && Player->GetBurstRemaining()<=0) Pulse(EKeys::V);
             if (Player->GetRole() == ERogueliteRole::Gunner && Player->GetMagazineAmmo() == 0 && !Player->IsReloading()) Pulse(EKeys::R);
             if (WantedRoute)
             {

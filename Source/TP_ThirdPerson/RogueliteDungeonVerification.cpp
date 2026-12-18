@@ -135,6 +135,8 @@ void ARogueliteDungeonVerification::Finish()
 void ARogueliteDungeonVerification::Key(FKey Code, bool Down)
 {
     if (Held.Contains(Code) == Down && (!Down || PC->PlayerInput->IsPressed(Code))) return;
+    if (Down && Code == EKeys::LeftMouseButton) ++AttackKeys;
+    if (Down && Code == EKeys::LeftShift) ++DashKeys;
     PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), Code,
         Down ? IE_Pressed : IE_Released, Down ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
     if (Down) Held.Add(Code); else Held.Remove(Code);
@@ -277,6 +279,71 @@ int32 ARogueliteDungeonVerification::ChooseDestination() const
     for (const auto& R : Rooms) if (R.Type == ERogueliteRoomType::Boss && Dungeon->IsBossUnlocked()) return R.Id;
     return INDEX_NONE;
 }
+bool ARogueliteDungeonVerification::TryAbilityInput(ARogueliteEnemy& Target, float Distance)
+{
+    using EPress = FRogueAbilityInputProbe::EPress;
+    auto& Probe = AbilityInput;
+    const auto& State = Player->Combat;
+    const float Time = Player->CombatTime();
+    if (State.bSkillMoving || State.bBurstPrimed) return true;
+    if (Probe.Pending != EPress::None || Time < Probe.TryAfter || Player->IsDashing() ||
+        Player->IsSwordSwinging() || Player->IsReloading() || State.SkillLockUntil > Time ||
+        Player->GetBurstRemaining() > 0 || !Mode->CanPlayerAttack() || !PC->IsGameplayInputAllowed() ||
+        !Target.CanTakeCombatHit() || Target.IsTrainingDummy() || Target.IsDevice() ||
+        Target.IsPlayerThreatened(Player->GetActorLocation())) return false;
+
+    const bool Gunner = Player->GetRole() == ERogueliteRole::Gunner;
+    const FVector Here = Player->GetActorLocation();
+    const FVector ToTarget = Target.GetActorLocation() - Here;
+    if (Distance > (Gunner ? 1100.f : 460.f) || !PC->LineOfSightTo(&Target)) return false;
+    EPress Press = EPress::None;
+    if (Player->IsBurstUnlocked() && Player->GetBurstCharge() >= Player->GetBurstCost())
+        Press = EPress::Burst;
+    else if (Player->GetSkillCooldownRemaining() <= 0)
+    {
+        if (Gunner)
+        {
+            // Rotate the ordinary camera and let it settle. The cast uses the
+            // game's own reticle ray and swept projectile against world cover.
+            if (Player->IsMuzzleBlocked() || Distance < 270.f) return false;
+            const FVector AimOrigin = Here + FVector(0, 0, 65);
+            PC->SetControlRotation((Target.GetActorLocation() - AimOrigin).Rotation());
+            Move(FVector::ZeroVector);
+            FVector Eye, Direction;
+            Player->GetAimRay(Eye, Direction);
+            if (Probe.AimingSince < 0) Probe.AimingSince = Time;
+            if (Time - Probe.AimingSince < .22f &&
+                FVector::DotProduct(Direction, (Target.GetActorLocation() - Eye).GetSafeNormal()) < .999f) return true;
+        }
+        else
+        {
+            // The sword skill advances two metres, then strikes in a forward
+            // cone. Use the real approach, without changing pawn orientation.
+            if (Distance < 185.f || Distance > 370.f || FMath::Abs(ToTarget.Z) > 125.f ||
+                FVector::DotProduct(Player->GetActorForwardVector(), ToTarget.GetSafeNormal2D()) < .89f) return false;
+        }
+        Press = EPress::Skill;
+    }
+    else if (!Probe.CooldownChecks && Probe.SkillCasts > 0 && Player->GetSkillCooldownRemaining() > 1.f)
+        Press = EPress::Cooldown;
+    if (Press == EPress::None) return false;
+    Probe.AimingSince = -1;
+    Probe.PressAt = Time;
+    Probe.PriorSkill = State.SkillStarted;
+    Probe.PriorReady = State.SkillReadyAt;
+    Probe.ExpectedCooldown = Player->GetSkillCooldownDuration() - (State.bRotorReady ? 2.f : 0.f);
+    Probe.BeforeCharge = Player->GetBurstCharge();
+    Probe.Cost = Player->GetBurstCost();
+    Probe.Pending = Press;
+    Probe.TryAfter = Time + .36f;
+    if (Press == EPress::Skill) Probe.SkillBaseline = State.SkillDamage;
+    Key(EKeys::LeftMouseButton, false);
+    Move(FVector::ZeroVector);
+    if (Press == EPress::Burst) { ++Probe.BurstKeys; Pulse(EKeys::V); }
+    else { ++Probe.SkillKeys; Pulse(EKeys::C); }
+    return true;
+}
+
 void ARogueliteDungeonVerification::Combat()
 {
     ARogueliteEnemy* Target = nullptr; float Distance = MAX_flt;
@@ -293,7 +360,22 @@ void ARogueliteDungeonVerification::Combat()
     const bool Gunner = Player->GetRole() == ERogueliteRole::Gunner;
     const bool CloseShooter = DefensiveInput && !Gunner && Target->IsRanged() && !Target->IsGuard() &&
         !Target->IsAirborneFoe() && Dungeon->GetAliveEnemyCount(Dungeon->GetActiveRoomId()) == 1;
-    if (DefensiveInput && DriveDefense(*Target, Distance, CloseShooter)) return;
+    const bool bAvoiding = DefensiveInput && DriveDefense(*Target, Distance, CloseShooter);
+    const float ContactTime = GetWorld()->GetTimeSeconds();
+    if (DefensiveInput && ContactTime >= NextContactLog && (Target->IsRecovering() ||
+        Target->GetEnemyType() == ERogueliteEnemyType::ForgeCharger || FPlatformTime::Seconds() - LastInputAdvanceAt >= 8.))
+    {
+        NextContactLog = ContactTime + 2.f;
+        const auto& Stats = Player->Combat.Weapons[Player->GetWeaponIndex()];
+        UE_LOG(LogTemp, Display, TEXT("ROOMINPUT_CONTACT floor=%d room=%d type=%d hp=%.1f distance=%.1f facing=%.2f closing=%.1f visible=%d aimed=%d threatened=%d recovery=%d retreat=%d recovering_shield=%d lmb=%d dash_keys=%d dashes=%d accepted=%d landed=%d family_damage=%.1f"),
+            InputFloor, Destination, int32(Target->GetEnemyType()), Target->GetHealth(), Distance,
+            FVector::DotProduct(Player->GetActorForwardVector(), Toward), FVector::DotProduct(Player->GetVelocity(), Toward),
+            PC->LineOfSightTo(Target), Player->GetCombatTarget() == Target, Target->IsPlayerThreatened(Player->GetActorLocation()),
+            Target->IsRecovering(), bAvoiding, bRecoveringShield, AttackKeys, DashKeys, Player->GetCompletedDashCount(),
+            Stats.Attempts, Stats.Landed, Stats.Damage);
+    }
+    if (bAvoiding) return;
+    if (AbilityInput.bEnabled && TryAbilityInput(*Target, Distance)) return;
     if (Gunner)
     {
         const float Time = GetWorld()->GetTimeSeconds();
@@ -414,7 +496,9 @@ void ARogueliteDungeonVerification::Combat()
     const float Ideal = FMath::Max(85.f, Range * .76f);
     const float Time = GetWorld()->GetTimeSeconds();
     const bool Blocked = !Player->GetCombatTarget() || !PC->LineOfSightTo(Target);
-    const bool CloseOnTarget = Distance > Range - 6 || Blocked;
+    const bool CounterCharge = DefensiveInput && Target->GetEnemyType() == ERogueliteEnemyType::ForgeCharger &&
+        Target->IsRecovering();
+    const bool CloseOnTarget = Distance > (CounterCharge ? Ideal + 8.f : Range - 6.f) || Blocked;
     FVector Steering = FVector::ZeroVector;
     if (!DefensiveInput && Target->IsTelegraphing())
     {

@@ -1,6 +1,7 @@
 #include "RogueliteExperienceVerification.h"
 #include "RogueliteMVP.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -58,12 +59,14 @@ void ARogueliteExperienceVerification::Finish()
 
 void ARogueliteExperienceVerification::Key(FKey Code, bool Down)
 {
-	PC->PlayerInput->InputKey(FInputKeyParams(Code, Down ? IE_Pressed : IE_Released, Down ? 1.0 : 0.0));
+	PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, Code,
+		Down ? IE_Pressed : IE_Released, Down ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
 }
 
 void ARogueliteExperienceVerification::Mouse(FKey Axis, float Amount, float DeltaSeconds)
 {
-	PC->PlayerInput->InputKey(FInputKeyParams(Axis, Amount, FMath::Max(DeltaSeconds, 0.001f), 1));
+	PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, Axis,
+		Amount, FMath::Max(DeltaSeconds, 0.001f), 1, FPlatformTime::Cycles64()));
 }
 
 void ARogueliteExperienceVerification::Advance(int32 Next, float Delay)

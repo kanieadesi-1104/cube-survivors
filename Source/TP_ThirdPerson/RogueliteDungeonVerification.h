@@ -10,6 +10,23 @@ class ARogueliteGameMode;
 class ARogueliteEnemy;
 class ARogueliteChest;
 class ARogueliteRoomDoor;
+
+// This observer only presses controls and reads live player state. Its
+// lifetime is the input verifier's, so a restart cannot inherit any proof.
+struct FRogueAbilityInputProbe
+{
+    enum class EPress : uint8 { None, Skill, Cooldown, Burst };
+    EPress Pending = EPress::None;
+    bool bEnabled = false, bInvalid = false, bWatchingSkill = false;
+    bool bWaitingForBurst = false, bInBurst = false;
+    int32 SkillKeys = 0, SkillCasts = 0, SkillHits = 0, CooldownChecks = 0;
+    int32 BurstKeys = 0, BurstCasts = 0, ChargeSpent = 0, ActiveWindows = 0, ActiveAttacks = 0;
+    int32 BeforeCharge = 0, Cost = 0, LastAttack = 0;
+    float PressAt = -1, TryAfter = -1, AimingSince = -1;
+    float PriorSkill = -1, PriorReady = -1, ExpectedCooldown = 0;
+    float SkillBaseline = 0, LastDamage = 0, ActiveDamage = 0;
+};
+
 UCLASS()
 class TP_THIRDPERSON_API ARogueliteDungeonVerification : public AActor
 {
@@ -38,6 +55,12 @@ private:
     double LastInputAdvanceAt = 0;
     void RoomInputTick(double Now);
     void FinishRoomInput(bool Passed, const TCHAR* Reason);
+    bool TryAbilityInput(ARogueliteEnemy& Target, float Distance);
+    void ObserveAbilityInput();
+    bool ReportAbilityInput() const;
+    FRogueAbilityInputProbe AbilityInput;
+    int32 AttackKeys = 0, DashKeys = 0;
+    float NextContactLog = 0;
     void CaptureBuildFrame(const FString& Name);
     void ObserveBuildWave();
     enum class EDetour : uint8 { Before, ToBattle, ToPassage, ToMain, Finished };

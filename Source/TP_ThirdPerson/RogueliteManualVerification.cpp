@@ -9,6 +9,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
@@ -40,7 +41,8 @@ void ARogueliteManualVerification::Next(int32 NewStage, float Delay) { Stage = N
 void ARogueliteManualVerification::Key(FKey Code, bool Down)
 {
     if (Held.Contains(Code) == Down) return;
-    PC->PlayerInput->InputKey(FInputKeyParams(Code, Down ? IE_Pressed : IE_Released, Down ? 1.0 : 0.0));
+    PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, Code,
+        Down ? IE_Pressed : IE_Released, Down ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
     if (Down) Held.Add(Code); else Held.Remove(Code);
 }
 void ARogueliteManualVerification::Click() { Key(EKeys::LeftMouseButton, true); }

@@ -8,6 +8,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
@@ -64,7 +65,8 @@ void ARogueliteSwordDashVerification::Check(bool bResult, const FString& Label)
 void ARogueliteSwordDashVerification::Key(FKey Code, bool bDown)
 {
     if (!Code.IsValid() || Held.Contains(Code) == bDown) return;
-    PC->PlayerInput->InputKey(FInputKeyParams(Code, bDown ? IE_Pressed : IE_Released, bDown ? 1.0 : 0.0));
+    PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, Code,
+        bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
     if (bDown) Held.Add(Code); else Held.Remove(Code);
 }
 

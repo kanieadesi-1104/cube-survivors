@@ -1,6 +1,7 @@
 #include "RoguelitePlaythrough.h"
 #include "RogueliteMVP.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
@@ -55,7 +56,8 @@ void ARoguelitePlaythrough::Finish()
 void ARoguelitePlaythrough::Key(FKey Code, bool Down)
 {
 	if (Down == Held.Contains(Code)) return;
-	PC->PlayerInput->InputKey(FInputKeyParams(Code, Down ? IE_Pressed : IE_Released, Down ? 1.0 : 0.0));
+	PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, Code,
+		Down ? IE_Pressed : IE_Released, Down ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
 	if (Down) Held.Add(Code); else Held.Remove(Code);
 }
 

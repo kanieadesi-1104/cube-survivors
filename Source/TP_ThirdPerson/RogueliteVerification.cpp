@@ -1,6 +1,7 @@
 #include "RogueliteVerification.h"
 #include "RogueliteMVP.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "HAL/PlatformTime.h"
@@ -75,7 +76,8 @@ void ARogueliteVerification::Tick(float DeltaSeconds)
 	}
 	auto Key = [PC](FKey Code, bool Down)
 	{
-		PC->PlayerInput->InputKey(FInputKeyParams(Code, Down ? IE_Pressed : IE_Released, Down ? 1.0 : 0.0));
+		PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, Code,
+			Down ? IE_Pressed : IE_Released, Down ? 1.f : 0.f, false, FPlatformTime::Cycles64()));
 	};
 	switch (Stage++)
 	{

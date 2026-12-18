@@ -13,6 +13,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "InputCoreTypes.h"
@@ -379,14 +380,16 @@ void ARogueliteFeelVerification::Tick(float DeltaSeconds)
             {
                 Player->GetCharacterMovement()->StopMovementImmediately();
                 StartPosition = Player->GetActorLocation(); bSeenMovingAttack = false;
-                PC->PlayerInput->InputKey(FInputKeyParams(EKeys::W, IE_Pressed, 1.0));
+                PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, EKeys::W,
+                    IE_Pressed, 1.f, false, FPlatformTime::Cycles64()));
                 Next(12, .45);
             }
         }
         break;
     case 12:
     {
-        PC->PlayerInput->InputKey(FInputKeyParams(EKeys::W, IE_Released, 0.0));
+        PC->PlayerInput->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, EKeys::W,
+            IE_Released, 0.f, false, FPlatformTime::Cycles64()));
         const FVector Moved = Player->GetActorLocation() - StartPosition;
         Check(bSeenMovingAttack && Moved.X > 80 && FMath::Abs(Moved.Y) < 3
             && FMath::Abs(FMath::FindDeltaAngleDegrees(0, Player->GetActorRotation().Yaw)) < 2

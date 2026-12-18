@@ -5,6 +5,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "Kismet/GameplayStatics.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -68,6 +69,11 @@ void ARogueliteCombatVerification::Tick(float DeltaSeconds)
 	GetWorldTimerManager().ClearAllTimersForObject(Mode);
 	const double Now = FPlatformTime::Seconds();
 	if (Now < Deadline) return;
+	const auto Button = [](FKey Code, bool bDown)
+	{
+		return FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, Code, bDown ? IE_Pressed : IE_Released,
+			bDown ? 1.f : 0.f, false, FPlatformTime::Cycles64());
+	};
 	switch (Stage++)
 	{
 	case 0:
@@ -165,17 +171,17 @@ void ARogueliteCombatVerification::Tick(float DeltaSeconds)
 		if (APlayerController* PC = Cast<APlayerController>(PawnCharacter->GetController()))
 		{
 			PC->SetControlRotation(FRotator(-15, 0, 0));
-			PC->PlayerInput->InputKey(FInputKeyParams(EKeys::RightMouseButton, IE_Pressed, 1.0));
+			PC->PlayerInput->InputKey(Button(EKeys::RightMouseButton, true));
 		}
 		Deadline = Now + 0.15;
 		break;
 	}
 	case 16:
 		Check(!PawnCharacter->GetLockedTargetLabel().IsEmpty(), TEXT("RMB input locks a guard target"));
-		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(FInputKeyParams(EKeys::RightMouseButton, IE_Released, 0.0));
+		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(Button(EKeys::RightMouseButton, false));
 		Deadline = Now + 0.1; break;
 	case 17:
-		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(FInputKeyParams(EKeys::RightMouseButton, IE_Pressed, 1.0));
+		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(Button(EKeys::RightMouseButton, true));
 		Deadline = Now + 0.1; break;
 	case 18:
 		Check(PawnCharacter->GetLockedTargetLabel().IsEmpty(), TEXT("RMB input releases target lock"));
@@ -185,13 +191,13 @@ void ARogueliteCombatVerification::Tick(float DeltaSeconds)
 		ResetFixture(false); PawnCharacter->SetRunActive(false);
 		Wall(FVector(180, 0, 200), FVector(0.4, 6, 4));
 		Cast<APlayerController>(PawnCharacter->GetController())->SetControlRotation(FRotator::ZeroRotator);
-		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(FInputKeyParams(EKeys::W, IE_Pressed, 1.0));
-		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(FInputKeyParams(EKeys::LeftShift, IE_Pressed, 1.0));
+		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(Button(EKeys::W, true));
+		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(Button(EKeys::LeftShift, true));
 		Deadline = Now + 0.4; break;
 	case 20:
 		Check(PawnCharacter->GetDashCooldownRemaining() > 0 && PawnCharacter->GetActorLocation().X < 150 && PawnCharacter->GetActorLocation().X > 40, TEXT("movement and dash stop at physical wall"));
-		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(FInputKeyParams(EKeys::W, IE_Released, 0.0));
-		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(FInputKeyParams(EKeys::LeftShift, IE_Released, 0.0));
+		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(Button(EKeys::W, false));
+		Cast<APlayerController>(PawnCharacter->GetController())->PlayerInput->InputKey(Button(EKeys::LeftShift, false));
 		ResetFixture(true); Front = Enemy(FVector(500, 0, 400));
 		Wall(FVector(300, 0, 250), FVector(6, 6, 0.3)); Deadline = Now + 1.0; break;
 	case 21:

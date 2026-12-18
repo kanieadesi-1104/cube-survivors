@@ -70,6 +70,11 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
     const double Now = GetWorld()->GetTimeSeconds();
     const auto& Room = Dungeon->GetRooms()[Dungeon->GetActiveRoomId()];
     const bool Gunner = Player->GetRole() == ERogueliteRole::Gunner;
+    // A visible charge recovery is a safe chance to counter even with low
+    // shields. Other warnings and live projectiles still take precedence.
+    const bool FacingCharger = !Gunner && Target.GetEnemyType() == ERogueliteEnemyType::ForgeCharger;
+    const bool CounterCharge = FacingCharger && Target.IsRecovering() &&
+        Target.CanTakeCombatHit() && PC->LineOfSightTo(&Target);
     if (Player->GetShield() <= 1 && Player->GetHealth() <= Player->GetMaxHealth() * .80f)
         bRecoveringShield = true;
     if (Player->GetShield() >= FMath::Min(3.f, Player->GetMaxShield())) bRecoveringShield = false;
@@ -99,6 +104,14 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
         {
             Out = Here - Foe->GetTelegraphLocation();
             if (Out.Size2D() > 185) continue;
+        }
+        else if (!Gunner && Type == ERogueliteEnemyType::ForgeCharger)
+        {
+            // The committed strip includes round end caps. A fixed 120 cm
+            // lateral cutoff used to send the player back into the charge.
+            if (!Foe->IsPlayerThreatened(Here)) continue;
+            Out = From - Axis * Along;
+            if (Out.Size2D() < 20) Out = FVector(-Axis.Y, Axis.X, 0);
         }
         else if (Foe->IsRanged() || Charge || Foe->IsCleaveTelegraph())
         {
@@ -139,9 +152,9 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
             Escape += (Target.GetActorLocation() - Here).GetSafeNormal2D() * 1.25;
         Urgent |= Arrival <= .23;
     }
-    if (bRecoveringShield && Distance < 780 && PC->LineOfSightTo(&Target))
+    if (bRecoveringShield && !CounterCharge && Distance < 780 && PC->LineOfSightTo(&Target))
         Escape += (Here - Target.GetActorLocation()).GetSafeNormal2D();
-    if (Escape.IsNearlyZero() && Now >= EvadeThrough) return false;
+    if (Escape.IsNearlyZero() && (CounterCharge || Now >= EvadeThrough)) return false;
     if (!Escape.IsNearlyZero())
     {
         const FVector Desired = Escape.GetSafeNormal2D();
@@ -175,8 +188,12 @@ bool ARogueliteDungeonVerification::DriveDefense(ARogueliteEnemy& Target, float 
     if (Urgent && !Player->IsDashing() && Player->GetStamina() >= 50 &&
         FVector::DotProduct(Player->GetLastMovementInputVector().GetSafeNormal2D(), EvasionDirection) > .80)
         Pulse(EKeys::LeftShift);
-    const bool CanHit = Player->GetCombatTarget() == &Target && PC->LineOfSightTo(&Target) &&
-        Distance < (Gunner ? 740.f : Player->GetSwordRange() - 4);
+    const float Windup = Player->GetWeaponIndex() == 1 ? .02f : .2f;
+    const FVector StrikeAt = Here + Player->GetVelocity() * Windup;
+    const bool InReach = Distance < (Gunner ? 740.f : Player->GetSwordRange() - 4) &&
+        (!FacingCharger || (!Urgent && !Player->IsDashing() &&
+        FVector::Dist2D(StrikeAt, Target.GetActorLocation()) < Player->GetSwordRange() - 4));
+    const bool CanHit = InReach && Player->GetCombatTarget() == &Target && PC->LineOfSightTo(&Target);
     if (Player->GetWeaponIndex() == 1)
         Key(EKeys::LeftMouseButton, CanHit && !Player->IsDashing());
     else if (CanHit && !Player->IsSwordSwinging() && !Player->IsReloading() && Player->GetAttackCooldownRemaining() <= .001f)

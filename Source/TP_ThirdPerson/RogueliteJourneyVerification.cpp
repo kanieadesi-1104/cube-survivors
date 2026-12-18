@@ -1,4 +1,5 @@
 #include "RogueliteJourneyVerification.h"
+#include "RogueliteRecoveryAudit.h"
 #include "RogueliteJourney.h"
 #include "RogueliteDungeon.h"
 #include "Components/CapsuleComponent.h"
@@ -8,6 +9,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
 #include "HAL/PlatformMisc.h"
+#include "InputKeyEventArgs.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -17,7 +19,10 @@ namespace
 {
     int32 Cases = 0, Failures = 0, ReloadStage = 0;
     void Key(ARoguelitePlayerController& PC, FKey Key, bool Down)
-    { PC.PlayerInput->InputKey(FInputKeyParams(Key, Down ? IE_Pressed : IE_Released, Down ? 1.0 : 0.0)); }
+    {
+        PC.PlayerInput->InputKey(FInputKeyEventArgs(nullptr,INPUTDEVICEID_NONE,Key,
+            Down ? IE_Pressed : IE_Released,Down ? 1.f : 0.f,false,FPlatformTime::Cycles64()));
+    }
     void TapJourney(FKey Code)
     {
         auto& App=FSlateApplication::Get();
@@ -54,6 +59,14 @@ void ARogueliteJourneyVerification::Shot(const TCHAR* Name)
 void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+#if !UE_BUILD_SHIPPING
+    int32 Process=INDEX_NONE;
+    if (FParse::Value(FCommandLine::Get(),TEXT("recoveryaudit="),Process))
+    {
+        RecoveryAudit::Tick(GetWorld(),Process);
+        return;
+    }
+#endif
     const double Now = FPlatformTime::Seconds();
     if (!Started) { Started=Now; ReadyAt=Now+2; }
     if (Now-Started>160)
@@ -66,6 +79,56 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
     if (!Mode || !PC || !Hero || !PC->PlayerInput || !Journey) return;
     auto* Dungeon=Mode->GetDungeon();
     const auto ChosenRole=FParse::Param(FCommandLine::Get(),TEXT("gunner")) ? ERogueliteRole::Gunner : ERogueliteRole::Swordfighter;
+    if (Phase>=60 && Phase<76)
+    {
+        const int32 Index=(Phase-60)/4;
+        static const TCHAR* Facility[]={TEXT("任务台"),TEXT("工坊"),TEXT("档案馆"),TEXT("观景台")};
+        const auto KeyCode=PC->Controls.Key(ESurveyAction::Interact,false);
+        switch (Phase%4)
+        {
+        case 0:
+        {
+            bool bFound=false;
+            for (TActorIterator<ARogueliteCampStation> It(GetWorld());It;++It)
+            {
+                if (It->GetKind()!=Index+3) continue;
+                const auto Position=It->GetActorLocation();
+                Place(*Hero,Position+FVector(0,Index%2?-221:221,-Position.Z));
+                const FRotator Facing(-12,Index%2?90:-90,0);
+                PC->SetControlRotation(Facing);
+                Hero->SetActorRotation(FRotator(0,Facing.Yaw,0));
+                bFound=true;
+                break;
+            }
+            Check(bFound,TEXT("facility has a physical interaction point"));
+            Next(Phase+1,.8);
+            break;
+        }
+        case 1:
+            Check(Hero->GetNearbyPrompt().Contains(Facility[Index]),TEXT("nearest facility advertises its action"));
+            Shot(*FString::Printf(TEXT("camp-site-%d"),Index));
+            Key(*PC,KeyCode,true);
+            Next(Phase+1,.34);
+            break;
+        case 2:
+            Key(*PC,KeyCode,false);
+            Check(PC->IsPaused() && PC->Page && PC->Page->Title==Facility[Index],TEXT("interaction key opens the matching facility"));
+            Shot(*FString::Printf(TEXT("camp-menu-%d"),Index));
+            Next(Phase+1,.28);
+            break;
+        default:
+            PC->ResumeGame();
+            Check(PC->IsGameplayInputAllowed(),TEXT("leaving facility recovers controls"));
+            if (Index==3)
+            {
+                PC->SetControlRotation(FRotator(-15,0,0));
+                Hero->SetActorRotation(FRotator::ZeroRotator);
+                Next(54);
+            }
+            else Next(Phase+1);
+        }
+        return;
+    }
     switch(Phase)
     {
     case 0:
@@ -73,6 +136,8 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         {
             Check(Mode->IsInCamp() && Hero->GetRole()==ChosenRole && Hero->GetGold()==0 && Hero->GetLevel()==1 && Mode->GetKillCount()==0 && Hero->GetRoute()==ERogueRoute::None, TEXT("map reload returns same role to clean camp"));
             Check(Journey->HasLesson(ChosenRole,ERogueLesson::Hit) && Journey->HasLesson(ChosenRole,ERogueLesson::Dash), TEXT("completed onboarding survives return"));
+            Check((Journey->Profile.Stories&1u)!=0 && Journey->Profile.Blueprints!=0 && !Journey->Profile.Saved.Exists(),
+                TEXT("return preserves stone wedge and free blueprint without a stale checkpoint"));
             if (ReloadStage==1) { PC->DepartCamp(); Next(40,1); }
             else { Shot(TEXT("returned-camp")); Next(99,1); }
             break;
@@ -130,8 +195,22 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Check(!Hero->IsReloading() && Hero->GetMagazineAmmo()==Hero->GetMagazineCapacity() && Journey->HasLesson(ChosenRole,ERogueLesson::Reload),TEXT("real reload completes lesson and magazine"));
         Next(44); break;
     case 44:
+        Key(*PC,EKeys::C,true);
+        Next(55,.38); break;
+    case 55:
+        Key(*PC,EKeys::C,false);
+        Check(Hero->GetSkillCooldownRemaining()>0,TEXT("skill uses the physical input binding and starts cooldown"));
+        Check(!Hero->IsBurstUnlocked(),TEXT("new slot cannot spend burst early"));
+        Shot(TEXT("practice-skill"));
+        Key(*PC,EKeys::V,true);
+        Next(56,.32); break;
+    case 56:
+        Key(*PC,EKeys::V,false);
+        Check(Hero->GetBurstRemaining()<=0 && Hero->GetCombatFeedback().Contains(TEXT("守卫")),TEXT("locked burst explains the milestone"));
+        FrozenTime=Hero->GetSkillCooldownRemaining();
         PC->ShowPauseMenu(); Shot(TEXT("pause"));Next(45,.2); break;
     case 45:
+        Check(FMath::IsNearlyEqual(FrozenTime,double(Hero->GetSkillCooldownRemaining()),.025),TEXT("skill cooldown freezes with the world"));
         FrozenTime=GetWorld()->GetTimeSeconds(); Next(5,.5); break;
     case 5:
         Check(PC->GetMenuScreen()==ERogueliteMenuScreen::Pause && !PC->IsGameplayInputAllowed() && FMath::IsNearlyEqual(FrozenTime,GetWorld()->GetTimeSeconds()),TEXT("camp pause freezes gameplay"));
@@ -150,6 +229,10 @@ void ARogueliteJourneyVerification::Tick(float DeltaSeconds)
         Key(*PC,EKeys::E,true); Next(7,.3); break;
     case 7:
         Key(*PC,EKeys::E,false); Check(Hero->GetRole()==ChosenRole,TEXT("rack can switch back"));
+        Check(Journey->Profile.Setup.Role==int32(ChosenRole) && Journey->Profile.Setup.Weapon[int32(ChosenRole)]==Hero->GetWeaponIndex(),
+            TEXT("rack and departure loadout agree"));
+        Next(60);break;
+    case 54:
         Place(*Hero,ARogueliteCamp::Origin()+FVector(830,0,0));
         Key(*PC,EKeys::E,true); Next(8,1); break;
     case 8:

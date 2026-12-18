@@ -16,6 +16,7 @@ param(
     [switch]$BodyRange,
     [switch]$MenuKeys,
     [switch]$RegionAudit,
+    [switch]$EventAudit,
     [switch]$Detour,
     [switch]$Rendered,
     [ValidateRange(0,240)][int]$Fps = 0,
@@ -23,6 +24,7 @@ param(
     [ValidateSet('Legacy','A','B')][string]$Profile,
     [switch]$Pressure,
     [switch]$DefensiveInput,
+    [switch]$AbilityInput,
     [switch]$BalanceFixture,
     [switch]$FlightFurnace,
     [ValidateSet('Grunt','RuinsMite','Runner','Bulwark','Shooter','TideCaster','ForgeCharger','WindDiver','HoverArcher')][string]$CycleType,
@@ -47,6 +49,11 @@ if ($KnifeFixture) {
 }
 $name = "$Suite-$Seed-$role-$display"
 if ($FullInput) { $name += '-Full' }
+if ($AbilityInput) {
+    if (!$FullInput -or $FirstFloor -or $BossOnly -or $Route) {throw 'AbilityInput expects a full campaign with ordinary combat, without a route fixture.'}
+    $name += '-Abilities'
+}
+if ($MenuKeys) { $name += '-MenuKeys' }
 if ($BodyRange) { $name += '-BodyRange' }
 if ($Baseline) { $name += '-NoEffect' }
 if ($RankB) { $name += '-B' }
@@ -54,6 +61,10 @@ if ($BossOnly) { $name += '-BossOnly' }
 if ($Paid) { $name += '-Paid' }
 if ($Fallback) { $name += '-Fallback' }
 if ($RegionAudit) { $name += '-Region' }
+if ($EventAudit) {
+    if ($Suite -ne 'Campaign') { throw 'EventAudit requires the Campaign suite.' }
+    $name += '-Events'
+}
 if ($Detour) {
     if (!$FullInput -or $BossOnly) {throw 'Detour requires a full input run which opens ordinary chests.'}
     $name += '-Detour'
@@ -86,6 +97,9 @@ $settings = @{
     Enemies = @{ Flag = '-foeverify'; Marker = 'FOE_V3'; Timeout = 130 }
 }[$Suite]
 $log = Join-Path $out "$name.log"
+if (Test-Path -LiteralPath $log) { throw "Existing evidence at $log. Use a new Report directory." }
+$binaryHash = (Get-FileHash -LiteralPath $Executable).Hash
+$moduleHash = if ($EditorProject) { (Get-FileHash -LiteralPath (Join-Path $root 'Binaries/Win64/UnrealEditor-TP_ThirdPerson.dll')).Hash }
 $arguments = @()
 if ($EditorProject) { $arguments += @("`"$EditorProject`"", '-game') }
 $arguments += @($settings.Flag, "-seed=$Seed", '-nosplash', '-nosound', '-unattended', "-abslog=`"$log`"")
@@ -97,6 +111,7 @@ if ($CycleType) { $arguments += "-v8cycle=$CycleType" }
 if ($Pressure) { $arguments += '-v8telemetry' }
 if ($RestartFixture) { $arguments += '-v8restart' }
 if ($DefensiveInput) { $arguments += '-v8defense' }
+if ($AbilityInput) { $arguments += '-abilityinput' }
 if ($FirstFloor) { $arguments += '-v8firstfloor' }
 if ($BalanceFixture) { $arguments += '-v8foechecks' }
 if ($FlightFurnace) { $arguments += '-v8flightfurnace' }
@@ -104,6 +119,7 @@ if ($RegionAudit) {
     if ($Suite -ne 'Campaign') {throw 'RegionAudit runs with the Campaign suite.'}
     $arguments += '-v7audit'
 }
+if ($EventAudit) { $arguments += '-eventaudit' }
 if ($Detour) { $arguments += '-v7detour' }
 if ($MenuKeys) { $arguments += '-v6menukeys' }
 if ($BodyRange) { $arguments += '-v6bodyrange' }
@@ -121,6 +137,7 @@ if ($Rendered) {
     $captures = Join-Path $out "$name-Images"
     $arguments += @('-RenderOffScreen','-windowed','-ResX=1280','-ResY=720',"-capturefolder=`"$captures`"")
 } else { $arguments += '-nullrhi' }
+if ($EventAudit -and $Rendered) { $eventLaunchUtc = [DateTime]::UtcNow }
 $process = Start-Process -FilePath $Executable -ArgumentList $arguments -WindowStyle Hidden -PassThru
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $timeout = if ($DefensiveInput -and $FullInput) { 1540 } else { $settings.Timeout }
@@ -132,6 +149,67 @@ $done = [regex]::Match($content, "(?m)$marker COMPLETE[^\r\n]*")
 $failures = [regex]::Matches($content, "(?m)$marker FAIL[^\r\n]*|Fatal error:[^\r\n]*|Assertion failed:[^\r\n]*|Handled ensure[^\r\n]*")
 $passed = !$timedOut -and $process.ExitCode -eq 0 -and $done.Success -and $done.Value -match 'failures=0\b' -and !$failures.Count
 $result = [ordered]@{ Suite=$Suite; Seed=$Seed; Role=$role; FullInput=[bool]$FullInput; Rendered=[bool]$Rendered; ForcedFallback=[bool]$Fallback; Passed=$passed; Seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); ExitCode=$process.ExitCode; TimedOut=$timedOut; Summary=$done.Value; Failures=@($failures | ForEach-Object Value); Log=$log }
+$result['Executable']=$Executable
+$result['SHA256']=$binaryHash
+$result['EditorProject']=$EditorProject
+$result['ModuleSHA256']=$moduleHash
+$result['ScriptSHA256']=(Get-FileHash -LiteralPath $PSCommandPath).Hash
+$result['Arguments']=$arguments
+if ($AbilityInput) {
+    $ability = [regex]::Match($content,'ABILITY_INPUT TOTAL [^\r\n]*')
+    $result['AbilitySummary']=$ability.Value
+    if (!$ability.Success -or $ability.Value -notmatch '\bskill_casts=[1-9]\d*\b' -or $ability.Value -notmatch '\bburst_casts=[1-9]\d*\b') {
+        $passed=$false
+        $result.Passed=$false
+        $result.Failures+='Expected successful active skill and burst casts in this run.'
+    }
+}
+if ($RegionAudit -or $EventAudit) {
+    $sweep = [regex]::Match($content,'REGION_V7 live maps ordinary_and_elite=30 links=(\d+) slopes=(\d+)')
+    $sample = [regex]::Match($content,'REGION_V7 seeds=100 levels=3 deterministic_loops=300 distinct=\d+ fallback_uses=\d+ forced_loops=300')
+    $result['RegionAudit'] = $true
+    $result['LayoutSamples'] = $sample.Value
+    $result['Traversal'] = $sweep.Value
+    if (!$sample.Success -or !$sweep.Success -or [int]$sweep.Groups[1].Value -le 0 -or [int]$sweep.Groups[2].Value -le 0) {
+        $passed = $false
+        $result.Passed = $false
+        $result.Failures += 'Missing deterministic layouts, forced fallback samples or physical traversal of all 30 arena templates.'
+    }
+}
+if ($EventAudit) {
+    $receipt = [regex]::Match($content,'EVENT_VERIFY COMPLETE cases=\d+ failures=0 events=9 stations=3\b')
+    $ids = @([regex]::Matches($content,'EVENT_VERIFY id=([0-8]) floor=\d+ room=\d+ seed=-?\d+') |
+        ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique)
+    $result['EventAudit'] = $true
+    $result['EventSummary'] = $receipt.Value
+    $result['EventIds'] = $ids
+    $restored = @([regex]::Matches($content,'event=([2467]) reloaded receipt keeps one item and one charge') |
+        ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique)
+    $result['RestoredPrizes'] = $restored
+    if ($restored.Count -ne 4 -or $content -notmatch 'paid and challenge prize restore transactions=4/4') {
+        $passed = $false
+        $result.Passed = $false
+        $result.Failures += 'Missing pending and claimed reward round trips for escort, salvage, smith or valve.'
+    }
+    if (!$receipt.Success -or $ids.Count -ne 9) {
+        $passed = $false
+        $result.Passed = $false
+        $result.Failures += 'Missing resolution of all nine events and three stations.'
+    }
+    if ($Rendered) {
+        $photos = @(Get-ChildItem -LiteralPath $captures -Filter 'floor-*-scene-*.png' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTimeUtc -ge $eventLaunchUtc -and $_.Length -gt 1024 -and $_.BaseName -match 'scene-(\d+)-' } |
+            ForEach-Object { [int]([regex]::Match($_.BaseName,'scene-(\d+)-').Groups[1].Value) } | Sort-Object -Unique)
+        $result['SceneCount'] = $photos.Count
+        $result['SceneDirectory'] = $captures
+        if ($photos.Count -ne 48 -or $photos[0] -ne 0 -or $photos[-1] -ne 47 -or
+            $content -notmatch 'EVENT_MEDIA shoulder views captured=48/48') {
+            $passed = $false
+            $result.Passed = $false
+            $result.Failures += 'Expected one shoulder view per arena, guardian, entry, event and station (48 scenes).'
+        }
+    }
+}
 if ($Detour) {
     $events = [regex]::Matches($content, 'V7_DETOUR [^\r\n]+')
     $sequence = @('start=', 'entered branch=', 'branch_looted ', 'traversed quiet_room=', 'rejoined main_room=')
